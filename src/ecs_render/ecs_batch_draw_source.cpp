@@ -52,9 +52,8 @@ void EcsBatchDrawSource::rebuild() {
         item.prevWorld = Mat4::identity();
         item.worldBounds = batch->bounds;
         item.queueType = render::renderQueueType(material.renderQueue);
-        item.passMask = render::kForwardPassMask |
-                        render::shaderPassMask(render::ShaderPass::ShadowCaster);
-        item.transparent = false;
+        item.passMask = render::defaultShaderPassMask(material);
+        item.transparent = render::isTransparentQueue(item.queueType);
         item.persistentInstances = true;
         item.firstInstance = static_cast<std::uint32_t>(batch->gpuAllocation.begin / batch->gpuStride);
         item.instanceCount = batch->highWater;

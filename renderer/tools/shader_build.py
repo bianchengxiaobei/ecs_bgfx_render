@@ -804,8 +804,16 @@ def main() -> int:
                 "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": prepass_fragments,
             },
+            "prepassInstanced": {
+                "vertex": forward_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": prepass_fragments,
+            },
             "gbuffer": {
                 "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": gbuffer_fragments,
+            },
+            "gbufferInstanced": {
+                "vertex": forward_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": gbuffer_fragments,
             },
             "gbufferClear": {

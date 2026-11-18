@@ -2,7 +2,7 @@
 
 在 C++20 中用 **entt** 重建 Unity **Entities Graphics 1.0.16** 的运行时能力，并以 **hdrp-bgfx** 作为渲染后端的新项目。
 
-> 当前状态：**M0 已完成**；M1 已收口；M2 已实现持久实例 buffer/上传、BatchTable、DirtyTracker、增量 EcsBatchBuilder 与 EcsDrawSource；ForwardRenderer 已用持久 buffer 实例化 forward opaque 与 shadow caster（D3D11/Vulkan 截图与参考一致）；下一步补齐 prepass/gbuffer/motion。
+> 当前状态：**M0 已完成**；M1 已收口；M2 已实现持久实例 buffer/上传、BatchTable、DirtyTracker、增量 EcsBatchBuilder 与 EcsDrawSource；ForwardRenderer 已用持久 buffer 实例化 forward opaque、prepass、GBuffer/deferred 与 shadow caster（deferred 在 D3D11/Vulkan、forward 在 Vulkan 的截图与参考一致）；下一步补齐 motion vectors、透明与 unlit 实例化。
 > 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行，D3D11 + Vulkan 的 `gfx-test` 与 `render-test` 已通过。
 > 后续实现严格按照 `docs/` 中的文档和 `docs/13-milestones.md` 的检查单逐步推进。
 
@@ -75,6 +75,12 @@ ctest --preset vs2022-local-debug
   --screenshot=build\ecs_shadow.png
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3 --shadows `
   --screenshot=build\ecs_shadow_ref.png
+
+# deferred source 路径（prepass + GBuffer instanced）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --deferred `
+  --screenshot=build\ecs_deferred.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3 --deferred `
+  --screenshot=build\ecs_deferred_ref.png
 ```
 
 `vs2022`（不带 `-local`）是联网/FetchContent 路径；`CMakeUserPresets.json` 只保存本机依赖路径，已被 `.gitignore` 忽略。

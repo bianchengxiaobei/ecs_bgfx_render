@@ -577,6 +577,64 @@
       "ui": {
         "vertex": "build/dxbc/imgui.vs.bin",
         "fragment": "build/dxbc/imgui.fs.bin"
+      },
+      "prepassInstanced": {
+        "vertex": "build/dxbc/forward_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/prepass.fs.0.bin",
+          "build/dxbc/prepass.fs.1.bin",
+          "build/dxbc/prepass.fs.2.bin",
+          "build/dxbc/prepass.fs.3.bin",
+          "build/dxbc/prepass.fs.4.bin",
+          "build/dxbc/prepass.fs.5.bin",
+          "build/dxbc/prepass.fs.6.bin",
+          "build/dxbc/prepass.fs.7.bin",
+          "build/dxbc/prepass.fs.8.bin",
+          "build/dxbc/prepass.fs.9.bin",
+          "build/dxbc/prepass.fs.10.bin",
+          "build/dxbc/prepass.fs.11.bin",
+          "build/dxbc/prepass.fs.12.bin",
+          "build/dxbc/prepass.fs.13.bin",
+          "build/dxbc/prepass.fs.14.bin",
+          "build/dxbc/prepass.fs.15.bin"
+        ]
+      },
+      "gbufferInstanced": {
+        "vertex": "build/dxbc/forward_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/gbuffer.fs.0.bin",
+          "build/dxbc/gbuffer.fs.1.bin",
+          "build/dxbc/gbuffer.fs.2.bin",
+          "build/dxbc/gbuffer.fs.3.bin",
+          "build/dxbc/gbuffer.fs.4.bin",
+          "build/dxbc/gbuffer.fs.5.bin",
+          "build/dxbc/gbuffer.fs.6.bin",
+          "build/dxbc/gbuffer.fs.7.bin",
+          "build/dxbc/gbuffer.fs.8.bin",
+          "build/dxbc/gbuffer.fs.9.bin",
+          "build/dxbc/gbuffer.fs.10.bin",
+          "build/dxbc/gbuffer.fs.11.bin",
+          "build/dxbc/gbuffer.fs.12.bin",
+          "build/dxbc/gbuffer.fs.13.bin",
+          "build/dxbc/gbuffer.fs.14.bin",
+          "build/dxbc/gbuffer.fs.15.bin",
+          "build/dxbc/gbuffer.fs.16.bin",
+          "build/dxbc/gbuffer.fs.17.bin",
+          "build/dxbc/gbuffer.fs.18.bin",
+          "build/dxbc/gbuffer.fs.19.bin",
+          "build/dxbc/gbuffer.fs.20.bin",
+          "build/dxbc/gbuffer.fs.21.bin",
+          "build/dxbc/gbuffer.fs.22.bin",
+          "build/dxbc/gbuffer.fs.23.bin",
+          "build/dxbc/gbuffer.fs.24.bin",
+          "build/dxbc/gbuffer.fs.25.bin",
+          "build/dxbc/gbuffer.fs.26.bin",
+          "build/dxbc/gbuffer.fs.27.bin",
+          "build/dxbc/gbuffer.fs.28.bin",
+          "build/dxbc/gbuffer.fs.29.bin",
+          "build/dxbc/gbuffer.fs.30.bin",
+          "build/dxbc/gbuffer.fs.31.bin"
+        ]
       }
     },
     "spirv": {
@@ -1153,6 +1211,64 @@
       "ui": {
         "vertex": "build/spirv/imgui.vs.bin",
         "fragment": "build/spirv/imgui.fs.bin"
+      },
+      "prepassInstanced": {
+        "vertex": "build/spirv/forward_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/prepass.fs.0.bin",
+          "build/spirv/prepass.fs.1.bin",
+          "build/spirv/prepass.fs.2.bin",
+          "build/spirv/prepass.fs.3.bin",
+          "build/spirv/prepass.fs.4.bin",
+          "build/spirv/prepass.fs.5.bin",
+          "build/spirv/prepass.fs.6.bin",
+          "build/spirv/prepass.fs.7.bin",
+          "build/spirv/prepass.fs.8.bin",
+          "build/spirv/prepass.fs.9.bin",
+          "build/spirv/prepass.fs.10.bin",
+          "build/spirv/prepass.fs.11.bin",
+          "build/spirv/prepass.fs.12.bin",
+          "build/spirv/prepass.fs.13.bin",
+          "build/spirv/prepass.fs.14.bin",
+          "build/spirv/prepass.fs.15.bin"
+        ]
+      },
+      "gbufferInstanced": {
+        "vertex": "build/spirv/forward_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/gbuffer.fs.0.bin",
+          "build/spirv/gbuffer.fs.1.bin",
+          "build/spirv/gbuffer.fs.2.bin",
+          "build/spirv/gbuffer.fs.3.bin",
+          "build/spirv/gbuffer.fs.4.bin",
+          "build/spirv/gbuffer.fs.5.bin",
+          "build/spirv/gbuffer.fs.6.bin",
+          "build/spirv/gbuffer.fs.7.bin",
+          "build/spirv/gbuffer.fs.8.bin",
+          "build/spirv/gbuffer.fs.9.bin",
+          "build/spirv/gbuffer.fs.10.bin",
+          "build/spirv/gbuffer.fs.11.bin",
+          "build/spirv/gbuffer.fs.12.bin",
+          "build/spirv/gbuffer.fs.13.bin",
+          "build/spirv/gbuffer.fs.14.bin",
+          "build/spirv/gbuffer.fs.15.bin",
+          "build/spirv/gbuffer.fs.16.bin",
+          "build/spirv/gbuffer.fs.17.bin",
+          "build/spirv/gbuffer.fs.18.bin",
+          "build/spirv/gbuffer.fs.19.bin",
+          "build/spirv/gbuffer.fs.20.bin",
+          "build/spirv/gbuffer.fs.21.bin",
+          "build/spirv/gbuffer.fs.22.bin",
+          "build/spirv/gbuffer.fs.23.bin",
+          "build/spirv/gbuffer.fs.24.bin",
+          "build/spirv/gbuffer.fs.25.bin",
+          "build/spirv/gbuffer.fs.26.bin",
+          "build/spirv/gbuffer.fs.27.bin",
+          "build/spirv/gbuffer.fs.28.bin",
+          "build/spirv/gbuffer.fs.29.bin",
+          "build/spirv/gbuffer.fs.30.bin",
+          "build/spirv/gbuffer.fs.31.bin"
+        ]
       }
     }
   }

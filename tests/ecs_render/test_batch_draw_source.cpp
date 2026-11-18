@@ -116,6 +116,9 @@ TEST_CASE("EcsBatchDrawSource builds one persistent item per batch") {
     CHECK(item.instanceCount == 2);
     CHECK(item.firstInstance == 0);
     CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::ShadowCaster)) != 0);
+    CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::DepthOnly)) != 0);
+    CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::GBuffer)) != 0);
+    CHECK((item.passMask & render::kForwardPassMask) != 0);
     CHECK(item.worldBounds.valid());
     CHECK(item.batchKey != 0);
     CHECK(!source.instanceBuffer().valid());

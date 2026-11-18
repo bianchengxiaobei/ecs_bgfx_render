@@ -2819,15 +2819,25 @@ void ForwardRenderer::buildDrawLists(const RenderScene& scene) {
         sourceDesc.queueRange = kRenderQueueRangeAllOpaque;
         sourceDesc.sortingCriteria = kOpaqueSortingCriteria;
         sourceDesc.frustumCull = true;
-        if (m_frameSettings.isEnabled(FrameSettingsField::OpaqueObjects)) {
+        const bool opaqueObjects = m_frameSettings.isEnabled(FrameSettingsField::OpaqueObjects);
+        if (opaqueObjects) {
             m_opaqueDrawList.buildFromSource(*m_ecsDrawSource, m_viewState, sourceDesc);
+
+            sourceDesc.passTags = kForwardOnlyOpaquePassMask;
+            m_forwardOpaqueDrawList.buildFromSource(*m_ecsDrawSource, m_viewState, sourceDesc);
+
+            sourceDesc.passTags = kDepthPrepassPassMask;
+            m_prepassDrawList.buildFromSource(*m_ecsDrawSource, m_viewState, sourceDesc);
+
+            sourceDesc.passTags = shaderPassMask(ShaderPass::GBuffer);
+            m_gbufferDrawList.buildFromSource(*m_ecsDrawSource, m_viewState, sourceDesc);
         } else {
             m_opaqueDrawList.clear();
+            m_forwardOpaqueDrawList.clear();
+            m_prepassDrawList.clear();
+            m_gbufferDrawList.clear();
         }
-        m_forwardOpaqueDrawList.clear();
         m_transparentDrawList.clear();
-        m_prepassDrawList.clear();
-        m_gbufferDrawList.clear();
         m_motionVectorDrawList.clear();
         if (shadowsActive() && m_shadowManager.valid()) {
             sourceDesc.passTags = shaderPassMask(ShaderPass::ShadowCaster);
@@ -2839,7 +2849,7 @@ void ForwardRenderer::buildDrawLists(const RenderScene& scene) {
             m_shadowDrawList.clear();
         }
         m_wireframeDrawList.clear();
-        m_depthPrepassActive = false;
+        m_depthPrepassActive = !m_prepassDrawList.empty();
         return;
     }
 
@@ -5327,6 +5337,8 @@ void ForwardRenderer::renderPrepass(gfx::Encoder& encoder, bgfx::ViewId view, gf
 
     m_globalBinder.upload(m_globalUniforms);
     const std::vector<GpuMesh>& meshes = m_materialSystem.meshes();
+    const gfx::BufferHandle persistentBuffer =
+        m_ecsDrawSource != nullptr ? m_ecsDrawSource->instanceBuffer() : gfx::BufferHandle{};
     for (const DrawItem& item : m_prepassDrawList.items()) {
         if (item.meshIndex >= meshes.size() || item.materialIndex >= m_materialSystem.materials().size() ||
             item.materialIndex >= scene.materials.size()) {
@@ -5338,9 +5350,15 @@ void ForwardRenderer::renderPrepass(gfx::Encoder& encoder, bgfx::ViewId view, gf
         if (!mesh.vertexBuffer.valid() || !mesh.indexBuffer.valid()) {
             continue;
         }
+        if (item.persistentInstances &&
+            (!persistentBuffer.valid() || item.instanceCount == 0)) {
+            continue;
+        }
 
+        const shader::PassId pass = item.persistentInstances ? shader::PassId::PrepassInstanced
+                                                             : shader::PassId::Prepass;
         const gfx::ProgramHandle program =
-            m_shaderLibrary.program(shader::ProgramKey{shader::PassId::Prepass, material.variantKey, 0});
+            m_shaderLibrary.program(shader::ProgramKey{pass, material.variantKey, 0});
         if (!program.valid()) {
             if (m_frameIndex == 0) {
                 HBG_LOGW("prepass program invalid for material variant {}", material.variantKey);
@@ -5349,7 +5367,11 @@ void ForwardRenderer::renderPrepass(gfx::Encoder& encoder, bgfx::ViewId view, gf
         }
 
         encoder.setState(depthOnly ? prepassDepthState(sourceMaterial) : prepassState(sourceMaterial));
-        encoder.setTransform(item.world.data());
+        if (item.persistentInstances) {
+            encoder.setInstanceDataBuffer(persistentBuffer, item.firstInstance, item.instanceCount);
+        } else {
+            encoder.setTransform(item.world.data());
+        }
         m_materialBinder.upload(material.uniforms);
         encoder.setTexture(0, m_materialSamplers.baseColorMap, material.baseColorTexture);
         encoder.setTexture(1, m_materialSamplers.metallicRoughnessMap, material.metallicRoughnessTexture);
@@ -5484,6 +5506,8 @@ void ForwardRenderer::renderGBufferPass(gfx::Encoder& encoder, bgfx::ViewId view
 
     const std::vector<GpuMesh>& meshes = m_materialSystem.meshes();
     const std::vector<GpuMaterial>& materials = m_materialSystem.materials();
+    const gfx::BufferHandle persistentBuffer =
+        m_ecsDrawSource != nullptr ? m_ecsDrawSource->instanceBuffer() : gfx::BufferHandle{};
     for (const DrawItem& item : m_gbufferDrawList.items()) {
         if (item.meshIndex >= meshes.size() || item.materialIndex >= materials.size() ||
             item.materialIndex >= scene.materials.size()) {
@@ -5495,10 +5519,16 @@ void ForwardRenderer::renderGBufferPass(gfx::Encoder& encoder, bgfx::ViewId view
         if (!mesh.vertexBuffer.valid() || !mesh.indexBuffer.valid()) {
             continue;
         }
+        if (item.persistentInstances &&
+            (!persistentBuffer.valid() || item.instanceCount == 0 || decals)) {
+            continue;
+        }
 
         const uint64_t pipelineKey = m_deferredLightLayersActive ? shader::kLightLayersProgramKey : 0;
-        const shader::ProgramKey programKey{decals ? shader::PassId::GBufferDecals : shader::PassId::GBuffer,
-                                            gpuMaterial.variantKey, pipelineKey};
+        const shader::PassId pass = decals ? shader::PassId::GBufferDecals
+                                           : (item.persistentInstances ? shader::PassId::GBufferInstanced
+                                                                       : shader::PassId::GBuffer);
+        const shader::ProgramKey programKey{pass, gpuMaterial.variantKey, pipelineKey};
         const gfx::ProgramHandle program = m_shaderLibrary.program(programKey);
         if (!program.valid()) {
             if (m_frameIndex == 0) {
@@ -5509,7 +5539,11 @@ void ForwardRenderer::renderGBufferPass(gfx::Encoder& encoder, bgfx::ViewId view
 
         encoder.setState(gbufferState(sourceMaterial));
         encoder.setStencil(gfx::state::kGBufferStencil, gfx::state::kGBufferStencil);
-        encoder.setTransform(item.world.data());
+        if (item.persistentInstances) {
+            encoder.setInstanceDataBuffer(persistentBuffer, item.firstInstance, item.instanceCount);
+        } else {
+            encoder.setTransform(item.world.data());
+        }
         uint32_t objectLayerMask = kRenderingLayersMask;
         if (m_deferredLightLayersActive && item.objectIndex < scene.objects.size()) {
             objectLayerMask = scene.objects[item.objectIndex].lightLayerMask;
@@ -6163,7 +6197,7 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     const bool motionVectors = motionVectorsActive();
 
     bool deferred = m_frameSettings.litShaderMode() == LitShaderMode::Deferred &&
-                    m_ecsDrawSource == nullptr;
+                    !m_gbufferDrawList.empty();
     if (deferred) {
         const char* reason = deferredUnavailableReason();
         if (reason != nullptr) {

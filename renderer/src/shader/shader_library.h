@@ -72,6 +72,7 @@ class ShaderLibrary {
         PassFiles shadowInstanced;
         PassFiles shadowCull;
         PassFiles prepass;
+        PassFiles prepassInstanced;
         PassFiles motionVectors;
         PassFiles cameraMotionVectors;
         PassFiles depthPyramidCopy;
@@ -92,6 +93,7 @@ class ShaderLibrary {
         PassFiles debugGbuffer;
         PassFiles wireframe;
         PassFiles gbuffer;
+        PassFiles gbufferInstanced;
         PassFiles gbufferClear;
         PassFiles gbufferDecals;
         PassFiles decal;

@@ -161,6 +161,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto shadowInstanced = backend->find("shadowInstanced");
     const auto shadowCull = backend->find("shadowCull");
     const auto prepass = backend->find("prepass");
+    const auto prepassInstanced = backend->find("prepassInstanced");
     const auto motionVectors = backend->find("motionVectors");
     const auto cameraMotionVectors = backend->find("cameraMotionVectors");
     const auto depthPyramidCopy = backend->find("depthPyramidCopy");
@@ -181,6 +182,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto debugGbuffer = backend->find("debugGbuffer");
     const auto wireframe = backend->find("wireframe");
     const auto gbuffer = backend->find("gbuffer");
+    const auto gbufferInstanced = backend->find("gbufferInstanced");
     const auto gbufferClear = backend->find("gbufferClear");
     const auto gbufferDecals = backend->find("gbufferDecals");
     const auto decal = backend->find("decal");
@@ -218,7 +220,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto ui = backend->find("ui");
     if (forward == backend->end() || forwardInstanced == backend->end() || tonemap == backend->end() ||
         shadow == backend->end() || shadowInstanced == backend->end() || shadowCull == backend->end() ||
-        prepass == backend->end() ||
+        prepass == backend->end() || prepassInstanced == backend->end() ||
         motionVectors == backend->end() || cameraMotionVectors == backend->end() ||
         depthPyramidCopy == backend->end() || depthPyramidDownsample == backend->end() || sky == backend->end() ||
         volumetricFog == backend->end() || volumetricFogComposite == backend->end() ||
@@ -227,7 +229,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
         debugDepth == backend->end() || debugDepthPyramid == backend->end() || debugLightCluster == backend->end() ||
         debugShadowAtlas == backend->end() || debugColor == backend->end() || debugAlbedo == backend->end() ||
         debugRoughness == backend->end() || debugGbuffer == backend->end() || wireframe == backend->end() ||
-        gbufferDecals == backend->end() ||
+        gbuffer == backend->end() || gbufferInstanced == backend->end() || gbufferDecals == backend->end() ||
         decal == backend->end() || decalClear == backend->end() || deferredLighting == backend->end() ||
         ssao == backend->end() || ssaoBlur == backend->end() || ssaoTemporal == backend->end() ||
         ssaoUpsample == backend->end() || debugSsao == backend->end() || ssrTrace == backend->end() ||
@@ -334,6 +336,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.shadowInstanced = readFiles(*shadowInstanced, true);
     m_files.shadowCull = readCompute(*shadowCull);
     m_files.prepass = readFiles(*prepass, true);
+    m_files.prepassInstanced = readFiles(*prepassInstanced, true);
     m_files.motionVectors = readFiles(*motionVectors, false);
     m_files.cameraMotionVectors = readFiles(*cameraMotionVectors, false);
     m_files.depthPyramidCopy = readFiles(*depthPyramidCopy, false);
@@ -353,9 +356,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.debugRoughness = readFiles(*debugRoughness, true);
     m_files.debugGbuffer = readFiles(*debugGbuffer, false);
     m_files.wireframe = readFiles(*wireframe, false);
-    if (gbuffer != backend->end()) {
-        m_files.gbuffer = readFiles(*gbuffer, true);
-    }
+    m_files.gbuffer = readFiles(*gbuffer, true);
+    m_files.gbufferInstanced = readFiles(*gbufferInstanced, true);
     if (gbufferClear != backend->end()) {
         m_files.gbufferClear = readFiles(*gbufferClear, false);
     }
@@ -406,7 +408,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.tonemap.vertex.empty() && !m_files.tonemap.fragments.empty() && !m_files.shadow.vertex.empty() &&
               !m_files.shadow.fragments.empty() && !m_files.shadowInstanced.vertex.empty() &&
               !m_files.shadowInstanced.fragments.empty() && !m_files.prepass.vertex.empty() &&
-              !m_files.prepass.fragments.empty() && !m_files.motionVectors.vertex.empty() &&
+              !m_files.prepass.fragments.empty() && !m_files.prepassInstanced.vertex.empty() &&
+              !m_files.prepassInstanced.fragments.empty() && !m_files.motionVectors.vertex.empty() &&
               !m_files.motionVectors.fragments.empty() && !m_files.cameraMotionVectors.vertex.empty() &&
               !m_files.cameraMotionVectors.fragments.empty() && !m_files.depthPyramidCopy.vertex.empty() &&
               !m_files.depthPyramidCopy.fragments.empty() && !m_files.depthPyramidDownsample.vertex.empty() &&
@@ -425,7 +428,9 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.debugAlbedo.fragments.empty() && !m_files.debugRoughness.vertex.empty() &&
               !m_files.debugRoughness.fragments.empty() && !m_files.debugGbuffer.vertex.empty() &&
               !m_files.debugGbuffer.fragments.empty() && !m_files.wireframe.vertex.empty() &&
-              !m_files.wireframe.fragments.empty() && !m_files.gbufferDecals.vertex.empty() &&
+              !m_files.wireframe.fragments.empty() && !m_files.gbuffer.vertex.empty() &&
+              !m_files.gbuffer.fragments.empty() && !m_files.gbufferInstanced.vertex.empty() &&
+              !m_files.gbufferInstanced.fragments.empty() && !m_files.gbufferDecals.vertex.empty() &&
               !m_files.gbufferDecals.fragments.empty() && !m_files.decal.vertex.empty() &&
               !m_files.decal.fragments.empty() && !m_files.decalClear.vertex.empty() &&
               !m_files.decalClear.fragments.empty() && !m_files.deferredLighting.vertex.empty() &&
@@ -646,6 +651,9 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
     case PassId::Prepass:
         files = &m_files.prepass;
         break;
+    case PassId::PrepassInstanced:
+        files = &m_files.prepassInstanced;
+        break;
     case PassId::MotionVectors:
         files = &m_files.motionVectors;
         variant = 0;
@@ -722,6 +730,9 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::GBuffer:
         files = &m_files.gbuffer;
+        break;
+    case PassId::GBufferInstanced:
+        files = &m_files.gbufferInstanced;
         break;
     case PassId::GBufferClear:
         files = &m_files.gbufferClear;

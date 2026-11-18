@@ -191,6 +191,7 @@ int main(int argc, char** argv) {
     std::string mode = "ecs";
     std::string screenshot;
     bool shadows = false;
+    bool deferred = false;
     bgfx::RendererType::Enum backend = bgfx::RendererType::Direct3D11;
 
     for (int index = 1; index < argc; ++index) {
@@ -205,6 +206,8 @@ int main(int argc, char** argv) {
             screenshot = argument.substr(13);
         } else if (argument == "--shadows") {
             shadows = true;
+        } else if (argument == "--deferred") {
+            deferred = true;
         } else if (argument.rfind("--backend=", 0) == 0) {
             const auto parsed = hbg::parseBackend(argument.substr(10));
             if (!parsed.has_value()) {
@@ -214,7 +217,7 @@ int main(int argc, char** argv) {
             backend = *parsed;
         } else {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
-                                 "[--frames=N] [--screenshot=path] [--shadows]\n",
+                                 "[--frames=N] [--screenshot=path] [--shadows] [--deferred]\n",
                          argv[0]);
             return 2;
         }
@@ -311,8 +314,13 @@ int main(int argc, char** argv) {
     }
     hbg::render::FrameSettings frameSettings =
         hbg::render::FrameSettings::defaults(hbg::render::FrameSettingsRenderType::Camera);
-    frameSettings.setLitShaderMode(hbg::render::LitShaderMode::Forward);
-    renderer.setSettings(hbg::render::PipelineSettings::defaults(), frameSettings);
+    frameSettings.setLitShaderMode(deferred ? hbg::render::LitShaderMode::Deferred
+                                            : hbg::render::LitShaderMode::Forward);
+    hbg::render::PipelineSettings pipelineSettings = hbg::render::PipelineSettings::defaults();
+    if (deferred) {
+        pipelineSettings.supportedLitShaderMode = hbg::render::SupportedLitShaderMode::Both;
+    }
+    renderer.setSettings(pipelineSettings, frameSettings);
     renderer.setShadowsEnabled(shadows);
     renderer.setDebugDisplayMode(hbg::render::DebugDisplayMode::None);
 
@@ -391,10 +399,11 @@ int main(int argc, char** argv) {
     const bgfx::Stats* stats = bgfx::getStats();
     const std::uint32_t drawCalls = stats != nullptr ? stats->numDraw : 0;
     std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u ecs_source=%d "
-                "ecs_batches=%u shadows=%d\n",
+                "ecs_batches=%u shadows=%d deferred=%d deferred_active=%d\n",
                 mode.c_str(), scene.objects.size(), scene.meshes.size(), scene.materials.size(),
                 drawCalls, diagnostics.passCount, diagnostics.ecsDrawSource ? 1 : 0,
-                diagnostics.ecsDrawBatches, shadows ? 1 : 0);
+                diagnostics.ecsDrawBatches, shadows ? 1 : 0, deferred ? 1 : 0,
+                diagnostics.deferred ? 1 : 0);
 
     renderer.setDrawSource(nullptr);
     ecsSource.reset();
