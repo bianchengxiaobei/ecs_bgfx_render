@@ -383,6 +383,11 @@ def main() -> int:
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/motion_vectors.fs.sc",
                        motion_fragment, "fragment", backend, [], args.force, newest_input,
                        motion_varying_def)
+        motion_instanced_vertex = backend_root / "motion_vectors_instanced.vs.bin"
+        motion_instanced_varying_def = root / "shaders/include/motion_varying_instanced.def.sc"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/motion_vectors_instanced.vs.sc",
+                       motion_instanced_vertex, "vertex", backend, [], args.force, newest_input,
+                       motion_instanced_varying_def)
 
         camera_motion_vertex = backend_root / "camera_motion_vectors.vs.bin"
         camera_motion_fragment = backend_root / "camera_motion_vectors.fs.bin"
@@ -883,6 +888,10 @@ def main() -> int:
             },
             "motionVectors": {
                 "vertex": motion_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": motion_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "motionVectorsInstanced": {
+                "vertex": motion_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": motion_fragment.relative_to(root / "shaders").as_posix(),
             },
             "cameraMotionVectors": {

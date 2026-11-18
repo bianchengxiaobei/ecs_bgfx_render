@@ -96,7 +96,7 @@ struct RenderObject {
    - `ForwardInstanced` 支持属性布局/prevWorld（按需）。
 4. per-batch 实例范围：`Encoder::setInstanceDataBuffer(buffer, start, count)`；当前 `drawForwardBatch` 从 transient `InstanceData` 改为持久 buffer range。
 
-当前状态（M2/M3）：`DrawList::buildFromSource`、`ForwardRenderer::setDrawSource`、Forward opaque、prepass、GBuffer/deferred 与 Shadow caster 持久 range 已实现；`m_gbufferDrawList` 非空时允许 source deferred，否则回退 forward。motion/transparent 尚未迁移。source 模式暂时禁用 GPU shadow culling/indirect，使用 CPU shadow 剔除。prepass/GBuffer 复用 `forward_instanced.vs`，新增 `PrepassInstanced`/`GBufferInstanced` program 选择。
+当前状态（M2/M3）：`DrawList::buildFromSource`、`ForwardRenderer::setDrawSource`、Forward opaque、prepass、GBuffer/deferred、motion vectors 与 Shadow caster 持久 range 已实现；`m_gbufferDrawList` 非空时允许 source deferred，否则回退 forward。transparent/ForwardOnly/Unlit 尚未迁移。source 模式暂时禁用 GPU shadow culling/indirect，使用 CPU shadow 剔除。prepass/GBuffer 复用 `forward_instanced.vs`；motion 新增 `motion_vectors_instanced.vs`，复用 `motion_vectors.fs`。
 5. `submitIndirect` 路径：可选（模式 B），复用 shadow GPU path（`:1941-2000, 4513-4571`）。
 6. `supportLightLayers` 不再阻止实例化：把 light layer 放入 batch key/实例属性（第一年按 layer 分批）。
 7. 修复 `drawForwardBatch` 对所有 pass 都用 `ForwardInstanced` 的问题：按 `ShaderPass`/material pass mask 选择程序。
@@ -188,10 +188,10 @@ struct RenderObject {
 | 文件 | 改动 |
 |---|---|
 | `shaders/passes/forward_instanced.vs.sc` | 扩展属性/prevWorld |
-| `shaders/include/varying_instanced.def.sc` | `i_data4..i_data7` |
+| `shaders/include/motion_varying_instanced.def.sc` | 新增：`i_data0..7` + motion varyings |
 | `shaders/passes/prepass_instanced.vs.sc` | 不新增；`prepassInstanced` manifest 条目复用 `forward_instanced.vs.bin` |
 | `shaders/passes/gbuffer_instanced.vs.sc` | 不新增；`gbufferInstanced` manifest 条目复用 `forward_instanced.vs.bin` |
-| `shaders/passes/motion_vectors_instanced.vs.sc` | 新增（待 M3 motion） |
+| `shaders/passes/motion_vectors_instanced.vs.sc` | 已新增；读取当前/上一帧 world，复用 `motion_vectors.fs.bin` |
 | `shaders/passes/shadowcaster_instanced.vs.sc` | 扩展属性（alpha clip 需要） |
 | `shaders/passes/forward_unlit_instanced.vs.sc` | 新增 |
 | `shaders/include/instance_properties.sc` | 生成/新增属性读取 |

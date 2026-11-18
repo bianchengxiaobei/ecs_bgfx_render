@@ -74,6 +74,7 @@ class ShaderLibrary {
         PassFiles prepass;
         PassFiles prepassInstanced;
         PassFiles motionVectors;
+        PassFiles motionVectorsInstanced;
         PassFiles cameraMotionVectors;
         PassFiles depthPyramidCopy;
         PassFiles depthPyramidDownsample;

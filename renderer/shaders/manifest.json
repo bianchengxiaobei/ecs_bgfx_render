@@ -403,6 +403,10 @@
         "vertex": "build/dxbc/motion_vectors.vs.bin",
         "fragment": "build/dxbc/motion_vectors.fs.bin"
       },
+      "motionVectorsInstanced": {
+        "vertex": "build/dxbc/motion_vectors_instanced.vs.bin",
+        "fragment": "build/dxbc/motion_vectors.fs.bin"
+      },
       "cameraMotionVectors": {
         "vertex": "build/dxbc/camera_motion_vectors.vs.bin",
         "fragment": "build/dxbc/camera_motion_vectors.fs.bin"
@@ -1035,6 +1039,10 @@
       },
       "motionVectors": {
         "vertex": "build/spirv/motion_vectors.vs.bin",
+        "fragment": "build/spirv/motion_vectors.fs.bin"
+      },
+      "motionVectorsInstanced": {
+        "vertex": "build/spirv/motion_vectors_instanced.vs.bin",
         "fragment": "build/spirv/motion_vectors.fs.bin"
       },
       "cameraMotionVectors": {

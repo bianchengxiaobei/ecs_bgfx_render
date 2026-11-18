@@ -2,7 +2,7 @@
 
 在 C++20 中用 **entt** 重建 Unity **Entities Graphics 1.0.16** 的运行时能力，并以 **hdrp-bgfx** 作为渲染后端的新项目。
 
-> 当前状态：**M0 已完成**；M1 已收口；M2 已实现持久实例 buffer/上传、BatchTable、DirtyTracker、增量 EcsBatchBuilder 与 EcsDrawSource；ForwardRenderer 已用持久 buffer 实例化 forward opaque、prepass、GBuffer/deferred 与 shadow caster（deferred 在 D3D11/Vulkan、forward 在 Vulkan 的截图与参考一致）；下一步补齐 motion vectors、透明与 unlit 实例化。
+> 当前状态：**M0 已完成**；M1 已收口；M2 已实现持久实例 buffer/上传、BatchTable、DirtyTracker、增量 EcsBatchBuilder 与 EcsDrawSource；ForwardRenderer 已用持久 buffer 实例化 forward opaque、prepass、GBuffer/deferred、motion vectors 与 shadow caster（deferred 与 motion 在 D3D11/Vulkan、forward 在 Vulkan 的截图与参考一致）；下一步补齐透明、ForwardOnly 与 unlit 实例化。
 > 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行，D3D11 + Vulkan 的 `gfx-test` 与 `render-test` 已通过。
 > 后续实现严格按照 `docs/` 中的文档和 `docs/13-milestones.md` 的检查单逐步推进。
 
@@ -81,11 +81,17 @@ ctest --preset vs2022-local-debug
   --screenshot=build\ecs_deferred.png
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3 --deferred `
   --screenshot=build\ecs_deferred_ref.png
+
+# instanced motion vectors 调试视图（上一帧矩阵带 0.5m 位移）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --motion `
+  --screenshot=build\ecs_motion.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=vulkan --frames=3 --motion `
+  --screenshot=build\ecs_motion_ref.png
 ```
 
 `vs2022`（不带 `-local`）是联网/FetchContent 路径；`CMakeUserPresets.json` 只保存本机依赖路径，已被 `.gitignore` 忽略。
 
-> Shader 构建说明：本机 shaderc 的 DXBC `-O 3` 对 `forward.fs` 很慢（单变体约 8 分钟），M0 使用 `renderer/shaders/build` 中已生成的 518 个二进制，并在本地预设中设置 `HBG_BUILD_SHADERS=OFF`。修复/重编译走 `docs/12-testing-benchmarks.md` 的 shader 任务，不要在每次 C++ 构建时触发全量 shader 编译。
+> Shader 构建说明：本机 shaderc 的 DXBC `-O 3` 对 `forward.fs` 很慢（单变体约 8 分钟），M0 使用 `renderer/shaders/build` 中已生成的二进制，并在本地预设中设置 `HBG_BUILD_SHADERS=OFF`。修复/重编译走 `docs/12-testing-benchmarks.md` 的 shader 任务，不要在每次 C++ 构建时触发全量 shader 编译。
 
 ## 计划中的项目结构（M0 已创建）
 

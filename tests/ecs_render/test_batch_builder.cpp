@@ -30,6 +30,20 @@ gfx::VertexLayout makeLayout() {
     return layout;
 }
 
+gfx::VertexLayout makeMotionLayout() {
+    gfx::VertexLayout layout;
+    layout.add(bgfx::Attrib::TexCoord0, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord3, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord4, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord5, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord6, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord7, 4, bgfx::AttribType::Float)
+        .end();
+    return layout;
+}
+
 InstanceStoreConfig storeConfig() {
     InstanceStoreConfig config;
     config.allocatorBytes = 1024;
@@ -117,6 +131,37 @@ TEST_CASE("EcsBatchBuilder writes transforms and assigns render slots") {
     const UploadStats uploadStats = builder.uploads().stats();
     CHECK(uploadStats.uploadedBytes == 128);
     CHECK(uploadStats.uploadedRanges == 1);
+}
+
+TEST_CASE("EcsBatchBuilder writes previous transforms for motion vectors") {
+    ecs::World world;
+    const entt::entity entity = makeRenderable(world.registry(), 1.0f);
+    ecs::BuiltinMaterialPropertyUnity_MatrixPreviousM previous;
+    previous.value = translationX(-3.0f);
+    world.registry().emplace<ecs::BuiltinMaterialPropertyUnity_MatrixPreviousM>(entity, previous);
+
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeMotionLayout(), storeConfig()));
+    CHECK(store.stride() == 128);
+    CHECK(store.previousTransformOffset() == 64);
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t archetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, archetype, 2);
+
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+    const std::uint32_t slot = renderWorld.find(entity);
+    REQUIRE(slot != RenderWorld::kInvalidSlot);
+
+    CHECK(readFloat(store.cpuData(), slot * 128 + 12 * sizeof(float)) ==
+          doctest::Approx(1.0f));
+    CHECK(readFloat(store.cpuData(), slot * 128 + 64 + 12 * sizeof(float)) ==
+          doctest::Approx(-3.0f));
 }
 
 TEST_CASE("EcsBatchBuilder reports missing GPU setup") {

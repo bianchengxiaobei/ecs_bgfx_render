@@ -263,6 +263,25 @@ bgfx::BufferHandle InstanceStore::nativeBuffer() const {
     return m_resources->native(m_buffer);
 }
 
+std::uint32_t InstanceStore::previousTransformOffset() const noexcept {
+    if (!m_initialized) {
+        return 0;
+    }
+    const bgfx::VertexLayout& layout = m_layout.native();
+    if (!layout.has(bgfx::Attrib::TexCoord4) || !layout.has(bgfx::Attrib::TexCoord5) ||
+        !layout.has(bgfx::Attrib::TexCoord6) || !layout.has(bgfx::Attrib::TexCoord7)) {
+        return 0;
+    }
+    const std::uint32_t offset = layout.getOffset(bgfx::Attrib::TexCoord4);
+    if (layout.getOffset(bgfx::Attrib::TexCoord5) != offset + 16 ||
+        layout.getOffset(bgfx::Attrib::TexCoord6) != offset + 32 ||
+        layout.getOffset(bgfx::Attrib::TexCoord7) != offset + 48 ||
+        offset + 64 > m_stride) {
+        return 0;
+    }
+    return offset;
+}
+
 std::uint32_t InstanceStore::startVertex(const GpuAllocation allocation) const noexcept {
     if (!m_initialized || m_stride == 0 || allocation.empty() || allocation.begin % m_stride != 0 ||
         allocation.end > m_physicalBytes) {

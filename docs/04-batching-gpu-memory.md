@@ -97,21 +97,23 @@ struct GraphicsArchetype {
 struct InstanceLayout {
     // 固定部分
     Vec4 world0, world1, world2, world3;      // 4 vec4 = 64B
-    Vec4 prevWorld0..prevWorld3;              // 4 vec4 = 64B（需要 MV 的 pass）
+    Vec4 prevWorld0..prevWorld3;              // 4 vec4 = 64B（当前所有 pass 共用）
     // 属性部分（最多 8 vec4 = 128B）
     Vec4 props[8];
 };
 ```
 
-总预算 256B/实例（16 vec4）。不同 pass 可使用不同布局以减少带宽：
+总预算 256B/实例（16 vec4）。当前 M2/M3 实际使用固定 128B 布局：
 
 | Pass | 布局 | 说明 |
 |---|---|---|
-| Shadow | world (4 vec4) | 与现有 `shadowcaster_instanced` 一致 |
-| Prepass/GBuffer | world (4) | 仅位置/法线/材质 |
-| Forward/Deferred | world (4) + props (最多 8) | 逐实例材质属性 |
-| MotionVectors | world (4) + prevWorld (4) | 静态实体跳过 |
+| Shadow | world (4 vec4) | 共用 128B layout，prevWorld 未读取 |
+| Prepass/GBuffer | world (4) | 共用 128B layout，prevWorld 未读取 |
+| Forward/Deferred | world (4) | 共用 128B layout；逐实例属性待 M5 |
+| MotionVectors | world (4) + prevWorld (4) | `motion_vectors_instanced.vs` 读取 `i_data4..7` |
 | Transparent | world (4) + props (最多 8) | 透明排序后实例化或逐项 |
+
+- 当前 `InstanceStore` 使用 `i_data0..3` 存当前 world、`i_data4..7` 存上一帧 world；静态实体也写 prevWorld，保证 source motion pass 能产生相机运动矢量。
 
 - 每个材质变体只打包它实际使用的属性（类似 EG 的 shader 声明属性集），避免浪费。
 - `propertyLayoutId` 标识布局；shader 变体与布局一一对应。
@@ -306,7 +308,7 @@ new batch key
 - `update` 对新增/迁移 slot 重新 `acquire`，对旧 slot 通过 `RenderWorld::retiredBatchSlots` 释放；transform 变化只上传对应 stride；`Bounds` 只重算受影响 batch 的 bounds，避免全表扫描。
 - 移除/迁移留下的 batch slot 上传零矩阵（完整 stride），`EcsBatchDrawSource` 仍按 `highWater` 绘制，空洞实例退化为零面积；后续再实现 slot compaction。
 - 帧顺序：`extractDirty` → `builder.update`（内部 flush）→ `table.collectGarbage` → `EcsBatchDrawSource::rebuild` → culling/draw。builder 必须先 flush，避免 GC 释放仍有在飞 zero upload 的 batch。
-- `EcsBatchDrawSource` 每 batch 生成一个 `DrawItem`，带 `persistentInstances/firstInstance/instanceCount`；`ForwardRenderer` 直接绑定 `InstanceStore` buffer。当前接管 forward opaque、prepass、GBuffer/deferred 与 shadow caster；`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward。motion/transparent 仍清空；shadow GPU culling/indirect 暂时关闭，走 CPU culling + persistent `ShadowInstanced`。
+- `EcsBatchDrawSource` 每 batch 生成一个 `DrawItem`，带 `persistentInstances/firstInstance/instanceCount`；`ForwardRenderer` 直接绑定 `InstanceStore` buffer。当前接管 forward opaque、prepass、GBuffer/deferred、motion vectors 与 shadow caster；`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward。transparent 仍清空；shadow GPU culling/indirect 暂时关闭，走 CPU culling + persistent `ShadowInstanced`。
 - prepass/GBuffer 复用 `forward_instanced.vs`（varyings 与 forward 一致），只新增 `PrepassInstanced`/`GBufferInstanced` program 选择，避免新增 VS 二进制。
 - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:79-153`（changed component upload）、`EntitiesGraphicsSystem.cs:1969-2030`（batch 移除/GPU 释放）、`DrawCommandGeneration.cs:1110`（`ChunkOffsetInBatch`）。
 

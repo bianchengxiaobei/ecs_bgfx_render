@@ -24,11 +24,12 @@
 | D18 | M2 上传先用 CPU staging + `bgfx::update`，不移植 `ThreadedSparseUploader` compute 上传；60fps 不达标时再切 compute | M2 实施决策 |
 | D19 | entt 脏检测用 `on_update` + `registry.patch` 和显式 `DirtyTracker::markEntity`；不模拟 ECS chunk version | M2 实施决策 |
 | D20 | `BatchTable` 通过 `BatchAllocationPolicy` 解耦 GPU；`InstanceStoreBatchAllocator` 放在 `ecs_gpu`，保持 `ecs_core` 不依赖渲染资源 | M2 实施决策 |
-| D21 | ECS source 接管 forward opaque、prepass、GBuffer/deferred 与 shadow caster；`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward；motion/transparent 后续按 pass 补齐 | M2/M3 实施决策 |
+| D21 | ECS source 接管 forward opaque、prepass、GBuffer/deferred、motion vectors 与 shadow caster；`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward；transparent 后续按 pass 补齐 | M2/M3 实施决策 |
 | D22 | M2 增量 builder 按 slot 处理新增/迁移/脏 transform；旧 slot 通过 `retiredBatchSlots` 释放并写零矩阵，batch bounds 只重算受影响批；source 在结构变化后重 build | M2 实施决策 |
 | D23 | source 模式暂时关闭 GPU shadow culling/indirect，shadow 走 CPU per-request 剔除 + persistent `ShadowInstanced`；避免 GPU caster 数据要求每实例 world 矩阵 | M2 实施决策 |
 | D24 | prepass/GBuffer instanced 复用 `forward_instanced.vs.bin`：三者片元输入相同（`v_worldPos/v_normal/v_tangent/v_bitangent/v_texcoord0`），只新增 `PrepassInstanced`/`GBufferInstanced` program 选择与 manifest 条目，避免新增 VS 和 DXBC 重编译 | M3 实施决策 |
 | D25 | source deferred 只在 `m_gbufferDrawList` 非空时启用；否则回退 forward。deferred 的 forward-only 补绘制仍依赖 `m_forwardOpaqueDrawList`，unlit 的 `ForwardInstancedUnlit` 尚未实现 | M3 实施决策 |
+| D26 | 持久实例布局固定为 128B：`i_data0..3` 当前 world、`i_data4..7` 上一帧 world；`motion_vectors_instanced.vs` 复用 `motion_vectors.fs`。当前所有 opaque batch 都参与 MV，静态 batch 过滤留作后续优化 | M3 实施决策 |
 
 ## 2. 风险登记
 

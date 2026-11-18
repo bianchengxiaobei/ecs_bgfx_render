@@ -64,6 +64,7 @@ public:
     bgfx::BufferHandle nativeBuffer() const;
     const gfx::VertexLayout& layout() const noexcept { return m_layout; }
     std::uint32_t stride() const noexcept { return m_stride; }
+    std::uint32_t previousTransformOffset() const noexcept;
     std::uint32_t startVertex(GpuAllocation allocation) const noexcept;
 
     std::uint64_t capacity() const noexcept { return m_physicalBytes; }

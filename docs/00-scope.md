@@ -47,7 +47,7 @@
 | 全 pass 实例化 | Forward/Deferred GBuffer/Prepass/MotionVectors/Shadow/透明/ForwardOnly | `$HBG/src/render/passes/forward_renderer.cpp` |
 | 逐实例属性 | world/prevWorld/worldToObject/颜色/自发光/裁剪/LOD fade 等 | `EntitiesGraphicsSystem.cs:1037-1115`；`GraphicsArchetype.cs:40-115` |
 | 材质覆盖 | 内置属性组件 + 自定义属性注册 | `MaterialOverride.cs`、`MaterialOverrideAsset.cs` |
-| 运动矢量 | prevWorld、静态实体跳过 MV | `MatrixPreviousSystem.cs`；`$HBG` MotionVectors pass |
+| 运动矢量 | prevWorld 实例属性；当前所有 opaque batch 参与 MV，静态 batch 后续过滤 | `MatrixPreviousSystem.cs`；`$HBG` MotionVectors pass |
 | 阴影 | 主方向光级联、punctual shadow、alpha clip | `$HBG` ShadowManager/ForwardRenderer |
 | Forward/Deferred | 复用 hdrp-bgfx 两条路径 | `$HBG` ForwardRenderer |
 | 统计/调试 | 批次、实例、可见、上传、内存、耗时 | `EntitiesGraphicsStats.cs`；`$HBG` DebugUI |

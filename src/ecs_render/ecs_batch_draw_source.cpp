@@ -53,6 +53,9 @@ void EcsBatchDrawSource::rebuild() {
         item.worldBounds = batch->bounds;
         item.queueType = render::renderQueueType(material.renderQueue);
         item.passMask = render::defaultShaderPassMask(material);
+        if (m_store->previousTransformOffset() == 0) {
+            item.passMask &= ~render::kMotionVectorsPassMask;
+        }
         item.transparent = render::isTransparentQueue(item.queueType);
         item.persistentInstances = true;
         item.firstInstance = static_cast<std::uint32_t>(batch->gpuAllocation.begin / batch->gpuStride);

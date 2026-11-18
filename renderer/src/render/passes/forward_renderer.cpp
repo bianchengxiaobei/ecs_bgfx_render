@@ -2838,7 +2838,15 @@ void ForwardRenderer::buildDrawLists(const RenderScene& scene) {
             m_gbufferDrawList.clear();
         }
         m_transparentDrawList.clear();
-        m_motionVectorDrawList.clear();
+        if (objectMotionVectorsActive()) {
+            sourceDesc.passTags = kMotionVectorsPassMask;
+            sourceDesc.queueRange = kRenderQueueRangeAllOpaque;
+            sourceDesc.sortingCriteria = kOpaqueSortingCriteria;
+            sourceDesc.frustumCull = true;
+            m_motionVectorDrawList.buildFromSource(*m_ecsDrawSource, m_viewState, sourceDesc);
+        } else {
+            m_motionVectorDrawList.clear();
+        }
         if (shadowsActive() && m_shadowManager.valid()) {
             sourceDesc.passTags = shaderPassMask(ShaderPass::ShadowCaster);
             sourceDesc.queueRange = kRenderQueueRangeAllOpaque;
@@ -5398,6 +5406,8 @@ void ForwardRenderer::renderObjectsMotionVectors(gfx::Encoder& encoder, bgfx::Vi
 
     m_globalBinder.upload(m_globalUniforms);
     const std::vector<GpuMesh>& meshes = m_materialSystem.meshes();
+    const gfx::BufferHandle persistentBuffer =
+        m_ecsDrawSource != nullptr ? m_ecsDrawSource->instanceBuffer() : gfx::BufferHandle{};
     for (const DrawItem& item : m_motionVectorDrawList.items()) {
         if (item.meshIndex >= meshes.size() || item.materialIndex >= scene.materials.size()) {
             continue;
@@ -5407,17 +5417,28 @@ void ForwardRenderer::renderObjectsMotionVectors(gfx::Encoder& encoder, bgfx::Vi
         if (!mesh.vertexBuffer.valid() || !mesh.indexBuffer.valid()) {
             continue;
         }
+        if (item.persistentInstances &&
+            (!persistentBuffer.valid() || item.instanceCount == 0)) {
+            continue;
+        }
 
+        const shader::PassId pass = item.persistentInstances
+                                        ? shader::PassId::MotionVectorsInstanced
+                                        : shader::PassId::MotionVectors;
         const gfx::ProgramHandle program =
-            m_shaderLibrary.program(shader::ProgramKey{shader::PassId::MotionVectors, 0, 0});
+            m_shaderLibrary.program(shader::ProgramKey{pass, 0, 0});
         if (!program.valid()) {
             continue;
         }
 
         encoder.setState(motionVectorState(material));
-        encoder.setTransform(item.world.data());
-        m_objectUniforms.prevModel = item.prevWorld;
-        m_objectBinder.upload(m_objectUniforms);
+        if (item.persistentInstances) {
+            encoder.setInstanceDataBuffer(persistentBuffer, item.firstInstance, item.instanceCount);
+        } else {
+            encoder.setTransform(item.world.data());
+            m_objectUniforms.prevModel = item.prevWorld;
+            m_objectBinder.upload(m_objectUniforms);
+        }
         encoder.setVertexBuffer(0, mesh.vertexBuffer);
         encoder.setIndexBuffer(mesh.indexBuffer, item.indexOffset, item.indexCount);
         encoder.submit(view, program);

@@ -19,7 +19,7 @@
 | BatchKey / BatchTable / 容量拆分与 GC | `src/ecs_render/batch_key.h`、`batch_table.h/.cpp` |
 | 属性布局 / layoutId / maxEntitiesPerBatch | `src/ecs_render/graphics_archetype.h/.cpp` |
 | GPU 持久实例区 best-fit 分配/合并 | `src/ecs_render/gpu_allocator.h/.cpp` |
-| 测试 | `tests/ecs/*`、`tests/ecs_asset/*`、`tests/ecs_render/*`（80 cases / 993 assertions） |
+| 测试 | `tests/ecs/*`、`tests/ecs_asset/*`、`tests/ecs_render/*`（81 cases / 1001 assertions） |
 
 尚未实现：脏增量、1M 静态渲染基准；1M CPU 侧导入/提取基准已加入 `tools/bench_static_scene.cpp`，旧 RenderScene 桥已用 3 实例 smoke 验证。
 
@@ -37,7 +37,8 @@
 
 ```cpp
 struct LocalToWorld { Mat4 value; };
-struct LocalToWorldPrevious { Mat4 value; };   // 仅动态/需要运动矢量的实体
+struct PreviousLocalToWorld { Mat4 value; };   // 预留
+struct BuiltinMaterialPropertyUnity_MatrixPreviousM { Mat4 value; }; // extraction 读取；当前所有 render slot 都写 GPU prevWorld
 struct WorldToLocal { Mat4 value; };           // 可选，按需生成
 struct RenderBounds { AABB local; };
 struct WorldRenderBounds { AABB world; };      // 提取阶段写入
@@ -45,7 +46,7 @@ struct ChunkWorldRenderBounds { AABB world; }; // 本项目用 Batch 级 AABB �
 ```
 
 - `LocalToWorld` 由用户/场景系统写入；写入后 `registry.patch<LocalToWorld>()` 或 `DirtyTracker::markEntity`，否则增量 extraction 看不到变化。
-- `LocalToWorldPrevious` 由 `motion` 系统维护；静态实体可没有该组件。
+- `BuiltinMaterialPropertyUnity_MatrixPreviousM` 由 extraction 读取；缺失时回退当前 world，GPU 端仍保留 64B prevWorld。`PreviousLocalToWorld` 预留给 motion 系统。
 - `WorldRenderBounds` 由 bounds 系统计算：`WorldRenderBounds = transformBounds(LocalToWorld, RenderBounds)`。
 - 批级 AABB 由 `RenderWorld` 聚合，不需要 chunk component。
 
@@ -203,7 +204,7 @@ struct EntityRenderInfo {
 struct RenderWorld {
     // 按 slot 索引
     std::vector<Mat4> world;             // 64B
-    std::vector<Mat4> prevWorld;         // 动态实体；静态可为空
+    std::vector<Mat4> prevWorld;         // 64B；缺失组件时回退 world
     std::vector<AABB> worldBounds;       // 32B
     std::vector<EntityRenderInfo> info;  // 24B
     std::vector<entt::entity> entities;  // 反查
@@ -224,7 +225,7 @@ struct RenderWorld {
 - `worldBounds` 由 bounds 系统写入；`batchBounds` 由提取/结构变化时聚合。
 - `slotToBatch`/`slotInBatch` 用于绘制和上传定位；`EcsBatchBuilder` 在 batch 分配后写入，`remove`/slot 复用时自动清空。`EcsBatchDrawSource` 消费 BatchTable 的 GPU range。
 - `remove` 在清空映射前把 `{batch, slotInBatch, renderSlot}` 记入 `retiredBatchSlots`；`EcsBatchBuilder::update` 消费它并释放旧 batch slot，因此 extraction 先移除 slot 也不会漏掉 GPU range。
-- 静态实体不存 `prevWorld`（用 `flags` 判断）。
+- 当前所有 render slot 都保留 `prevWorld`（GPU stride 128B）；后续可按静态 batch 过滤 MV 以节省带宽和 draw。
 
 ### 3.3 slot 生命周期
 

@@ -41,6 +41,7 @@ enum class PassId : uint8_t {
     Prepass,
     PrepassInstanced,
     MotionVectors,
+    MotionVectorsInstanced,
     CameraMotionVectors,
     DepthPyramidCopy,
     DepthPyramidDownsample,

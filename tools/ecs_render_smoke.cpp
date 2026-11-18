@@ -95,6 +95,7 @@ hbg::render::Light makeLight() {
 
 hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry& assets,
                                            const std::vector<hbg::Mat4>& transforms,
+                                           const std::vector<hbg::Mat4>& previousTransforms,
                                            const hbg::render::RenderScene& templateScene,
                                            bool includeGround) {
     hbg::render::RenderScene scene;
@@ -121,11 +122,13 @@ hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry&
         ground.worldBounds = hbg::transformBounds(ground.world, mesh.bounds);
         scene.objects.push_back(ground);
     }
-    for (const hbg::Mat4& transform : transforms) {
+    for (std::size_t index = 0; index < transforms.size(); ++index) {
+        const hbg::Mat4& transform = transforms[index];
         hbg::render::RenderObject object;
         object.meshIndex = 0;
         object.world = transform;
-        object.prevWorld = transform;
+        object.prevWorld =
+            index < previousTransforms.size() ? previousTransforms[index] : transform;
         object.worldBounds = hbg::transformBounds(transform, mesh.bounds);
         scene.objects.push_back(object);
     }
@@ -139,6 +142,10 @@ hbg::gfx::VertexLayout makeInstanceLayout() {
         .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord3, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord4, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord5, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord6, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord7, 4, bgfx::AttribType::Float)
         .end();
     return layout;
 }
@@ -192,6 +199,7 @@ int main(int argc, char** argv) {
     std::string screenshot;
     bool shadows = false;
     bool deferred = false;
+    bool motion = false;
     bgfx::RendererType::Enum backend = bgfx::RendererType::Direct3D11;
 
     for (int index = 1; index < argc; ++index) {
@@ -208,6 +216,8 @@ int main(int argc, char** argv) {
             shadows = true;
         } else if (argument == "--deferred") {
             deferred = true;
+        } else if (argument == "--motion") {
+            motion = true;
         } else if (argument.rfind("--backend=", 0) == 0) {
             const auto parsed = hbg::parseBackend(argument.substr(10));
             if (!parsed.has_value()) {
@@ -217,7 +227,7 @@ int main(int argc, char** argv) {
             backend = *parsed;
         } else {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
-                                 "[--frames=N] [--screenshot=path] [--shadows] [--deferred]\n",
+                                 "[--frames=N] [--screenshot=path] [--shadows] [--deferred] [--motion]\n",
                          argv[0]);
             return 2;
         }
@@ -239,6 +249,16 @@ int main(int argc, char** argv) {
     blob.count = 3;
     blob.transforms = {translation(-1.5f, 0.0f, 0.0f), translation(0.0f, 0.0f, 0.0f),
                        translation(1.5f, 0.0f, 0.0f)};
+    std::vector<hbg::Mat4> previousTransforms;
+    if (motion) {
+        previousTransforms.reserve(blob.transforms.size());
+        for (const hbg::Mat4& transform : blob.transforms) {
+            hbg::Mat4 previous = transform;
+            previous.values[12] -= 0.5f;
+            previousTransforms.push_back(previous);
+        }
+        blob.previousTransforms = previousTransforms;
+    }
 
     std::string error;
     if (!hbg::ecs_asset::importInstanceGroup(world, assets, group, blob, &error)) {
@@ -255,6 +275,9 @@ int main(int argc, char** argv) {
         hbg::ecs_asset::InstanceBlob groundBlob;
         groundBlob.count = 1;
         groundBlob.transforms = {groundTransform()};
+        if (motion) {
+            groundBlob.previousTransforms = groundBlob.transforms;
+        }
         if (!hbg::ecs_asset::importInstanceGroup(world, assets, groundGroup, groundBlob, &error)) {
             std::fprintf(stderr, "ecs ground import failed: %s\n", error.c_str());
             return 1;
@@ -276,7 +299,8 @@ int main(int argc, char** argv) {
 
     hbg::render::RenderScene reference;
     if (mode == "reference") {
-        reference = makeReferenceScene(assets, blob.transforms, templateScene, shadows);
+        reference =
+            makeReferenceScene(assets, blob.transforms, previousTransforms, templateScene, shadows);
     }
     hbg::render::RenderScene& scene = mode == "reference" ? reference : bridge.scene();
 
@@ -320,9 +344,14 @@ int main(int argc, char** argv) {
     if (deferred) {
         pipelineSettings.supportedLitShaderMode = hbg::render::SupportedLitShaderMode::Both;
     }
+    if (motion) {
+        frameSettings.setEnabled(hbg::render::FrameSettingsField::MotionVectors, true);
+        frameSettings.setEnabled(hbg::render::FrameSettingsField::ObjectMotionVectors, true);
+    }
     renderer.setSettings(pipelineSettings, frameSettings);
     renderer.setShadowsEnabled(shadows);
-    renderer.setDebugDisplayMode(hbg::render::DebugDisplayMode::None);
+    renderer.setDebugDisplayMode(motion ? hbg::render::DebugDisplayMode::MotionVectors
+                                        : hbg::render::DebugDisplayMode::None);
 
     if (!validateInstanceStore(device.resources())) {
         std::fprintf(stderr, "instance store validation failed\n");
@@ -399,11 +428,11 @@ int main(int argc, char** argv) {
     const bgfx::Stats* stats = bgfx::getStats();
     const std::uint32_t drawCalls = stats != nullptr ? stats->numDraw : 0;
     std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u ecs_source=%d "
-                "ecs_batches=%u shadows=%d deferred=%d deferred_active=%d\n",
+                "ecs_batches=%u shadows=%d deferred=%d deferred_active=%d motion=%d\n",
                 mode.c_str(), scene.objects.size(), scene.meshes.size(), scene.materials.size(),
                 drawCalls, diagnostics.passCount, diagnostics.ecsDrawSource ? 1 : 0,
                 diagnostics.ecsDrawBatches, shadows ? 1 : 0, deferred ? 1 : 0,
-                diagnostics.deferred ? 1 : 0);
+                diagnostics.deferred ? 1 : 0, motion ? 1 : 0);
 
     renderer.setDrawSource(nullptr);
     ecsSource.reset();

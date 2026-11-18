@@ -195,15 +195,14 @@ ecs-graphics/
 
 - entt registry：1M 实体 × 约 100–200B（组件 + sparse set 开销）。
 - RenderWorld：
-  - 1M × (world 64B + bounds 32B + ids 16B) ≈ 112MB
-  - 动态实体额外 prevWorld 64B
+  - 1M × (world 64B + prevWorld 64B + bounds 32B + ids 16B) ≈ 176MB
   - 属性流：按材质变体，仅存需要的属性
 - 可见列表/命令：只与可见数相关（100k 级），不随 1M 线性增长。
 - 资产：mesh/material/texture 由 `ecs_asset` 持有。
 
 ### 5.2 GPU
 
-- 实例数据：1M × 64–256B = 64–256MB，分块（64MB/块）。
+- 实例数据：1M × 128B（当前 + 上一帧 world）= 128MB；加入逐实例属性后上限 256B，分块（64MB/块）。
 - 材质属性流：与实例数据合并或独立 SoA buffer。
 - 可见压实缓冲：per-view 最大可见数 × 实例 stride；可复用。
 - 阴影/RT/后处理：复用 hdrp-bgfx 现有预算。
@@ -395,7 +394,7 @@ public:
 }
 ```
 
-`DrawItem` 增加 `persistentInstances/firstInstance/instanceCount`；`DrawList::buildFromSource` 过滤、排序并分组。`ForwardRenderer` 增加 `setDrawSource(EcsDrawSource*)`，source 模式下不再遍历 `RenderScene.objects`；forward opaque、prepass、GBuffer/deferred 与 shadow caster 已使用持久 range，`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward；motion/transparent 留到后续。旧路径保留用于编辑器/对照场景。`EcsBatchDrawSource` 在 `ecs_draw` 库中把 `BatchTable` 的 batch 转成带完整 opaque pass mask 的 `DrawItem`。
+`DrawItem` 增加 `persistentInstances/firstInstance/instanceCount`；`DrawList::buildFromSource` 过滤、排序并分组。`ForwardRenderer` 增加 `setDrawSource(EcsDrawSource*)`，source 模式下不再遍历 `RenderScene.objects`；forward opaque、prepass、GBuffer/deferred、motion vectors 与 shadow caster 已使用持久 range，`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward；transparent 留到后续。旧路径保留用于编辑器/对照场景。`EcsBatchDrawSource` 在 `ecs_draw` 库中把 `BatchTable` 的 batch 转成带完整 opaque pass mask 的 `DrawItem`。
 
 `EcsBatchBuilder` 的帧序为：`extractDirty` 更新 `RenderWorld`，`builder.update(dirty)` 处理新增/迁移/脏 slot 并 flush 上传，`BatchTable::collectGarbage` 回收空批，最后 `EcsBatchDrawSource::rebuild` 刷新 batch 列表。移除 slot 在 `RenderWorld` 中记录到 `retiredBatchSlots`，builder 释放旧 batch slot 并写零矩阵，避免 batch `highWater` 中留下旧实例。
 

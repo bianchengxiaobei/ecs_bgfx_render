@@ -10,7 +10,7 @@
 | RelWithDebInfo `ctest --preset vs2022-local-relwithdebinfo` | **3/3 passed** |
 | `hbg_tests` | **232 cases / 29,317 assertions** |
 | `hbg_idl_check` | pass |
-| `ecs_graphics_tests` | **80 cases / 993 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot/batch mapping、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、GpuAllocator、InstanceStore、UploadQueue、batch GPU allocation/builder/draw source） |
+| `ecs_graphics_tests` | **81 cases / 1001 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot/batch mapping、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、GpuAllocator、InstanceStore、UploadQueue、batch GPU allocation/builder/draw source、prevWorld 写入） |
 | D3D11 `--gfx-test` | exit 0，`draw=2 compute=1 textures=5 triangles=24` |
 | Vulkan `--gfx-test` | exit 0，同上 |
 | D3D11/Vulkan `--render-test`（BoxTextured） | 两张 1280×720 截图 **0 diff**（Debug + RelWithDebInfo） |
@@ -51,17 +51,18 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 - `InstanceStore` 已接入持久 `StorageVertex` buffer：stride 对齐分配、复用、物理容量倍增、CPU shadow 保数据、非法写范围/配置测试。
 - `UploadQueue` 已完成 CPU staging、相邻区间合并、重叠拒绝、3 帧 in-flight ring 与统计；真实 `bgfx::update` 路径由 smoke 覆盖。
 - `DirtyTracker`/`DirtyObserver` 已完成按 kind 的连续 slot 区间、added/removed 去重和 entt observer；`extractDirty` 只刷新脏 slot，测试覆盖 observer patch、增量更新和移除。
-- `BatchTable` 已接入 `InstanceStore`：每批 GPU range、`gpuInstanceIndex`、GC/clear/析构释放；`EcsBatchBuilder` 写 64B transform、聚合 bounds。
+- `BatchTable` 已接入 `InstanceStore`：每批 GPU range、`gpuInstanceIndex`、GC/clear/析构释放；`EcsBatchBuilder` 写 128B 实例（当前/上一帧 world）、聚合 bounds。
 - `EcsBatchBuilder::update(dirty)` 已接入 `DirtyTracker`：只上传脏 transform、迁移 mesh/material key、释放/清零移除 slot、重算受影响 batch bounds；测试覆盖增量 transform、移除缩 bounds、material 迁移、retired slot 复用无重叠上传。
-- `EcsBatchDrawSource` + `ForwardRenderer::setDrawSource` 已接入：每 batch 一个 persistent `DrawItem`，ForwardRenderer 用持久 buffer + `firstInstance/count` 提交 forward opaque、prepass、GBuffer/deferred 与 shadow caster。
-- `PassId::PrepassInstanced`/`GBufferInstanced` 复用 `forward_instanced.vs.bin`（prepass/gbuffer 片元输入与 forward 一致）；source 分支构建 prepass/gbuffer 列表，`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward。
+- `EcsBatchDrawSource` + `ForwardRenderer::setDrawSource` 已接入：每 batch 一个 persistent `DrawItem`，ForwardRenderer 用持久 buffer + `firstInstance/count` 提交 forward opaque、prepass、GBuffer/deferred、motion vectors 与 shadow caster。
+- `PassId::PrepassInstanced`/`GBufferInstanced` 复用 `forward_instanced.vs.bin`（prepass/gbuffer 片元输入与 forward 一致）；`PassId::MotionVectorsInstanced` 复用 `motion_vectors.fs.bin`；source 分支构建 prepass/gbuffer/motion 列表，`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward。
 - `drawShadowBatch` 支持 persistent range；source 模式关闭 GPU shadow culling/indirect，改用 CPU per-request 剔除。`--shadows` smoke 增加地面接收阴影。
 - `ecs_render_smoke` 新增 GPU 集成检查：创建 64KiB `InstanceStore`，通过 `UploadQueue` 写入并分配触发 128KiB 增长；D3D11/Vulkan Debug 均 exit 0。
-- M2 ECS source smoke（3 cube，Vulkan forward）：`ecs_source=1`、`ecs_batches=1`、`draws=29`（参考路径 34，prepass/depth pyramid 已启用）；reference/ECS 截图 SHA256 仍为 `49E969...`。
-- M2 shadow smoke（3 cube + ground，Vulkan forward）：`--shadows`，reference 44 draws / ECS 37 draws，reference/ECS SHA256 一致 `7345AF...`。
-- M3 deferred source smoke（3 cube）：`--deferred`，`deferred_active=1`；reference 39 draws / ECS 32 draws；D3D11、Vulkan 各自 reference/ECS 逐字节一致，且无 shadow 时两后端 SHA256 均为 `22B8AC...`。
-- M3 deferred + shadow smoke（3 cube + ground）：reference 50 draws / ECS 40 draws；D3D11 与 Vulkan 各自 reference/ECS 一致（两后端之间仍有正常后端差异）。
-- 当前测试总量 **80 cases / 993 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
+- M2 ECS source smoke（3 cube，Vulkan forward）：`ecs_source=1`、`ecs_batches=1`、`draws=30`、`passes=31`（参考路径 34/31，prepass/depth pyramid/motion 已启用）；reference/ECS 截图 SHA256 仍为 `49E969...`。
+- M2 shadow smoke（3 cube + ground，Vulkan forward）：`--shadows`，reference 44 draws / ECS 38 draws，reference/ECS SHA256 一致 `7345AF...`。
+- M3 deferred source smoke（3 cube）：`--deferred`，`deferred_active=1`；reference 39 draws / ECS 33 draws；D3D11、Vulkan 各自 reference/ECS 逐字节一致，且无 shadow 时两后端 SHA256 均为 `22B8AC...`。
+- M3 deferred + shadow smoke（3 cube + ground）：reference 50 draws / ECS 41 draws；D3D11 与 Vulkan 各自 reference/ECS 一致（两后端之间仍有正常后端差异）。
+- M3 motion smoke（3 cube，`--motion`，上一帧 world 左移 0.5m，debug 视图）：Vulkan forward reference 34/31、ECS 30/31；Vulkan forward + shadow 44/35、ECS 38/35；D3D11/Vulkan deferred reference 39/33、ECS 33/33；所有 reference/ECS 及后端间 SHA256 均为 `C007F2...`，debug 图像约 48.5k 非黑像素、2 种颜色，确认 `i_data4..7` 上一帧矩阵被实际使用。
+- 当前测试总量 **81 cases / 1001 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
 
 ## 1. 测试分层
 
@@ -73,8 +74,8 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 | `test_dirty_tracker` | 按 kind 区间合并、consume/clear、added/removed 去重、observer + 增量 extraction | `docs/03` |
 | `test_batch_table` | BatchKey 去重、容量拆分、slot 复用、GC、instance range 合并、bounds | `docs/04` |
 | `test_batch_gpu` | 每批 GPU range、`gpuInstanceIndex`、GC 释放/复用、非法 archetype、clear/析构释放 | `docs/04` |
-| `test_batch_builder` | BatchKey 分组、slot 映射、transform 写入、batch bounds、上传统计、GPU 配置失败 | `docs/04` |
-| `test_batch_draw_source` | 每 batch persistent DrawItem、mesh view/material/instance range、forward/prepass/GBuffer/shadow pass mask、缺失 mesh view 跳过 | `docs/04` |
+| `test_batch_builder` | BatchKey 分组、slot 映射、128B transform/prevWorld 写入、batch bounds、上传统计、GPU 配置失败 | `docs/04` |
+| `test_batch_draw_source` | 每 batch persistent DrawItem、mesh view/material/instance range、forward/prepass/GBuffer/motion/shadow pass mask、缺失 mesh view 跳过 | `docs/04` |
 | `test_gpu_allocator` | best-fit、对齐、释放/coalesce、Resize/增长、sub-block、double release、随机 fuzz、validate | `$EG/.../HeapAllocator.cs` |
 | `test_instance_store` | stride 分配、复用、物理增长/保数据、写范围/对齐、非法配置 | `docs/04` |
 | `test_upload` | 脏区间合并、重叠拒绝、stride/范围校验、帧在飞回收、空 flush | `docs/04` |

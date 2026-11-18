@@ -267,6 +267,11 @@ bool EcsBatchBuilder::enqueueTransform(const RenderWorld& renderWorld,
     std::fill(m_instanceData.begin(), m_instanceData.end(), std::byte{0});
     std::memcpy(m_instanceData.data(), renderWorld.localToWorld()[slot].values.data(),
                 sizeof(Mat4));
+    const std::uint32_t previousOffset = m_store->previousTransformOffset();
+    if (previousOffset != 0) {
+        std::memcpy(m_instanceData.data() + previousOffset,
+                    renderWorld.previousLocalToWorld()[slot].values.data(), sizeof(Mat4));
+    }
 
     const std::uint64_t offset =
         batch->gpuAllocation.begin + static_cast<std::uint64_t>(slotInBatch) * stride;

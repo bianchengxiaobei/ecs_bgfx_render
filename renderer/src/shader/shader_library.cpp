@@ -163,6 +163,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto prepass = backend->find("prepass");
     const auto prepassInstanced = backend->find("prepassInstanced");
     const auto motionVectors = backend->find("motionVectors");
+    const auto motionVectorsInstanced = backend->find("motionVectorsInstanced");
     const auto cameraMotionVectors = backend->find("cameraMotionVectors");
     const auto depthPyramidCopy = backend->find("depthPyramidCopy");
     const auto depthPyramidDownsample = backend->find("depthPyramidDownsample");
@@ -221,7 +222,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     if (forward == backend->end() || forwardInstanced == backend->end() || tonemap == backend->end() ||
         shadow == backend->end() || shadowInstanced == backend->end() || shadowCull == backend->end() ||
         prepass == backend->end() || prepassInstanced == backend->end() ||
-        motionVectors == backend->end() || cameraMotionVectors == backend->end() ||
+        motionVectors == backend->end() || motionVectorsInstanced == backend->end() ||
+        cameraMotionVectors == backend->end() ||
         depthPyramidCopy == backend->end() || depthPyramidDownsample == backend->end() || sky == backend->end() ||
         volumetricFog == backend->end() || volumetricFogComposite == backend->end() ||
         debugLightData == backend->end() ||
@@ -338,6 +340,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.prepass = readFiles(*prepass, true);
     m_files.prepassInstanced = readFiles(*prepassInstanced, true);
     m_files.motionVectors = readFiles(*motionVectors, false);
+    m_files.motionVectorsInstanced = readFiles(*motionVectorsInstanced, false);
     m_files.cameraMotionVectors = readFiles(*cameraMotionVectors, false);
     m_files.depthPyramidCopy = readFiles(*depthPyramidCopy, false);
     m_files.depthPyramidDownsample = readFiles(*depthPyramidDownsample, false);
@@ -410,7 +413,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.shadowInstanced.fragments.empty() && !m_files.prepass.vertex.empty() &&
               !m_files.prepass.fragments.empty() && !m_files.prepassInstanced.vertex.empty() &&
               !m_files.prepassInstanced.fragments.empty() && !m_files.motionVectors.vertex.empty() &&
-              !m_files.motionVectors.fragments.empty() && !m_files.cameraMotionVectors.vertex.empty() &&
+              !m_files.motionVectors.fragments.empty() && !m_files.motionVectorsInstanced.vertex.empty() &&
+              !m_files.motionVectorsInstanced.fragments.empty() && !m_files.cameraMotionVectors.vertex.empty() &&
               !m_files.cameraMotionVectors.fragments.empty() && !m_files.depthPyramidCopy.vertex.empty() &&
               !m_files.depthPyramidCopy.fragments.empty() && !m_files.depthPyramidDownsample.vertex.empty() &&
               !m_files.depthPyramidDownsample.fragments.empty() && !m_files.sky.vertex.empty() &&
@@ -656,6 +660,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::MotionVectors:
         files = &m_files.motionVectors;
+        variant = 0;
+        break;
+    case PassId::MotionVectorsInstanced:
+        files = &m_files.motionVectorsInstanced;
         variant = 0;
         break;
     case PassId::CameraMotionVectors:

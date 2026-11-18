@@ -60,7 +60,7 @@
   - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:63-219`（理解提取内容）
 - [x] 临时“ECS → RenderScene”桥：`src/ecs_asset/ecs_render_scene.*` 把 RenderWorld 写回 `RenderScene.objects`；按 `(mesh, material, submesh)` 生成单 submesh view，旧 ForwardRenderer 可直接渲染。
   - 参考：`$HBG/src/render/scene/render_object.h:11-21`、`forward_renderer.cpp:2808-2880`、`draw_list.cpp:59-150`
-- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（80 cases / 993 assertions，含 M2 batch/archetype/allocator/instance-store/upload/dirty-tracker/batch-gpu/batch-builder/draw-source 测试）。
+- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（81 cases / 1001 assertions，含 M2 batch/archetype/allocator/instance-store/upload/dirty-tracker/batch-gpu/batch-builder/draw-source/prevWorld 测试）。
 - [x] 1M 静态实例导入/提取基准：`tools/bench_static_scene.cpp`，RelWithDebInfo import **725–758 ms** / extraction **854–978 ms**；Debug 13.9 s / 21.1 s。
 - [x] 旧 ForwardRenderer 小场景渲染 smoke：`tools/ecs_render_smoke.cpp`，3 实例；M1 bridge 路径 D3D11/Vulkan 与直接 `RenderScene` 参考路径截图 **byte_diff=0**。当前 `--mode=ecs` 已切换到 M2 persistent instance source。
 
@@ -97,7 +97,7 @@
   - 实现：`RenderBatch::gpuAllocation/gpuStride`、`BatchTable::gpuInstanceIndex`、`RenderWorld::slotToBatch/slotInBatch`。测试覆盖分配、GC 复用、失败路径和释放。
 - [x] `src/ecs_render/batch_builder.*`：RenderWorld slot → BatchTable/InstanceStore 初始写入与增量更新。
   - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:79-153`、`EntitiesGraphicsSystem.cs:1969-2030, 2151-2253`、`DrawCommandGeneration.cs:1110`
-  - 实现：`rebuild` 按 `MaterialMeshInfo` 生成 BatchKey 并全量建批；`update(dirty)` 只处理新增/迁移/脏 slot，写 `LocalToWorld` 到持久 buffer，通过 `retiredBatchSlots` 释放旧 slot，聚合/重算受影响 batch bounds，经 `UploadQueue` 合并上传并消费脏标记。
+  - 实现：`rebuild` 按 `MaterialMeshInfo` 生成 BatchKey 并全量建批；`update(dirty)` 只处理新增/迁移/脏 slot，写 `LocalToWorld`/`previousLocalToWorld` 到 128B 持久 buffer，通过 `retiredBatchSlots` 释放旧 slot，聚合/重算受影响 batch bounds，经 `UploadQueue` 合并上传并消费脏标记。
   - 差异：移除/迁移留下的 batch hole 用零矩阵填充，`EcsBatchDrawSource` 仍按 `highWater` 绘制；还没有 slot compaction。batch 结构变化后调用方需 `EcsBatchDrawSource::rebuild()`。
 - [x] `src/ecs_render/upload.*`：脏区间、staging ring、3 帧在飞、`bgfx::update`。
   - 参考：`$EG/.../SparseUploader.cs:698-816`、`GpuUploadOperation.cs:12-100`、`EntitiesGraphicsChunkUpdate.cs:109-149`；`$HBG/src/gfx/buffer.cpp:217-252`
@@ -112,7 +112,7 @@
   - `renderer/src/render/passes/forward_renderer.*`：`setDrawSource`
   - 参考：`docs/05` §5、`docs/11` §3.2–3.3
   - 实现：`EcsBatchDrawSource` 每 batch 生成一个 persistent `DrawItem`；`DrawList::buildFromSource` 做 pass/queue/frustum 过滤和排序；`ForwardRenderer` 用 `setInstanceDataBuffer(persistent, firstInstance, count)`。
-  - 差异：当前 source 接管 forward opaque、prepass、GBuffer/deferred 与 shadow caster；deferred 在 `m_gbufferDrawList` 非空时启用，否则回退 forward。motion vectors、透明与 unlit 实例化仍待补齐。shadow 暂用 CPU culling，关闭 source 模式的 GPU shadow culling/indirect。
+  - 差异：当前 source 接管 forward opaque、prepass、GBuffer/deferred、motion vectors 与 shadow caster；deferred 在 `m_gbufferDrawList` 非空时启用，否则回退 forward。透明、ForwardOnly 与 unlit 实例化仍待补齐。shadow 暂用 CPU culling，关闭 source 模式的 GPU shadow culling/indirect。
 - [x] Forward instanced 使用持久实例 buffer + 每批 offset。
   - 参考：`$HBG/.../forward_renderer.cpp:4470-4511, 4573-4661`
 - [x] Shadow instanced 使用持久实例 buffer + 每批 offset。
@@ -135,26 +135,31 @@
 
 ### 任务
 
-- [ ] `src/ecs/systems/motion.*`：prevWorld/MatrixPrevious 更新。
+- [x] prevWorld/MatrixPrevious 更新（`extraction` + `EcsBatchBuilder`）。
   - 参考：`$EG/.../MatrixPreviousSystem.cs:14-72`
+  - 实现：提取 `BuiltinMaterialPropertyUnity_MatrixPreviousM` 到 `RenderWorld::previousLocalToWorld`；`EcsBatchBuilder` 在 128B layout 的 `i_data4..7` 写入上一帧 world；缺失组件时回退当前 world。
 - [x] `src/ecs_render/dirty_tracker.*`：结构性变更队列（新增/删除/迁移，M2 已按 slot 实现）。
   - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1740-1846`（新 chunk/旧 chunk/GC）
 - [ ] `RenderFilterSettings` → `BatchFilterSettings`；filter 表/索引。
   - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1154-1188`
 - [ ] 全 pass instanced VS：
-  - [x] prepass/gbuffer 复用 `forward_instanced.vs.sc`（见下一条）；`motion_vectors_instanced.vs.sc`、`forward_unlit_instanced.vs.sc` 仍待实现
-  - 参考：`$HBG/shaders/passes/forward_instanced.vs.sc`、`varying_instanced.def.sc`
+  - [x] prepass/gbuffer 复用 `forward_instanced.vs.sc`；`motion_vectors_instanced.vs.sc` 已新增并复用 `motion_vectors.fs.sc`；`forward_unlit_instanced.vs.sc` 仍待实现
+  - 参考：`$HBG/shaders/passes/forward_instanced.vs.sc`、`varying_instanced.def.sc`；`$EG/.../MatrixPreviousSystem.cs:14-72`
 - [x] Prepass/GBuffer instanced + source deferred：
   - `PassId::PrepassInstanced`、`GBufferInstanced`；复用 `forward_instanced.vs.bin`，因为 prepass/gbuffer 片元输入与 forward 完全一致；manifest 只新增 pass 条目，不新增 VS 变体。
   - source 分支构建 `m_prepassDrawList`/`m_gbufferDrawList`，`renderPrepass`/`renderGBufferPass` 对 persistent item 绑定 `InstanceStore` range；`m_gbufferDrawList` 非空时允许 source deferred，否则回退 forward。
   - 验证：`ecs_render_smoke --deferred` 的 reference/ECS 在 D3D11/Vulkan 均逐字节一致；`--deferred --shadows` 亦一致。
-  - 差异：motion vectors、透明、ForwardOnly/Unlit 仍未走 instanced source；decal 与 source 组合暂不支持。
+  - 差异：透明、ForwardOnly/Unlit 仍未走 instanced source；decal 与 source 组合暂不支持。
 - [ ] `ForwardRenderer` 改造：pass-aware program 选择、实例 buffer range、透明排序。
   - 参考：`$HBG/.../forward_renderer.cpp:5232-5562`
 - [ ] 修复 `drawForwardBatch` 对 ForwardOnly/Unlit 使用 `ForwardInstanced` 的问题。
   - 参考：`$HBG/.../forward_renderer.cpp:4573-4661, 5546-5561`
 - [ ] 透明 pass：逐 item 排序保持；确保深度正确。
-- [ ] 测试：动态场景截图、过滤/阴影开关、MV。
+- [x] Motion vectors instanced source：
+  - 128B 实例布局（`i_data0..3` 当前 world、`i_data4..7` 上一帧 world）+ `PassId::MotionVectorsInstanced`。
+  - `renderObjectsMotionVectors` 对 persistent item 绑定 `InstanceStore` range，复用 `motion_vectors.fs`；source 分支按 `kMotionVectorsPassMask` 构建列表。
+  - 验证：`--motion` debug 视图在 Vulkan forward/forward+shadow/deferred 与 D3D11 deferred 下 reference/ECS SHA256 均为 `C007F2...`，非零运动像素约 48.5k。
+- [ ] 测试：动态场景截图、过滤/阴影开关、MV（基础 MV 已完成，动态跨帧场景待补）。
 
 **Gate A2**：
 - 10k 动态 + 990k 静态稳定。

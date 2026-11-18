@@ -25,6 +25,10 @@ gfx::VertexLayout makeLayout() {
         .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord3, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord4, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord5, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord6, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord7, 4, bgfx::AttribType::Float)
         .end();
     return layout;
 }
@@ -118,6 +122,7 @@ TEST_CASE("EcsBatchDrawSource builds one persistent item per batch") {
     CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::ShadowCaster)) != 0);
     CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::DepthOnly)) != 0);
     CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::GBuffer)) != 0);
+    CHECK((item.passMask & render::kMotionVectorsPassMask) != 0);
     CHECK((item.passMask & render::kForwardPassMask) != 0);
     CHECK(item.worldBounds.valid());
     CHECK(item.batchKey != 0);
