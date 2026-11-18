@@ -19,7 +19,7 @@
 | BatchKey / BatchTable / 容量拆分与 GC | `src/ecs_render/batch_key.h`、`batch_table.h/.cpp` |
 | 属性布局 / layoutId / maxEntitiesPerBatch | `src/ecs_render/graphics_archetype.h/.cpp` |
 | GPU 持久实例区 best-fit 分配/合并 | `src/ecs_render/gpu_allocator.h/.cpp` |
-| 测试 | `tests/ecs/*`、`tests/ecs_asset/*`、`tests/ecs_render/*`（62 cases / 737 assertions） |
+| 测试 | `tests/ecs/*`、`tests/ecs_asset/*`、`tests/ecs_render/*`（67 cases / 790 assertions） |
 
 尚未实现：脏增量、1M 静态渲染基准；1M CPU 侧导入/提取基准已加入 `tools/bench_static_scene.cpp`，旧 RenderScene 桥已用 3 实例 smoke 验证。
 
@@ -44,7 +44,7 @@ struct WorldRenderBounds { AABB world; };      // 提取阶段写入
 struct ChunkWorldRenderBounds { AABB world; }; // 本项目用 Batch 级 AABB 代替
 ```
 
-- `LocalToWorld` 由用户/场景系统写入；写入时必须 `markTransformDirty`。
+- `LocalToWorld` 由用户/场景系统写入；写入后 `registry.patch<LocalToWorld>()` 或 `DirtyTracker::markEntity`，否则增量 extraction 看不到变化。
 - `LocalToWorldPrevious` 由 `motion` 系统维护；静态实体可没有该组件。
 - `WorldRenderBounds` 由 bounds 系统计算：`WorldRenderBounds = transformBounds(LocalToWorld, RenderBounds)`。
 - 批级 AABB 由 `RenderWorld` 聚合，不需要 chunk component。
@@ -242,57 +242,47 @@ destroy entity -> free slot, mark batch dirty
 
 Entities Graphics 用 `LastSystemVersion + DidChange/DidOrderChange` 检测脏 chunk（`$EG/.../EntitiesGraphicsChunkUpdate.cs:79-153`）。entt 没有自动版本；C++ 侧所有写入都由本项目系统控制，因此显式标脏更简单、更便宜。
 
-### 4.2 标记
+### 4.2 标记（M2 已实现）
 
 ```cpp
-enum class DirtyKind : uint32_t {
+enum class DirtyFlags : uint8_t {
+    None = 0,
     Transform = 1u << 0,
-    PrevTransform = 1u << 1,
-    Bounds = 1u << 2,
-    Property = 1u << 3,
-    Structural = 1u << 4,
-    Visibility = 1u << 5,
+    Bounds = 1u << 1,
+    Property = 1u << 2,
+    Structural = 1u << 3,
+    All = Transform | Bounds | Property | Structural,
 };
 
-struct DirtyTracker {
-    std::vector<uint64_t> entityBits;    // 按 entity index 的位图
-    std::vector<uint32_t> batchVersion;  // 按 batch 版本
-    std::vector<DirtyRange> transformRanges;
-    std::vector<DirtyRange> propertyRanges;
-    std::vector<entt::entity> structuralChanges;
-    uint32_t worldVersion = 1;
+class DirtyTracker {
+public:
+    void mark(uint32_t slot, DirtyFlags flags);
+    void markEntity(entt::entity, const RenderWorld&, DirtyFlags flags);
+    void markAdded(entt::entity);
+    void markRemoved(entt::entity);
+    std::span<const DirtyRange> ranges(DirtyFlags kind) const;
+    void consume(DirtyFlags flags);
 };
 ```
 
-helper：
-
-```cpp
-void markTransformDirty(entt::entity e);
-void markBoundsDirty(entt::entity e);
-void markPropertyDirty(entt::entity e, uint32_t propertyTypeId);
-void markStructuralDirty(entt::entity e);
-```
-
-写入约定：
-
-- 修改 `LocalToWorld` 必须调用 `markTransformDirty`。
-- 修改材质属性组件必须调用 `markPropertyDirty`。
-- 增删渲染组件/改变 mesh/material/filter/LOD 必须 `markStructuralDirty`。
-- 批量生成/加载时直接设置 dirty 位图，避免逐实体函数调用。
+- `DirtyTracker` 按 slot 存位标记；`ranges` 把连续 slot 合并为 `{firstSlot, count}`。
+- `DirtyObserver` 注册 entt `on_construct/on_update/on_destroy`：`LocalToWorld` → Transform/Bounds/Property；bounds → Bounds；LOD/filter/MaterialMeshInfo → Property/Structural；added/removed 队列去重。
+- entt 不会在普通字段赋值时触发 `on_update`；写入后必须 `registry.patch<T>(entity)`，或直接 `tracker.markEntity(...)`。
+- 批量生成/加载时直接 `markAdded`，避免逐实体函数调用。
 
 ### 4.3 消费
 
-`RenderExtraction` 每帧：
+`extractDirty` 每帧：
 
-1. 处理结构性变更：分配/迁移/释放 slot；更新 `slotToBatch`；重建 batch 成员。
-2. 对 transform/bounds/property 的 dirty 位图做区间合并；只拷贝变化的 slot 到 `RenderWorld`。
-3. 生成 `UploadRange`（GPU buffer offset + CPU data span）。
-4. 更新 `batchVersion`/`worldVersion`。
-5. 清空本帧 dirty（结构性变更队列保留到处理完）。
+1. 处理 removed：释放 `RenderWorld` slot，并清掉 tracker 中对应 slot 的标记。
+2. 处理 added：分配 slot、写完整 SoA，并标记 `All` 供上传端消费。
+3. 对 dirty slot 读组件并刷新 `RenderWorld`；不再全量遍历 1M 实体。
+4. 可选 stale 扫描（默认关闭）；正常情况下移除必须走 removed 队列。
+5. `DirtyTracker::consume` 由上传/批处理端在处理完 ranges 后调用；`extractDirty` 只压缩空 slot，不擅自清标记。
 
 ### 4.4 静态优化
 
-- `StaticTag` 实体：首次提取后不再检查 transform；除非用户显式 `markTransformDirty`。
+- `StaticTag` 实体：首次 `extractAll` 后改用 `extractDirty`；没有标记时静态实体零遍历。
 - `FrozenRenderSceneTag`：冻结整个场景段；跳过 LOD 重算、MV、bounds 更新。
 - 1M 场景中静态实体应占绝大多数；动态实体只做必要的每帧提取。
 
@@ -365,7 +355,7 @@ void setMaterialProperty(World&, entt::entity, const BaseColor&);
 ## 7. 测试
 
 - `tests/unit/test_render_world.cpp`：slot 分配/回收/迁移；1M 预分配；无重复/泄漏。
-- `tests/unit/test_dirty_tracker.cpp`：位图、区间合并、静态实体不重复提取。
+- `tests/ecs_render/test_dirty_tracker.cpp`：按 kind 区间合并、consume/clear、added/removed 去重、observer + 增量 extraction。
 - `tests/unit/test_component_sizes.cpp`：POD 大小/对齐；避免隐式填充。
 - `tests/unit/test_render_mesh_utility.cpp`：组件集合与 EG 最小集一致。
 

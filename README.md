@@ -2,7 +2,7 @@
 
 在 C++20 中用 **entt** 重建 Unity **Entities Graphics 1.0.16** 的运行时能力，并以 **hdrp-bgfx** 作为渲染后端的新项目。
 
-> 当前状态：**M0 已完成**；M1 已收口；M2 已实现 BatchKey/BatchTable/GraphicsArchetype、容量拆分/GC、GpuAllocator、InstanceStore（持久 StorageVertex buffer/增长）与 UploadQueue（脏区间/3 帧在飞）；下一步接 dirty tracker 和 batch/draw 接入。
+> 当前状态：**M0 已完成**；M1 已收口；M2 已实现 BatchKey/BatchTable/GraphicsArchetype、容量拆分/GC、GpuAllocator、InstanceStore、UploadQueue 与 DirtyTracker/DirtyObserver（增量 extraction）；下一步接 batch GPU allocation 和 draw 端。
 > 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行，D3D11 + Vulkan 的 `gfx-test` 与 `render-test` 已通过。
 > 后续实现严格按照 `docs/` 中的文档和 `docs/13-milestones.md` 的检查单逐步推进。
 

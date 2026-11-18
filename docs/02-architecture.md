@@ -250,7 +250,37 @@ public:
     void extract(ecs::World&, RenderWorld&, DirtyTracker&);
 };
 }
+
+void extractAll(entt::registry&, RenderWorld&, bool removeStale = true);
+void extractDirty(entt::registry&, RenderWorld&, DirtyTracker&, bool removeStale = false);
 ```
+
+### 6.2.1 `ecs_render/dirty_tracker.h`
+
+```cpp
+enum class DirtyFlags : uint8_t {
+    None, Transform, Bounds, Property, Structural, All
+};
+
+class DirtyTracker {
+public:
+    void mark(uint32_t slot, DirtyFlags flags);
+    void markEntity(entt::entity, const RenderWorld&, DirtyFlags flags);
+    void markAdded(entt::entity);
+    void markRemoved(entt::entity);
+    std::span<const DirtyRange> ranges(DirtyFlags kind) const;
+    void consume(DirtyFlags flags);
+};
+
+class DirtyObserver {
+public:
+    DirtyObserver(entt::registry&, const RenderWorld&, DirtyTracker&);
+};
+```
+
+- `DirtyObserver` 用 entt `on_construct/on_update/on_destroy` 把组件变化写入 tracker；added/removed 去重。
+- 组件原地写入后调用 `registry.patch<T>(entity)` 才能触发 `on_update`；也可以直接调用 `markEntity`。
+- `extractDirty` 先处理 removed/added，再只刷新 tracker 中的 slot；`ranges` 用于后续映射到 GPU batch offset。
 
 ### 6.3 `ecs_render/batch_table.h`
 

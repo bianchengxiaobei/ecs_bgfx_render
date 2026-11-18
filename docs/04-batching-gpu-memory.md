@@ -223,6 +223,13 @@ struct UploadRange {
 - 合并相邻 slot 的区间，减少 `bgfx::update` 调用。
 - 静态实体首次上传后不再产生区间。
 
+当前实现（M2）：
+
+- `DirtyTracker` 维护 `Transform / Bounds / Property / Structural` 位标记，按 kind 合并连续 slot 为 `DirtyRange`，并用去重队列处理 added/removed。
+- `DirtyObserver` 监听 entt `on_construct/on_update/on_destroy`；组件原地修改后必须 `registry.patch<T>()`，或显式 `markEntity`。
+- `extractDirty` 只刷新脏 slot；`slot → batch GPU offset` 映射在 M2 的 batch 接入中补齐。
+- 当前 ranges 是 slot 范围；接入 `BatchTable` 后按 batch 的 `firstInstance` 加上 `slotInBatch` 转为 buffer offset。
+
 ### 4.2 上传路径
 
 | 路径 | 用途 | 实现 |

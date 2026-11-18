@@ -10,7 +10,7 @@
 | RelWithDebInfo `ctest --preset vs2022-local-relwithdebinfo` | **3/3 passed** |
 | `hbg_tests` | **232 cases / 29,317 assertions** |
 | `hbg_idl_check` | pass |
-| `ecs_graphics_tests` | **62 cases / 737 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、GpuAllocator、InstanceStore、UploadQueue） |
+| `ecs_graphics_tests` | **67 cases / 790 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、GpuAllocator、InstanceStore、UploadQueue） |
 | D3D11 `--gfx-test` | exit 0，`draw=2 compute=1 textures=5 triangles=24` |
 | Vulkan `--gfx-test` | exit 0，同上 |
 | D3D11/Vulkan `--render-test`（BoxTextured） | 两张 1280×720 截图 **0 diff**（Debug + RelWithDebInfo） |
@@ -50,8 +50,9 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 - `GpuAllocator` 已移植 `HeapAllocator` 的 SizeBin best-fit/coalesce/endpoint 逻辑；10 个 allocator 测试（含 200 次随机分配/释放 fuzz）通过。
 - `InstanceStore` 已接入持久 `StorageVertex` buffer：stride 对齐分配、复用、物理容量倍增、CPU shadow 保数据、非法写范围/配置测试。
 - `UploadQueue` 已完成 CPU staging、相邻区间合并、重叠拒绝、3 帧 in-flight ring 与统计；真实 `bgfx::update` 路径由 smoke 覆盖。
+- `DirtyTracker`/`DirtyObserver` 已完成按 kind 的连续 slot 区间、added/removed 去重和 entt observer；`extractDirty` 只刷新脏 slot，测试覆盖 observer patch、增量更新和移除。
 - `ecs_render_smoke` 新增 GPU 集成检查：创建 64KiB `InstanceStore`，通过 `UploadQueue` 写入并分配触发 128KiB 增长；D3D11/Vulkan Debug 均 exit 0。
-- 当前测试总量 **62 cases / 737 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
+- 当前测试总量 **67 cases / 790 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
 
 ## 1. 测试分层
 
@@ -60,7 +61,7 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 | 测试 | 内容 | 参考 |
 |---|---|---|
 | `test_render_world` | slot 分配/回收/迁移；1M 预分配；无泄漏 | `docs/03` |
-| `test_dirty_tracker` | 位图、区间合并、静态实体零提取 | `docs/03` |
+| `test_dirty_tracker` | 按 kind 区间合并、consume/clear、added/removed 去重、observer + 增量 extraction | `docs/03` |
 | `test_batch_table` | BatchKey 去重、容量拆分、slot 复用、GC、instance range 合并、bounds | `docs/04` |
 | `test_gpu_allocator` | best-fit、对齐、释放/coalesce、Resize/增长、sub-block、double release、随机 fuzz、validate | `$EG/.../HeapAllocator.cs` |
 | `test_instance_store` | stride 分配、复用、物理增长/保数据、写范围/对齐、非法配置 | `docs/04` |

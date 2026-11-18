@@ -4,6 +4,7 @@
     ecs/systems/lod.cpp
     ecs/systems/motion.cpp
     ecs_render/batch_table.cpp
+    ecs_render/dirty_tracker.cpp
     ecs_render/extraction.cpp
     ecs_render/gpu_allocator.cpp
     ecs_render/graphics_archetype.cpp
