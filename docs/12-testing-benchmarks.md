@@ -8,9 +8,9 @@
 |---|---|
 | Debug `ctest --preset vs2022-local-debug` | **3/3 passed** |
 | RelWithDebInfo `ctest --preset vs2022-local-relwithdebinfo` | **3/3 passed** |
-| `hbg_tests` | **232 cases / 29,317 assertions** |
+| `hbg_tests` | **233 cases / 29,370 assertions** |
 | `hbg_idl_check` | pass |
-| `ecs_graphics_tests` | **82 cases / 1034 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot/batch mapping、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、GpuAllocator、InstanceStore、UploadQueue、batch GPU allocation/builder/draw source、prevWorld 写入、透明逐实例展开） |
+| `ecs_graphics_tests` | **85 cases / 1078 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot/batch mapping、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、BatchFilterSettings、GpuAllocator、InstanceStore、UploadQueue、batch GPU allocation/builder/draw source、prevWorld 写入、透明逐实例展开、filter/pass mask） |
 | D3D11 `--gfx-test` | exit 0，`draw=2 compute=1 textures=5 triangles=24` |
 | Vulkan `--gfx-test` | exit 0，同上 |
 | D3D11/Vulkan `--render-test`（BoxTextured） | 两张 1280×720 截图 **0 diff**（Debug + RelWithDebInfo） |
@@ -54,6 +54,7 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 - `BatchTable` 已接入 `InstanceStore`：每批 GPU range、`gpuInstanceIndex`、GC/clear/析构释放；`EcsBatchBuilder` 写 128B 实例（当前/上一帧 world）、聚合 bounds。
 - `EcsBatchBuilder::update(dirty)` 已接入 `DirtyTracker`：只上传脏 transform、迁移 mesh/material key、释放/清零移除 slot、重算受影响 batch bounds；测试覆盖增量 transform、移除缩 bounds、material 迁移、retired slot 复用无重叠上传。
 - `EcsBatchDrawSource` + `ForwardRenderer::setDrawSource` 已接入：opaque 每 batch 一个 persistent `DrawItem`；透明 batch 按 RenderWorld slot 展开为单实例 `DrawItem`，保持逐 item 深度排序；ForwardRenderer 用持久 buffer + `firstInstance/count` 提交 forward opaque、prepass、GBuffer/deferred、motion vectors、shadow caster 与透明。
+- `BatchTable` 维护 `BatchFilterSettings` 表；`EcsBatchBuilder` 按 `RenderFilterSettings` 去重并写入 `BatchKey.filterIndex`；source/DrawList 将 `lightLayerMask`、shadow casting、motion mode、receive/static shadow flags 写入 `DrawItem` 并参与 pass mask 过滤。
 - `PassId::PrepassInstanced`/`GBufferInstanced` 复用 `forward_instanced.vs.bin`（prepass/gbuffer 片元输入与 forward 一致）；`PassId::MotionVectorsInstanced` 复用 `motion_vectors.fs.bin`；source 分支构建 prepass/gbuffer/motion 列表，`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward。
 - `drawShadowBatch` 支持 persistent range；source 模式关闭 GPU shadow culling/indirect，改用 CPU per-request 剔除。`--shadows` smoke 增加地面接收阴影。
 - `ecs_render_smoke` 新增 GPU 集成检查：创建 64KiB `InstanceStore`，通过 `UploadQueue` 写入并分配触发 128KiB 增长；D3D11/Vulkan Debug 均 exit 0。
@@ -64,7 +65,8 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 - M3 motion smoke（3 cube，`--motion`，上一帧 world 左移 0.5m，debug 视图）：Vulkan forward reference 34/31、ECS 30/31；Vulkan forward + shadow 44/35、ECS 38/35；D3D11/Vulkan deferred reference 39/33、ECS 33/33；所有 reference/ECS 及后端间 SHA256 均为 `C007F2...`，debug 图像约 48.5k 非黑像素、2 种颜色，确认 `i_data4..7` 上一帧矩阵被实际使用。
 - M3 transparent smoke（3 个重叠 cube，`--transparent`，Vulkan）：reference/ECS 均 `draws=8`、`passes=8`、`ecs_transparent=3`，SHA256 均为 `677667A7F8DC90F369E63AE50DEB06A4FBB38C771F30F3BE275D1AC801733B71`；ECS 为每个透明实例单独绑定持久 range，reference/ECS 逐字节一致。D3D11 forward 受本机缺失 `forward.fs.0..11` DXBC 影响，当前只验证 Vulkan。
 - M3 ForwardOnly/Unlit smoke（3 个 cube，`--unlit`）：D3D11/Vulkan 的 forward 与 deferred、reference/ECS 均 `draws=34/30`、`passes=31`，SHA256 均为 `220AC8E54ECA9405F8116F44FDD06E1E2EF8F6BBB34D688C636130F8370EF215`；图像含约 48.5k 个非背景像素。`--unlit --transparent` 的 D3D11/Vulkan reference/ECS 均为 `draws=8`、`passes=8`、`ecs_transparent=3`，SHA256 均为 `13223CC7D675DFB7EFC58C4B46AF22EF0774671DDFC9A8BEDCF9A1E6A8E0CC73`。
-- 当前测试总量 **82 cases / 1034 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
+- M3 filter smoke：`BatchFilterSettings` 单元测试覆盖 filter 表去重、不同 filter 拆批、filter 更新迁移、`ShadowsOnly`/`Off`/`Camera` pass mask 与 light layer；默认 Vulkan forward/deferred/transparent/motion 与 D3D11 deferred/unlit 哈希均未变化。
+- 当前测试总量 **85 cases / 1078 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
 
 ## 1. 测试分层
 
@@ -76,8 +78,8 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 | `test_dirty_tracker` | 按 kind 区间合并、consume/clear、added/removed 去重、observer + 增量 extraction | `docs/03` |
 | `test_batch_table` | BatchKey 去重、容量拆分、slot 复用、GC、instance range 合并、bounds | `docs/04` |
 | `test_batch_gpu` | 每批 GPU range、`gpuInstanceIndex`、GC 释放/复用、非法 archetype、clear/析构释放 | `docs/04` |
-| `test_batch_builder` | BatchKey 分组、slot 映射、128B transform/prevWorld 写入、batch bounds、上传统计、GPU 配置失败 | `docs/04` |
-| `test_batch_draw_source` | 每 batch persistent DrawItem、透明 batch 逐实例展开/排序/range、mesh view/material/instance range、forward/prepass/GBuffer/motion/shadow pass mask、缺失 mesh view 跳过 | `docs/04` |
+| `test_batch_builder` | BatchKey 分组、filter 表/index、slot 映射、128B transform/prevWorld 写入、batch bounds、上传统计、GPU 配置失败、filter 变更迁移 | `docs/04` |
+| `test_batch_draw_source` | 每 batch persistent DrawItem、透明 batch 逐实例展开/排序/range、mesh view/material/instance range、forward/prepass/GBuffer/motion/shadow pass mask、filter 字段/pass mask、缺失 mesh view 跳过 | `docs/04` |
 | `test_gpu_allocator` | best-fit、对齐、释放/coalesce、Resize/增长、sub-block、double release、随机 fuzz、validate | `$EG/.../HeapAllocator.cs` |
 | `test_instance_store` | stride 分配、复用、物理增长/保数据、写范围/对齐、非法配置 | `docs/04` |
 | `test_upload` | 脏区间合并、重叠拒绝、stride/范围校验、帧在飞回收、空 flush | `docs/04` |

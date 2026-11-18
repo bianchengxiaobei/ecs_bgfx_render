@@ -419,3 +419,109 @@ TEST_CASE("EcsBatchBuilder overwrites a retired slot without overlapping uploads
     CHECK(batch->bounds.max.x == doctest::Approx(5.5f));
     CHECK(dirty.empty());
 }
+
+TEST_CASE("EcsBatchBuilder interns render filter settings into batch keys") {
+    ecs::World world;
+    const entt::entity first = makeRenderable(world.registry(), 1.0f);
+    const entt::entity second = makeRenderable(world.registry(), 2.0f);
+
+    ecs::RenderFilterSettings firstFilter;
+    firstFilter.layer = 3;
+    firstFilter.renderingLayerMask = 0x1234u;
+    firstFilter.motionMode = ecs::MotionVectorGenerationMode::Camera;
+    firstFilter.shadowCastingMode = ecs::ShadowCastingMode::Off;
+    firstFilter.receiveShadows = false;
+    world.registry().emplace<ecs::RenderFilterSettings>(first, firstFilter);
+
+    ecs::RenderFilterSettings secondFilter;
+    secondFilter.renderingLayerMask = 0x5678u;
+    secondFilter.shadowCastingMode = ecs::ShadowCastingMode::ShadowsOnly;
+    secondFilter.staticShadowCaster = true;
+    world.registry().emplace<ecs::RenderFilterSettings>(second, secondFilter);
+
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeLayout(), storeConfig()));
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t archetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, archetype, 2);
+
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+    REQUIRE(table.batchCount() == 2);
+    CHECK(table.filterCount() == 3);
+
+    const BatchId firstBatch = renderWorld.batchId(renderWorld.find(first));
+    const BatchId secondBatch = renderWorld.batchId(renderWorld.find(second));
+    REQUIRE(firstBatch != kInvalidBatch);
+    REQUIRE(secondBatch != kInvalidBatch);
+    CHECK(firstBatch != secondBatch);
+
+    const RenderBatch* firstRenderBatch = table.batch(firstBatch);
+    const RenderBatch* secondRenderBatch = table.batch(secondBatch);
+    REQUIRE(firstRenderBatch != nullptr);
+    REQUIRE(secondRenderBatch != nullptr);
+    CHECK(firstRenderBatch->key.filterIndex != secondRenderBatch->key.filterIndex);
+
+    const BatchFilterSettings* storedFirst = table.filter(firstRenderBatch->key.filterIndex);
+    const BatchFilterSettings* storedSecond = table.filter(secondRenderBatch->key.filterIndex);
+    REQUIRE(storedFirst != nullptr);
+    REQUIRE(storedSecond != nullptr);
+    CHECK(storedFirst->layer == 3);
+    CHECK(storedFirst->renderingLayerMask == 0x1234u);
+    CHECK(storedFirst->motionMode == BatchMotionMode::Camera);
+    CHECK(storedFirst->shadowCastingMode == BatchShadowMode::Off);
+    CHECK_FALSE(storedFirst->receiveShadows);
+    CHECK(storedSecond->renderingLayerMask == 0x5678u);
+    CHECK(storedSecond->shadowCastingMode == BatchShadowMode::ShadowsOnly);
+    CHECK(storedSecond->staticShadowCaster);
+}
+
+TEST_CASE("EcsBatchBuilder migrates slots when filter settings change") {
+    ecs::World world;
+    RenderWorld renderWorld;
+    DirtyTracker dirty;
+    DirtyObserver observer(world.registry(), renderWorld, dirty);
+
+    const entt::entity entity = makeRenderable(world.registry(), 1.0f);
+    extractDirty(world.registry(), renderWorld, dirty, true);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeLayout(), storeConfig()));
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t archetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, archetype, 2);
+
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+    dirty.consume(DirtyFlags::All);
+
+    const std::uint32_t slot = renderWorld.find(entity);
+    REQUIRE(slot != RenderWorld::kInvalidSlot);
+    const BatchId oldBatchId = renderWorld.batchId(slot);
+    REQUIRE(oldBatchId != kInvalidBatch);
+
+    ecs::RenderFilterSettings filter;
+    filter.renderingLayerMask = 0x0042u;
+    filter.shadowCastingMode = ecs::ShadowCastingMode::Off;
+    world.registry().emplace<ecs::RenderFilterSettings>(entity, filter);
+    extractDirty(world.registry(), renderWorld, dirty);
+
+    REQUIRE(builder.update(renderWorld, dirty, &error));
+    const BatchId newBatchId = renderWorld.batchId(slot);
+    REQUIRE(newBatchId != kInvalidBatch);
+    CHECK(newBatchId != oldBatchId);
+
+    const RenderBatch* newBatch = table.batch(newBatchId);
+    REQUIRE(newBatch != nullptr);
+    const BatchFilterSettings* stored = table.filter(newBatch->key.filterIndex);
+    REQUIRE(stored != nullptr);
+    CHECK(stored->renderingLayerMask == 0x0042u);
+    CHECK(stored->shadowCastingMode == BatchShadowMode::Off);
+}

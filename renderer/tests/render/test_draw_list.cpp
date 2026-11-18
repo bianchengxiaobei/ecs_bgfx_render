@@ -439,3 +439,56 @@ TEST_CASE("draw distance quantization is monotonic") {
     CHECK(quantizeDrawDistance(1.0f) < quantizeDrawDistance(2.0f));
     CHECK(quantizeDrawDistance(2.0f) < quantizeDrawDistance(10.0f));
 }
+
+TEST_CASE("draw list applies shadow casting and motion filters") {
+    RenderScene scene;
+    const uint32_t material = addMaterial(scene, asset::MaterialType::Lit, asset::AlphaMode::Opaque, 2000);
+    const uint32_t mesh = addMesh(scene, material);
+    const uint32_t off = addObject(scene, mesh, Vec3(-2.0f, 0.0f, 0.0f));
+    const uint32_t shadowsOnly = addObject(scene, mesh, Vec3(0.0f, 0.0f, 0.0f));
+    const uint32_t normal = addObject(scene, mesh, Vec3(2.0f, 0.0f, 0.0f));
+    scene.objects[off].shadowCastingMode = ShadowCastingMode::Off;
+    scene.objects[off].motionMode = MotionVectorGenerationMode::Camera;
+    scene.objects[shadowsOnly].shadowCastingMode = ShadowCastingMode::ShadowsOnly;
+    scene.objects[normal].lightLayerMask = 0x1234u;
+
+    ViewState viewState;
+    buildViewState(viewState, makeCamera());
+    DrawListDesc desc;
+    desc.passTags = shaderPassMask(ShaderPass::ShadowCaster);
+    desc.queueRange = kRenderQueueRangeAllOpaque;
+    desc.sortingCriteria = kOpaqueSortingCriteria;
+
+    DrawList list;
+    list.build(scene, viewState, desc);
+    REQUIRE(list.size() == 2);
+    bool foundShadowsOnly = false;
+    bool foundNormal = false;
+    for (const DrawItem& item : list.items()) {
+        foundShadowsOnly = foundShadowsOnly || item.objectIndex == shadowsOnly;
+        foundNormal = foundNormal || item.objectIndex == normal;
+    }
+    CHECK(foundShadowsOnly);
+    CHECK(foundNormal);
+
+    desc.passTags = kForwardPassMask;
+    desc.queueRange = kRenderQueueRangeAllOpaque;
+    list.build(scene, viewState, desc);
+    REQUIRE(list.size() == 2);
+    bool foundOff = false;
+    bool foundForwardNormal = false;
+    for (const DrawItem& item : list.items()) {
+        foundOff = foundOff || item.objectIndex == off;
+        if (item.objectIndex == normal) {
+            foundForwardNormal = true;
+            CHECK(item.lightLayerMask == 0x1234u);
+        }
+    }
+    CHECK(foundOff);
+    CHECK(foundForwardNormal);
+
+    desc.passTags = kMotionVectorsPassMask;
+    list.build(scene, viewState, desc);
+    REQUIRE(list.size() == 1);
+    CHECK(list.items()[0].objectIndex == normal);
+}

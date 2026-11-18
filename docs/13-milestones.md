@@ -140,8 +140,10 @@
   - 实现：提取 `BuiltinMaterialPropertyUnity_MatrixPreviousM` 到 `RenderWorld::previousLocalToWorld`；`EcsBatchBuilder` 在 128B layout 的 `i_data4..7` 写入上一帧 world；缺失组件时回退当前 world。
 - [x] `src/ecs_render/dirty_tracker.*`：结构性变更队列（新增/删除/迁移，M2 已按 slot 实现）。
   - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1740-1846`（新 chunk/旧 chunk/GC）
-- [ ] `RenderFilterSettings` → `BatchFilterSettings`；filter 表/索引。
+- [x] `RenderFilterSettings` → `BatchFilterSettings`；filter 表/索引。
   - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1154-1188`
+  - 实现：`BatchTable` 维护去重的 `BatchFilterSettings` 表，`EcsBatchBuilder` 写入 `BatchKey.filterIndex`；source 与 reference `DrawList` 将 light layer、shadow casting、motion mode、receive/static shadow 写入 `DrawItem`，并据此裁剪 pass mask。
+  - 验证：不同 filter 拆成独立 batch；filter 更新触发 slot 迁移；D3D11/Vulkan 默认截图哈希不变，新增 builder/draw source/draw list 测试。
 - [x] 全 pass instanced VS：
   - [x] prepass/gbuffer 复用 `forward_instanced.vs.sc`；`motion_vectors_instanced.vs.sc` 已新增并复用 `motion_vectors.fs.sc`；新增 `forward_unlit.fs.sc`，ForwardUnlit 复用 `forward.vs.sc`/`forward_instanced.vs.sc`
   - 参考：`$HBG/shaders/passes/forward_instanced.vs.sc`、`varying_instanced.def.sc`；`$EG/.../MatrixPreviousSystem.cs:14-72`
@@ -166,7 +168,7 @@
   - 128B 实例布局（`i_data0..3` 当前 world、`i_data4..7` 上一帧 world）+ `PassId::MotionVectorsInstanced`。
   - `renderObjectsMotionVectors` 对 persistent item 绑定 `InstanceStore` range，复用 `motion_vectors.fs`；source 分支按 `kMotionVectorsPassMask` 构建列表。
   - 验证：`--motion` debug 视图在 Vulkan forward/forward+shadow/deferred 与 D3D11 deferred 下 reference/ECS SHA256 均为 `C007F2...`，非零运动像素约 48.5k。
-- [ ] 测试：动态场景截图、过滤/阴影开关、MV（基础 MV 已完成，动态跨帧场景待补）。
+- [ ] 测试：动态场景截图、阴影开关、动态跨帧 MV（基础 MV/filter 已完成）。
 
 **Gate A2**：
 - 10k 动态 + 990k 静态稳定。

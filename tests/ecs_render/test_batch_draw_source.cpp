@@ -240,3 +240,55 @@ TEST_CASE("EcsBatchDrawSource skips batches without a mesh view") {
     source.rebuild();
     CHECK(source.items().empty());
 }
+
+TEST_CASE("EcsBatchDrawSource applies filter settings to draw items") {
+    ecs::World world;
+    const entt::entity entity = makeRenderable(world.registry(), 0.0f);
+
+    ecs::RenderFilterSettings filter;
+    filter.renderingLayerMask = 0x1234u;
+    filter.motionMode = ecs::MotionVectorGenerationMode::Camera;
+    filter.shadowCastingMode = ecs::ShadowCastingMode::ShadowsOnly;
+    filter.receiveShadows = false;
+    filter.staticShadowCaster = true;
+    world.registry().emplace<ecs::RenderFilterSettings>(entity, filter);
+
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeLayout(), storeConfig()));
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t archetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, archetype, 2);
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+
+    ecs_asset::AssetRegistry assets;
+    const ecs_asset::MeshHandle mesh = assets.addMesh("cube", makeCube());
+    const ecs_asset::MaterialHandle material =
+        assets.addMaterial("default", asset::Material{});
+    ecs_asset::EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets));
+    REQUIRE(bridge.sync(assets, renderWorld, &error));
+
+    render::RenderScene scene;
+    scene.meshes.push_back(assets.mesh(mesh));
+    scene.materials.push_back(assets.material(material));
+
+    EcsBatchDrawSource source(table, store, renderWorld, bridge, scene);
+    source.rebuild();
+
+    REQUIRE(source.items().size() == 1);
+    const render::DrawItem& item = source.items().front();
+    CHECK(item.lightLayerMask == 0x1234u);
+    CHECK(item.shadowCastingMode == render::ShadowCastingMode::ShadowsOnly);
+    CHECK(item.motionMode == render::MotionVectorGenerationMode::Camera);
+    CHECK_FALSE(item.receiveShadows);
+    CHECK(item.staticShadowCaster);
+    CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::ShadowCaster)) != 0);
+    CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::GBuffer)) == 0);
+    CHECK((item.passMask & render::kMotionVectorsPassMask) == 0);
+}

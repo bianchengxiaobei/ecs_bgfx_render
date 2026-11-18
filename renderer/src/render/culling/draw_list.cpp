@@ -15,6 +15,21 @@ uint64_t makeDrawStateKey(uint32_t materialIndex, uint32_t meshIndex, uint32_t s
            (static_cast<uint64_t>(subMeshIndex) & 0xffffu);
 }
 
+uint64_t makeFilterStateKey(const RenderObject& object) {
+    uint64_t hash = 1469598103934665603ull;
+    const auto mix = [&hash](const uint64_t value) {
+        hash ^= value;
+        hash *= 1099511628211ull;
+    };
+
+    mix(object.lightLayerMask);
+    mix(static_cast<std::uint8_t>(object.shadowCastingMode));
+    mix(static_cast<std::uint8_t>(object.motionMode));
+    mix(object.receiveShadows ? 1u : 0u);
+    mix(object.staticShadowCaster ? 1u : 0u);
+    return hash;
+}
+
 float itemDistance(const Vec3& cameraPosition, const Mat4& world, const Bounds& bounds) {
     const Vec3 center = bounds.valid() ? bounds.center() : Vec3(world.values[12], world.values[13], world.values[14]);
     return length(cameraPosition - center);
@@ -43,11 +58,13 @@ void DrawList::buildCulled(const DrawList& source, const std::array<Vec4, 6>& pl
     m_batches.reserve(m_items.size());
     for (std::size_t index = 0; index < m_items.size(); ++index) {
         const DrawItem& item = m_items[index];
-        if (m_batches.empty() || m_batches.back().stateKey != item.batchKey) {
+        if (m_batches.empty() || m_batches.back().stateKey != item.batchKey ||
+            m_batches.back().filterKey != item.filterKey) {
             DrawBatch batch;
             batch.firstItem = static_cast<uint32_t>(index);
             batch.itemCount = 1;
             batch.stateKey = item.batchKey;
+            batch.filterKey = item.filterKey;
             batch.meshIndex = item.meshIndex;
             batch.materialIndex = item.materialIndex;
             m_batches.push_back(batch);
@@ -97,7 +114,8 @@ void DrawList::buildFromSource(const EcsDrawSource& source, const ViewState& vie
     m_batches.reserve(m_items.size());
     for (std::size_t index = 0; index < m_items.size(); ++index) {
         const DrawItem& item = m_items[index];
-        bool newBatch = m_batches.empty() || m_batches.back().stateKey != item.batchKey;
+        bool newBatch = m_batches.empty() || m_batches.back().stateKey != item.batchKey ||
+                        m_batches.back().filterKey != item.filterKey;
         if (!newBatch && item.persistentInstances) {
             const DrawItem& first = m_items[m_batches.back().firstItem];
             newBatch = first.firstInstance + first.instanceCount != item.firstInstance;
@@ -107,6 +125,7 @@ void DrawList::buildFromSource(const EcsDrawSource& source, const ViewState& vie
             batch.firstItem = static_cast<uint32_t>(index);
             batch.itemCount = 1;
             batch.stateKey = item.batchKey;
+            batch.filterKey = item.filterKey;
             batch.meshIndex = item.meshIndex;
             batch.materialIndex = item.materialIndex;
             m_batches.push_back(batch);
@@ -138,7 +157,15 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
             }
 
             const asset::Material& material = scene.materials[subMesh.materialIndex];
-            const ShaderPassMask passMask = defaultShaderPassMask(material);
+            ShaderPassMask passMask = defaultShaderPassMask(material);
+            if (object.shadowCastingMode == ShadowCastingMode::Off) {
+                passMask &= ~shaderPassMask(ShaderPass::ShadowCaster);
+            } else if (object.shadowCastingMode == ShadowCastingMode::ShadowsOnly) {
+                passMask &= shaderPassMask(ShaderPass::ShadowCaster);
+            }
+            if (object.motionMode == MotionVectorGenerationMode::Camera) {
+                passMask &= ~kMotionVectorsPassMask;
+            }
             if ((passMask & desc.passTags) == 0) {
                 ++m_filteredCount;
                 continue;
@@ -159,6 +186,7 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
 
             const RenderQueueType queueType = renderQueueType(renderQueue);
             const uint64_t stateKey = makeDrawStateKey(subMesh.materialIndex, object.meshIndex, subMeshIndex);
+            const uint64_t filterKey = makeFilterStateKey(object);
 
             DrawItem item;
             item.objectIndex = objectIndex;
@@ -173,8 +201,14 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
             item.distance = itemDistance(cameraPosition, object.world, worldBounds);
             item.queueType = queueType;
             item.passMask = passMask;
+            item.lightLayerMask = object.lightLayerMask;
+            item.shadowCastingMode = object.shadowCastingMode;
+            item.motionMode = object.motionMode;
+            item.receiveShadows = object.receiveShadows;
+            item.staticShadowCaster = object.staticShadowCaster;
             item.transparent = isTransparentQueue(queueType);
             item.batchKey = stateKey;
+            item.filterKey = filterKey;
             item.sortKey.sortingLayer = object.sortingLayer;
             item.sortKey.renderQueue = renderQueue;
             item.sortKey.rendererPriority = object.rendererPriority;
@@ -194,11 +228,13 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
     m_batches.reserve(m_items.size());
     for (std::size_t index = 0; index < m_items.size(); ++index) {
         const DrawItem& item = m_items[index];
-        if (m_batches.empty() || m_batches.back().stateKey != item.batchKey) {
+        if (m_batches.empty() || m_batches.back().stateKey != item.batchKey ||
+            m_batches.back().filterKey != item.filterKey) {
             DrawBatch batch;
             batch.firstItem = static_cast<uint32_t>(index);
             batch.itemCount = 1;
             batch.stateKey = item.batchKey;
+            batch.filterKey = item.filterKey;
             batch.meshIndex = item.meshIndex;
             batch.materialIndex = item.materialIndex;
             m_batches.push_back(batch);

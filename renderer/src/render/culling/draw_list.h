@@ -30,18 +30,25 @@ struct DrawItem {
     float distance = 0.0f;
     RenderQueueType queueType = RenderQueueType::Unknown;
     ShaderPassMask passMask = 0;
+    uint32_t lightLayerMask = 0xffffu;
+    ShadowCastingMode shadowCastingMode = ShadowCastingMode::On;
+    MotionVectorGenerationMode motionMode = MotionVectorGenerationMode::Object;
+    bool receiveShadows = true;
+    bool staticShadowCaster = false;
     bool transparent = false;
     bool persistentInstances = false;
     uint32_t firstInstance = 0;
     uint32_t instanceCount = 0;
     DrawSortKey sortKey;
     uint64_t batchKey = 0;
+    uint64_t filterKey = 0;
 };
 
 struct DrawBatch {
     uint32_t firstItem = 0;
     uint32_t itemCount = 0;
     uint64_t stateKey = 0;
+    uint64_t filterKey = 0;
     uint32_t meshIndex = UINT32_MAX;
     uint32_t materialIndex = 0;
 };

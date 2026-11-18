@@ -32,6 +32,7 @@
 | D26 | 持久实例布局固定为 128B：`i_data0..3` 当前 world、`i_data4..7` 上一帧 world；`motion_vectors_instanced.vs` 复用 `motion_vectors.fs`。当前所有 opaque batch 都参与 MV，静态 batch 过滤留作后续优化 | M3 实施决策 |
 | D27 | 透明 source 将 batch 按 RenderWorld slot 展开为单实例 `DrawItem`，每个 item 绑定持久 buffer 的单个 instance range，保持逐 item back-to-front 排序；后续大规模透明改为 batch 内排序/上传 | M3 实施决策 |
 | D28 | Unlit/ForwardOnly 使用独立 `forward_unlit.fs`（baseColor/alpha + alpha clip），复用 `forward.vs`/`forward_instanced.vs`；`forwardProgramPass` 按 `material.type` 选择 `ForwardUnlit`/`ForwardUnlitInstanced`，覆盖 reference/source、forward/deferred 与透明 unlit | M3 实施决策 |
+| D29 | `RenderFilterSettings` 在 `BatchTable` 内去重为 `BatchFilterSettings` 表，`BatchKey.filterIndex` 固定；`DrawItem` 携带 light layer/shadow/motion/receive/static flags，reference 与 source 共用 pass mask 裁剪规则 | M3 实施决策 |
 
 ## 2. 风险登记
 

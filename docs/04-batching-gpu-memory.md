@@ -48,9 +48,11 @@ public:
 };
 ```
 
-当前实现（M2）：
+当前实现（M2/M3）：
 
 - `batch_table.*`：按 `BatchKey` 分组，同 key 超过 `maxEntitiesPerBatch` 自动拆成多个 batch；batch 内 slot 用 free-list 复用；空 batch 经过 `emptyGraceFrames` 后 GC；逻辑 instance range 使用 best-fit 分配并在 GC 后合并复用。
+- `batch_filter.h`：`BatchFilterSettings` 为 layer/renderingLayerMask/motionMode/shadowCastingMode/receiveShadows/staticShadowCaster/allDepthSorted 的 POD；`BatchTable::internFilter` 去重并为每个 batch key 提供稳定 `filterIndex`。
+- `EcsBatchBuilder` 从 `RenderWorld::filterSettings()` 构造 filter 并在 dirty filter 变化时迁移 slot；`EcsBatchDrawSource` 与 reference `DrawList` 将 filter 字段写入 `DrawItem`，据此裁剪 ShadowCaster/MotionVectors pass mask。
 - `graphics_archetype.*`：属性按 `nameId/typeId` 排序，`layoutId` 为稳定 FNV 哈希；`maxEntitiesPerBatch = (maxBytes - fixedBytes) / max(1, propertyBytes)`；`GraphicsArchetypeRegistry` 做布局去重。
 - 当前 `RenderBatch::firstInstance` 是逻辑实例索引；下一阶段接入 `GpuAllocator/InstanceStore` 后映射为持久 buffer 的物理 offset。
 - 与 EG 的差异：EG 以 chunk 为单位合批；本项目以 RenderWorld slot 为单位获取/释放 batch slot，后续由 extraction 写入 `slotToBatch/slotInBatch`。

@@ -302,7 +302,7 @@ public:
 | `ChunkWorldRenderBounds` | `BatchMeta.bounds` | batch 级聚合 |
 | `MaterialMeshInfo` | 同名 | 静态索引/运行时句柄 |
 | `RenderMeshArray` | `RenderMeshArray` 资产页 | 共享资产 |
-| `RenderFilterSettings` | 同名 | 转 `BatchFilterSettings` |
+| `RenderFilterSettings` | 同名 + `BatchFilterSettings` | `BatchTable::internFilter` 去重；`BatchKey.filterIndex` |
 | `EntitiesGraphicsChunkInfo` | `BatchMeta` + `EntityRenderInfo` | 无 chunk 概念 |
 | `MeshLODGroupComponent/MeshLODComponent` | 同名 | 单层 LOD |
 | `RootLODRange/LODRange/...` | 同名 | 系统生成 |

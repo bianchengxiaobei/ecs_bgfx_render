@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/bounds.h"
+#include "ecs_render/batch_filter.h"
 #include "ecs_render/batch_key.h"
 #include "ecs_render/gpu_allocator.h"
 
@@ -87,7 +88,10 @@ public:
     BatchTable& operator=(BatchTable&&) = delete;
 
     void reserve(std::size_t batchCapacity);
-    void clear() noexcept;
+    void clear();
+    std::uint16_t internFilter(const BatchFilterSettings& settings);
+    const BatchFilterSettings* filter(std::uint16_t index) const noexcept;
+    std::size_t filterCount() const noexcept { return m_filters.size(); }
 
     BatchId findOrCreate(const BatchKey& key, std::uint32_t maxEntitiesPerBatch = 0,
                          std::uint32_t graphicsArchetypeId = kInvalidBatch);
@@ -129,10 +133,13 @@ private:
     void releaseGpuAllocation(RenderBatch& batch) noexcept;
     void releaseAllGpuAllocations() noexcept;
     void removeBatch(BatchId id);
+    void resetFilters();
 
     BatchTableConfig m_config;
     std::vector<RenderBatch> m_batches;
     std::unordered_map<BatchKey, std::vector<BatchId>, BatchKeyHash> m_keyBatches;
+    std::vector<BatchFilterSettings> m_filters;
+    std::unordered_map<BatchFilterSettings, std::uint16_t, BatchFilterSettingsHash> m_filterIndices;
     std::vector<InstanceRange> m_freeRanges;
     std::uint64_t m_nextInstance = 0;
     std::uint64_t m_frame = 0;

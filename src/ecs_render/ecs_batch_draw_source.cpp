@@ -8,6 +8,30 @@
 #include "render/scene/render_scene.h"
 
 namespace hbg::ecs_render {
+namespace {
+
+void applyFilter(render::DrawItem& item, const BatchFilterSettings* filter) {
+    if (filter == nullptr) {
+        return;
+    }
+
+    item.lightLayerMask = filter->renderingLayerMask;
+    item.shadowCastingMode = static_cast<render::ShadowCastingMode>(filter->shadowCastingMode);
+    item.motionMode = static_cast<render::MotionVectorGenerationMode>(filter->motionMode);
+    item.receiveShadows = filter->receiveShadows;
+    item.staticShadowCaster = filter->staticShadowCaster;
+
+    if (filter->shadowCastingMode == BatchShadowMode::Off) {
+        item.passMask &= ~render::shaderPassMask(render::ShaderPass::ShadowCaster);
+    } else if (filter->shadowCastingMode == BatchShadowMode::ShadowsOnly) {
+        item.passMask &= render::shaderPassMask(render::ShaderPass::ShadowCaster);
+    }
+    if (filter->motionMode == BatchMotionMode::Camera) {
+        item.passMask &= ~render::kMotionVectorsPassMask;
+    }
+}
+
+} // namespace
 
 EcsBatchDrawSource::EcsBatchDrawSource(const BatchTable& table, const InstanceStore& store,
                                        const RenderWorld& renderWorld,
@@ -37,6 +61,7 @@ void EcsBatchDrawSource::rebuild() {
 
         const asset::Material& material = m_scene->materials[batch->key.materialId];
         const render::RenderQueueType queueType = render::renderQueueType(material.renderQueue);
+        const BatchFilterSettings* filter = m_table->filter(batch->key.filterIndex);
         if (render::isTransparentQueue(queueType)) {
             continue;
         }
@@ -75,6 +100,7 @@ void EcsBatchDrawSource::rebuild() {
         item.batchKey = static_cast<std::uint64_t>(id) + 1;
         item.sortKey.renderQueue = material.renderQueue;
         item.sortKey.stateKey = item.batchKey;
+        applyFilter(item, filter);
         m_items.push_back(item);
     }
 
@@ -93,6 +119,7 @@ void EcsBatchDrawSource::rebuild() {
 
         const asset::Material& material = m_scene->materials[batch->key.materialId];
         const render::RenderQueueType queueType = render::renderQueueType(material.renderQueue);
+        const BatchFilterSettings* filter = m_table->filter(batch->key.filterIndex);
         if (!render::isTransparentQueue(queueType)) {
             continue;
         }
@@ -143,6 +170,7 @@ void EcsBatchDrawSource::rebuild() {
         item.batchKey = static_cast<std::uint64_t>(batchId) + 1;
         item.sortKey.renderQueue = material.renderQueue;
         item.sortKey.stateKey = item.batchKey;
+        applyFilter(item, filter);
         m_items.push_back(item);
     }
 }

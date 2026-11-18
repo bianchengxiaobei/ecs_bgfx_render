@@ -136,11 +136,17 @@ bool EcsRenderSceneBridge::sync(const AssetRegistry& assets,
 
         render::RenderObject object;
         object.meshIndex = meshView;
+        const ecs::RenderFilterSettings& filter = renderWorld.filterSettings()[slot];
         object.world = renderWorld.localToWorld()[slot];
-        object.prevWorld = renderWorld.previousLocalToWorld()[slot];
+        object.prevWorld = filter.motionMode == ecs::MotionVectorGenerationMode::ForceNoMotion
+                               ? object.world
+                               : renderWorld.previousLocalToWorld()[slot];
         object.worldBounds = renderWorld.worldBounds()[slot];
-        object.lightLayerMask = static_cast<std::uint16_t>(
-            renderWorld.filterSettings()[slot].renderingLayerMask & 0xffffu);
+        object.lightLayerMask = static_cast<std::uint16_t>(filter.renderingLayerMask & 0xffffu);
+        object.shadowCastingMode = static_cast<render::ShadowCastingMode>(filter.shadowCastingMode);
+        object.motionMode = static_cast<render::MotionVectorGenerationMode>(filter.motionMode);
+        object.receiveShadows = filter.receiveShadows;
+        object.staticShadowCaster = filter.staticShadowCaster;
         m_scene.objects.push_back(std::move(object));
     }
 

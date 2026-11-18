@@ -8,6 +8,19 @@
 
 namespace hbg::render {
 
+enum class ShadowCastingMode : std::uint8_t {
+    Off = 0,
+    On = 1,
+    TwoSided = 2,
+    ShadowsOnly = 3,
+};
+
+enum class MotionVectorGenerationMode : std::uint8_t {
+    Camera = 0,
+    Object = 1,
+    ForceNoMotion = 2,
+};
+
 struct RenderObject {
     std::string name;
     uint32_t meshIndex = UINT32_MAX;
@@ -18,6 +31,10 @@ struct RenderObject {
     int sortingOrder = 0;
     int rendererPriority = 0;
     uint16_t lightLayerMask = 0xffffu;
+    ShadowCastingMode shadowCastingMode = ShadowCastingMode::On;
+    MotionVectorGenerationMode motionMode = MotionVectorGenerationMode::Object;
+    bool receiveShadows = true;
+    bool staticShadowCaster = false;
 };
 
 } // namespace hbg::render

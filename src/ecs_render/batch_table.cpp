@@ -10,6 +10,7 @@ BatchTable::BatchTable(BatchTableConfig config) : m_config(config) {
     if (m_config.defaultMaxEntitiesPerBatch == 0) {
         m_config.defaultMaxEntitiesPerBatch = 1;
     }
+    resetFilters();
 }
 
 BatchTable::~BatchTable() {
@@ -21,7 +22,7 @@ void BatchTable::reserve(const std::size_t batchCapacity) {
     m_keyBatches.reserve(batchCapacity);
 }
 
-void BatchTable::clear() noexcept {
+void BatchTable::clear() {
     releaseAllGpuAllocations();
     m_batches.clear();
     m_keyBatches.clear();
@@ -31,6 +32,33 @@ void BatchTable::clear() noexcept {
     m_activeBatches = 0;
     m_liveInstances = 0;
     m_totalCapacity = 0;
+    resetFilters();
+}
+
+std::uint16_t BatchTable::internFilter(const BatchFilterSettings& settings) {
+    const auto it = m_filterIndices.find(settings);
+    if (it != m_filterIndices.end()) {
+        return it->second;
+    }
+    if (m_filters.size() >= UINT16_MAX) {
+        return 0;
+    }
+
+    const std::uint16_t index = static_cast<std::uint16_t>(m_filters.size());
+    m_filters.push_back(settings);
+    m_filterIndices.emplace(settings, index);
+    return index;
+}
+
+const BatchFilterSettings* BatchTable::filter(const std::uint16_t index) const noexcept {
+    return index < m_filters.size() ? &m_filters[index] : nullptr;
+}
+
+void BatchTable::resetFilters() {
+    m_filters.clear();
+    m_filterIndices.clear();
+    m_filters.push_back(BatchFilterSettings{});
+    m_filterIndices.emplace(BatchFilterSettings{}, std::uint16_t{0});
 }
 
 BatchId BatchTable::findOrCreate(const BatchKey& key,

@@ -107,8 +107,9 @@ uint64_t motionVectorState(const asset::Material& material) {
     return material.doubleSided ? gfx::state::kMotionVectorsNoCull : gfx::state::kMotionVectors;
 }
 
-uint64_t shadowState(const asset::Material& material) {
-    return material.doubleSided ? (gfx::state::kShadowCaster & ~BGFX_STATE_CULL_CW) : gfx::state::kShadowCaster;
+uint64_t shadowState(const asset::Material& material, bool forceDoubleSided = false) {
+    const bool doubleSided = material.doubleSided || forceDoubleSided;
+    return doubleSided ? (gfx::state::kShadowCaster & ~BGFX_STATE_CULL_CW) : gfx::state::kShadowCaster;
 }
 
 uint64_t debugMaterialState(const asset::Material& material) {
@@ -4543,7 +4544,8 @@ bool ForwardRenderer::drawShadowBatch(gfx::Encoder& encoder, bgfx::ViewId view, 
         return false;
     }
     const DrawItem& first = list.items()[batch.firstItem];
-    if (first.meshIndex >= m_materialSystem.meshes().size() ||
+    if (first.shadowCastingMode == ShadowCastingMode::Off ||
+        first.meshIndex >= m_materialSystem.meshes().size() ||
         first.materialIndex >= m_materialSystem.materials().size() || first.materialIndex >= scene.materials.size() ||
         first.indexCount == 0) {
         return false;
@@ -4586,7 +4588,8 @@ bool ForwardRenderer::drawShadowBatch(gfx::Encoder& encoder, bgfx::ViewId view, 
         }
     }
 
-    encoder.setState(shadowState(scene.materials[first.materialIndex]));
+    encoder.setState(shadowState(scene.materials[first.materialIndex],
+                                 first.shadowCastingMode == ShadowCastingMode::TwoSided));
     m_passBinder.upload(m_passUniforms);
     m_materialBinder.upload(gpuMaterial.uniforms);
     encoder.setTexture(0, m_materialSamplers.baseColorMap, gpuMaterial.baseColorTexture);
@@ -4646,7 +4649,8 @@ bool ForwardRenderer::renderGpuShadowPass(gfx::Encoder& encoder, bgfx::ViewId vi
         const asset::Material& sourceMaterial = scene.materials[first.materialIndex];
         const gfx::ProgramHandle program =
             m_shaderLibrary.program(shader::ProgramKey{shader::PassId::ShadowInstanced, gpuMaterial.variantKey, 0});
-        encoder.setState(shadowState(sourceMaterial));
+        encoder.setState(shadowState(sourceMaterial,
+                                     first.shadowCastingMode == ShadowCastingMode::TwoSided));
         m_passBinder.upload(m_passUniforms);
         m_materialBinder.upload(gpuMaterial.uniforms);
         encoder.setTexture(0, m_materialSamplers.baseColorMap, gpuMaterial.baseColorTexture);
@@ -4723,7 +4727,9 @@ bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view,
     m_clusterBinder.upload(clusterUniforms);
     m_environmentBinder.upload(m_environmentUniforms);
     m_probeBinder.upload(m_probeUniforms);
-    m_objectUniforms.lightLayerMask = Vec4(static_cast<float>(kRenderingLayersMask), 0.0f, 0.0f, 0.0f);
+    const uint32_t objectLayerMask =
+        m_pipelineSettings.supportLightLayers ? first.lightLayerMask : kRenderingLayersMask;
+    m_objectUniforms.lightLayerMask = Vec4(static_cast<float>(objectLayerMask), 0.0f, 0.0f, 0.0f);
     m_objectBinder.upload(m_objectUniforms);
     m_materialBinder.upload(material.uniforms);
     encoder.setTexture(0, m_materialSamplers.baseColorMap, material.baseColorTexture);
@@ -4811,7 +4817,9 @@ void ForwardRenderer::renderShadowPass(gfx::Encoder& encoder, bgfx::ViewId view,
         }
         for (uint32_t index = 0; index < batch.itemCount; ++index) {
             const DrawItem& item = shadowList.items()[batch.firstItem + index];
-            if (item.meshIndex >= meshes.size() || item.materialIndex >= m_materialSystem.materials().size()) {
+            if (item.shadowCastingMode == ShadowCastingMode::Off ||
+                item.meshIndex >= meshes.size() ||
+                item.materialIndex >= m_materialSystem.materials().size()) {
                 continue;
             }
             const GpuMesh& mesh = meshes[item.meshIndex];
@@ -4822,7 +4830,7 @@ void ForwardRenderer::renderShadowPass(gfx::Encoder& encoder, bgfx::ViewId view,
             if (!itemProgram.valid()) {
                 continue;
             }
-            encoder.setState(shadowState(material));
+            encoder.setState(shadowState(material, item.shadowCastingMode == ShadowCastingMode::TwoSided));
             m_passBinder.upload(m_passUniforms);
             m_materialBinder.upload(gpuMaterial.uniforms);
             encoder.setTexture(0, m_materialSamplers.baseColorMap, gpuMaterial.baseColorTexture);
@@ -5580,9 +5588,12 @@ void ForwardRenderer::renderGBufferPass(gfx::Encoder& encoder, bgfx::ViewId view
         } else {
             encoder.setTransform(item.world.data());
         }
-        uint32_t objectLayerMask = kRenderingLayersMask;
-        if (m_deferredLightLayersActive && item.objectIndex < scene.objects.size()) {
+        uint32_t objectLayerMask = item.lightLayerMask;
+        if (item.objectIndex < scene.objects.size()) {
             objectLayerMask = scene.objects[item.objectIndex].lightLayerMask;
+        }
+        if (!m_deferredLightLayersActive) {
+            objectLayerMask = kRenderingLayersMask;
         }
         m_objectUniforms.lightLayerMask =
             Vec4(static_cast<float>(objectLayerMask), 0.0f, 0.0f, m_deferredLightLayersActive ? 1.0f : 0.0f);
@@ -5649,9 +5660,12 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
         if (!item.persistentInstances) {
             encoder.setTransform(item.world.data());
         }
-        uint32_t objectLayerMask = kRenderingLayersMask;
-        if (m_pipelineSettings.supportLightLayers && item.objectIndex < scene.objects.size()) {
+        uint32_t objectLayerMask = item.lightLayerMask;
+        if (item.objectIndex < scene.objects.size()) {
             objectLayerMask = scene.objects[item.objectIndex].lightLayerMask;
+        }
+        if (!m_pipelineSettings.supportLightLayers) {
+            objectLayerMask = kRenderingLayersMask;
         }
         m_objectUniforms.lightLayerMask =
             Vec4(static_cast<float>(objectLayerMask), 0.0f, 0.0f,

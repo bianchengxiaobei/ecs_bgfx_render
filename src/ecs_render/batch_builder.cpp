@@ -23,13 +23,22 @@ bool validMaterialMeshInfo(const ecs::MaterialMeshInfo& info) {
     return info.meshArrayIndex() >= 0 && info.materialArrayIndex() >= 0 && info.submesh >= 0;
 }
 
-BatchKey keyFor(const RenderWorld& renderWorld, const std::uint32_t slot) {
+BatchKey keyFor(const RenderWorld& renderWorld, const std::uint32_t slot, BatchTable& table) {
     const ecs::MaterialMeshInfo& info = renderWorld.materialMeshInfo()[slot];
+    const ecs::RenderFilterSettings& settings = renderWorld.filterSettings()[slot];
+    BatchFilterSettings filter;
+    filter.layer = static_cast<std::uint8_t>(std::clamp(settings.layer, 0, 255));
+    filter.renderingLayerMask = settings.renderingLayerMask;
+    filter.motionMode = static_cast<BatchMotionMode>(settings.motionMode);
+    filter.shadowCastingMode = static_cast<BatchShadowMode>(settings.shadowCastingMode);
+    filter.receiveShadows = settings.receiveShadows;
+    filter.staticShadowCaster = settings.staticShadowCaster;
+
     BatchKey key;
     key.meshId = static_cast<std::uint32_t>(info.meshArrayIndex());
     key.materialId = static_cast<std::uint32_t>(info.materialArrayIndex());
     key.submesh = static_cast<std::uint16_t>(info.submesh);
-    key.filterIndex = 0;
+    key.filterIndex = table.internFilter(filter);
     key.lodIndex = 0;
     key.propertyLayoutId = 0;
     key.pipelineState = 0;
@@ -75,7 +84,7 @@ bool EcsBatchBuilder::rebuild(RenderWorld& renderWorld, std::string* error) {
             continue;
         }
 
-        const BatchKey key = keyFor(renderWorld, slot);
+        const BatchKey key = keyFor(renderWorld, slot, *m_table);
         const BatchSlot batchSlot =
             m_table->acquire(key, m_maxEntitiesPerBatch, m_graphicsArchetypeId);
         if (!batchSlot.valid()) {
@@ -167,7 +176,7 @@ bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
             continue;
         }
 
-        const BatchKey key = keyFor(renderWorld, slot);
+        const BatchKey key = keyFor(renderWorld, slot, *m_table);
         const bool keepBatch = hasOldSlot && oldBatch->key == key;
 
         if (!keepBatch) {
@@ -269,8 +278,11 @@ bool EcsBatchBuilder::enqueueTransform(const RenderWorld& renderWorld,
                 sizeof(Mat4));
     const std::uint32_t previousOffset = m_store->previousTransformOffset();
     if (previousOffset != 0) {
-        std::memcpy(m_instanceData.data() + previousOffset,
-                    renderWorld.previousLocalToWorld()[slot].values.data(), sizeof(Mat4));
+        const ecs::RenderFilterSettings& filter = renderWorld.filterSettings()[slot];
+        const Mat4& previous = filter.motionMode == ecs::MotionVectorGenerationMode::ForceNoMotion
+                                   ? renderWorld.localToWorld()[slot]
+                                   : renderWorld.previousLocalToWorld()[slot];
+        std::memcpy(m_instanceData.data() + previousOffset, previous.values.data(), sizeof(Mat4));
     }
 
     const std::uint64_t offset =
