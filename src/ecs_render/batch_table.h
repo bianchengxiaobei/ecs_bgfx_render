@@ -102,6 +102,7 @@ public:
     RenderBatch* batch(BatchId id) noexcept;
     const RenderBatch* batch(BatchId id) const noexcept;
     bool valid(BatchId id) const noexcept;
+    std::size_t batchCount() const noexcept { return m_batches.size(); }
     bool gpuBacked() const noexcept { return m_config.allocationPolicy != nullptr; }
 
     std::span<const BatchId> batchesForKey(const BatchKey& key) const noexcept;

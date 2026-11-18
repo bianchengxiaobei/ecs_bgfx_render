@@ -22,6 +22,7 @@ else()
 endif()
 
 add_library(ecs_gpu STATIC
+    ecs_render/batch_builder.cpp
     ecs_render/instance_batch_allocator.cpp
     ecs_render/instance_store.cpp
     ecs_render/upload.cpp

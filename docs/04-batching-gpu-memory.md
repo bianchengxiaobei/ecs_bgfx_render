@@ -302,7 +302,8 @@ new batch key
 - `RenderBatch` 保存 `gpuAllocation` 和 `gpuStride`；`BatchTable::gpuInstanceIndex(BatchSlot)` 返回持久 buffer 中的实例索引。
 - batch 创建失败（非法 archetype、stride 不兼容、分配失败）时 `acquire/findOrCreate` 返回无效 ID/空 slot。
 - GC、`clear()` 和 `BatchTable` 析构都会通过 policy 释放 GPU range；policy/allocator 必须比 `BatchTable` 活得久。
-- `RenderWorld::slotToBatch/slotInBatch` 已提供；下一步由 `EcsDrawSource` 在 extraction 后写入映射并绑定 draw range。
+- `RenderWorld::slotToBatch/slotInBatch` 已提供；`EcsBatchBuilder` 在全量 build 时写入映射并上传 64B transform。
+- `EcsBatchBuilder` 当前是全量 rebuild；后续接入 dirty tracker 后只更新新增/迁移/脏 slot。
 
 ### 5.2 销毁/回收
 
