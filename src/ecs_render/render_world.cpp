@@ -14,6 +14,7 @@ void RenderWorld::reserve(std::size_t capacity) {
     m_flags.reserve(capacity);
     m_slotToBatch.reserve(capacity);
     m_slotInBatch.reserve(capacity);
+    m_retiredBatchSlots.reserve(capacity);
     m_freeSlots.reserve(capacity);
     m_slots.reserve(capacity);
 }
@@ -30,6 +31,7 @@ void RenderWorld::clear() noexcept {
     m_flags.clear();
     m_slotToBatch.clear();
     m_slotInBatch.clear();
+    m_retiredBatchSlots.clear();
     m_freeSlots.clear();
     m_slots.clear();
     m_liveCount = 0;
@@ -96,6 +98,10 @@ bool RenderWorld::remove(entt::entity entity) {
     }
 
     const std::uint32_t slot = it->second;
+    if (m_slotToBatch[slot] != kInvalidBatch && m_slotInBatch[slot] != kInvalidBatchSlot) {
+        m_retiredBatchSlots.push_back(
+            RetiredBatchSlot{m_slotToBatch[slot], m_slotInBatch[slot], slot});
+    }
     m_entities[slot] = entt::null;
     m_slotToBatch[slot] = kInvalidBatch;
     m_slotInBatch[slot] = kInvalidBatchSlot;

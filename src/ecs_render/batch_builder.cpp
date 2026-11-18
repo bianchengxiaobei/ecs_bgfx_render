@@ -1,9 +1,12 @@
 #include "ecs_render/batch_builder.h"
 
 #include "ecs/components.h"
+#include "ecs_render/dirty_tracker.h"
 #include "ecs_render/instance_store.h"
 
+#include <algorithm>
 #include <cstring>
+#include <unordered_set>
 #include <utility>
 
 namespace hbg::ecs_render {
@@ -14,6 +17,10 @@ bool fail(std::string* error, std::string message) {
         *error = std::move(message);
     }
     return false;
+}
+
+bool validMaterialMeshInfo(const ecs::MaterialMeshInfo& info) {
+    return info.meshArrayIndex() >= 0 && info.materialArrayIndex() >= 0 && info.submesh >= 0;
 }
 
 BatchKey keyFor(const RenderWorld& renderWorld, const std::uint32_t slot) {
@@ -51,6 +58,8 @@ bool EcsBatchBuilder::rebuild(RenderWorld& renderWorld, std::string* error) {
 
     m_uploads.reset();
     m_table->clear();
+    renderWorld.clearRetiredBatchSlots();
+    m_batchSlots.clear();
     m_bytesWritten = 0;
     m_slotsWritten = 0;
     m_instanceData.assign(m_store->stride(), std::byte{0});
@@ -62,7 +71,7 @@ bool EcsBatchBuilder::rebuild(RenderWorld& renderWorld, std::string* error) {
         }
 
         const ecs::MaterialMeshInfo& info = renderWorld.materialMeshInfo()[slot];
-        if (info.meshArrayIndex() < 0 || info.materialArrayIndex() < 0 || info.submesh < 0) {
+        if (!validMaterialMeshInfo(info)) {
             continue;
         }
 
@@ -80,23 +89,158 @@ bool EcsBatchBuilder::rebuild(RenderWorld& renderWorld, std::string* error) {
         if (!renderWorld.setBatch(slot, batchSlot.batch, batchSlot.slot)) {
             return fail(error, "failed to assign render slot to a batch");
         }
+        addBatchSlot(batchSlot.batch, slot);
 
-        const std::uint64_t offset =
-            batch->gpuAllocation.begin + static_cast<std::uint64_t>(batchSlot.slot) * m_store->stride();
-        std::memcpy(m_instanceData.data(), renderWorld.localToWorld()[slot].values.data(),
-                    sizeof(Mat4));
-        if (!m_uploads.enqueue(offset, m_instanceData.data(), m_instanceData.size())) {
-            return fail(error, "failed to enqueue instance data");
+        if (!enqueueTransform(renderWorld, slot, batchSlot.batch, batchSlot.slot, error)) {
+            return false;
         }
 
         m_table->updateBounds(batchSlot.batch, renderWorld.worldBounds()[slot]);
-        m_bytesWritten += m_instanceData.size();
-        ++m_slotsWritten;
     }
 
     if (!m_uploads.flush()) {
         return fail(error, "failed to upload instance data");
     }
+    return true;
+}
+
+bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
+                             std::string* error) {
+    if (m_table == nullptr || m_store == nullptr || !m_store->initialized() ||
+        !m_table->gpuBacked()) {
+        return fail(error, "batch builder requires an initialized GPU-backed table and store");
+    }
+    if (m_store->stride() < sizeof(Mat4)) {
+        return fail(error, "instance store stride is too small for a transform matrix");
+    }
+
+    m_bytesWritten = 0;
+    m_slotsWritten = 0;
+    m_instanceData.assign(m_store->stride(), std::byte{0});
+
+    struct ZeroTarget {
+        BatchId batch = kInvalidBatch;
+        std::uint32_t slot = kInvalidBatchSlot;
+    };
+
+    std::vector<ZeroTarget> zeroTargets;
+    std::unordered_set<BatchId> affectedBatches;
+    std::unordered_set<std::uint64_t> writtenOffsets;
+
+    for (const RetiredBatchSlot& retired : renderWorld.retiredBatchSlots()) {
+        if (retired.batch == kInvalidBatch) {
+            continue;
+        }
+
+        removeBatchSlot(retired.batch, retired.renderSlot);
+        const RenderBatch* batch = m_table->batch(retired.batch);
+        if (batch != nullptr && retired.slot < batch->capacity) {
+            zeroTargets.push_back(ZeroTarget{retired.batch, retired.slot});
+            affectedBatches.insert(retired.batch);
+        }
+        m_table->release(BatchSlot{retired.batch, retired.slot});
+    }
+    renderWorld.clearRetiredBatchSlots();
+
+    for (const std::uint32_t slot : dirty.dirtySlots()) {
+        const DirtyFlags flags = dirty.flags(slot);
+        if (flags == DirtyFlags::None || !renderWorld.validSlot(slot)) {
+            continue;
+        }
+
+        const ecs::MaterialMeshInfo& info = renderWorld.materialMeshInfo()[slot];
+        const BatchId oldBatchId = renderWorld.batchId(slot);
+        const std::uint32_t oldSlotInBatch = renderWorld.slotInBatch(slot);
+        RenderBatch* oldBatch = m_table->batch(oldBatchId);
+        const bool hasOldSlot =
+            oldBatch != nullptr && oldSlotInBatch != kInvalidBatchSlot &&
+            oldSlotInBatch < oldBatch->capacity && oldBatch->used[oldSlotInBatch] != 0;
+
+        if (!validMaterialMeshInfo(info)) {
+            if (hasOldSlot) {
+                removeBatchSlot(oldBatchId, slot);
+                zeroTargets.push_back(ZeroTarget{oldBatchId, oldSlotInBatch});
+                affectedBatches.insert(oldBatchId);
+                m_table->release(BatchSlot{oldBatchId, oldSlotInBatch});
+            }
+            renderWorld.clearBatch(slot);
+            continue;
+        }
+
+        const BatchKey key = keyFor(renderWorld, slot);
+        const bool keepBatch = hasOldSlot && oldBatch->key == key;
+
+        if (!keepBatch) {
+            const BatchSlot newSlot =
+                m_table->acquire(key, m_maxEntitiesPerBatch, m_graphicsArchetypeId);
+            if (!newSlot.valid()) {
+                return fail(error, "failed to allocate a batch or GPU range");
+            }
+
+            if (hasOldSlot) {
+                removeBatchSlot(oldBatchId, slot);
+                zeroTargets.push_back(ZeroTarget{oldBatchId, oldSlotInBatch});
+                affectedBatches.insert(oldBatchId);
+                m_table->release(BatchSlot{oldBatchId, oldSlotInBatch});
+            }
+
+            if (!renderWorld.setBatch(slot, newSlot.batch, newSlot.slot)) {
+                m_table->release(newSlot);
+                return fail(error, "failed to assign render slot to a batch");
+            }
+            addBatchSlot(newSlot.batch, slot);
+            affectedBatches.insert(newSlot.batch);
+
+            if (!enqueueTransform(renderWorld, slot, newSlot.batch, newSlot.slot, error)) {
+                return false;
+            }
+            const RenderBatch* writtenBatch = m_table->batch(newSlot.batch);
+            writtenOffsets.insert(writtenBatch->gpuAllocation.begin +
+                                  static_cast<std::uint64_t>(newSlot.slot) *
+                                      m_store->stride());
+            continue;
+        }
+
+        if (hasFlag(flags, DirtyFlags::Transform)) {
+            if (!enqueueTransform(renderWorld, slot, oldBatchId, oldSlotInBatch, error)) {
+                return false;
+            }
+            writtenOffsets.insert(oldBatch->gpuAllocation.begin +
+                                  static_cast<std::uint64_t>(oldSlotInBatch) *
+                                      m_store->stride());
+        }
+
+        if (hasFlag(flags, DirtyFlags::Transform | DirtyFlags::Bounds)) {
+            affectedBatches.insert(oldBatchId);
+        }
+    }
+
+    for (const ZeroTarget& target : zeroTargets) {
+        const RenderBatch* batch = m_table->batch(target.batch);
+        if (batch == nullptr || batch->gpuAllocation.empty() ||
+            target.slot >= batch->capacity) {
+            continue;
+        }
+        const std::uint64_t offset =
+            batch->gpuAllocation.begin +
+            static_cast<std::uint64_t>(target.slot) * m_store->stride();
+        if (!writtenOffsets.insert(offset).second) {
+            continue;
+        }
+        if (!enqueueZero(target.batch, target.slot, error)) {
+            return false;
+        }
+    }
+
+    for (const BatchId batchId : affectedBatches) {
+        rebuildBatchBounds(batchId, renderWorld);
+    }
+
+    if (!m_uploads.flush()) {
+        return fail(error, "failed to upload instance data");
+    }
+
+    dirty.consume(DirtyFlags::All);
     return true;
 }
 
@@ -106,6 +250,98 @@ bool EcsBatchBuilder::flush() {
 
 void EcsBatchBuilder::endFrame() {
     m_uploads.endFrame();
+}
+
+bool EcsBatchBuilder::enqueueTransform(const RenderWorld& renderWorld,
+                                       const std::uint32_t slot,
+                                       const BatchId batchId,
+                                       const std::uint32_t slotInBatch,
+                                       std::string* error) {
+    const RenderBatch* batch = m_table->batch(batchId);
+    const std::uint32_t stride = m_store->stride();
+    if (batch == nullptr || batch->gpuAllocation.empty() || batch->gpuStride != stride ||
+        slotInBatch >= batch->capacity || m_instanceData.size() != stride) {
+        return fail(error, "batch has an invalid instance allocation");
+    }
+
+    std::fill(m_instanceData.begin(), m_instanceData.end(), std::byte{0});
+    std::memcpy(m_instanceData.data(), renderWorld.localToWorld()[slot].values.data(),
+                sizeof(Mat4));
+
+    const std::uint64_t offset =
+        batch->gpuAllocation.begin + static_cast<std::uint64_t>(slotInBatch) * stride;
+    if (offset < batch->gpuAllocation.begin ||
+        offset + stride > batch->gpuAllocation.end) {
+        return fail(error, "batch instance allocation is out of range");
+    }
+    if (!m_uploads.enqueue(offset, m_instanceData.data(), stride)) {
+        return fail(error, "failed to enqueue instance data");
+    }
+
+    m_bytesWritten += stride;
+    ++m_slotsWritten;
+    return true;
+}
+
+bool EcsBatchBuilder::enqueueZero(const BatchId batchId, const std::uint32_t slotInBatch,
+                                  std::string* error) {
+    const RenderBatch* batch = m_table->batch(batchId);
+    const std::uint32_t stride = m_store->stride();
+    if (batch == nullptr || batch->gpuAllocation.empty() || batch->gpuStride != stride ||
+        slotInBatch >= batch->capacity || m_instanceData.size() != stride) {
+        return fail(error, "batch has an invalid instance allocation");
+    }
+
+    std::fill(m_instanceData.begin(), m_instanceData.end(), std::byte{0});
+    const std::uint64_t offset =
+        batch->gpuAllocation.begin + static_cast<std::uint64_t>(slotInBatch) * stride;
+    if (offset < batch->gpuAllocation.begin ||
+        offset + stride > batch->gpuAllocation.end) {
+        return fail(error, "batch instance allocation is out of range");
+    }
+    if (!m_uploads.enqueue(offset, m_instanceData.data(), stride)) {
+        return fail(error, "failed to enqueue retired instance data");
+    }
+
+    m_bytesWritten += stride;
+    ++m_slotsWritten;
+    return true;
+}
+
+void EcsBatchBuilder::addBatchSlot(const BatchId batchId, const std::uint32_t renderSlot) {
+    if (batchId == kInvalidBatch) {
+        return;
+    }
+    if (batchId >= m_batchSlots.size()) {
+        m_batchSlots.resize(static_cast<std::size_t>(batchId) + 1);
+    }
+    m_batchSlots[batchId].push_back(renderSlot);
+}
+
+void EcsBatchBuilder::removeBatchSlot(const BatchId batchId, const std::uint32_t renderSlot) {
+    if (batchId == kInvalidBatch || batchId >= m_batchSlots.size()) {
+        return;
+    }
+    std::erase(m_batchSlots[batchId], renderSlot);
+}
+
+void EcsBatchBuilder::rebuildBatchBounds(const BatchId batchId,
+                                         const RenderWorld& renderWorld) {
+    if (m_table->batch(batchId) == nullptr) {
+        return;
+    }
+
+    m_table->resetBounds(batchId);
+    if (batchId >= m_batchSlots.size()) {
+        return;
+    }
+
+    for (const std::uint32_t renderSlot : m_batchSlots[batchId]) {
+        if (renderWorld.validSlot(renderSlot) &&
+            renderWorld.batchId(renderSlot) == batchId) {
+            m_table->updateBounds(batchId, renderWorld.worldBounds()[renderSlot]);
+        }
+    }
 }
 
 } // namespace hbg::ecs_render

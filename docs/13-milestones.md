@@ -1,4 +1,4 @@
-﻿# 13 里程碑与任务清单
+# 13 里程碑与任务清单
 
 > 使用方法：按月份顺序执行；每完成一项勾选。每项都带代码引用；未引用代码的任务视为未准备好。
 > Gate 未通过不得进入下个月（可并行准备下一月的纯设计/测试，但不得合入主路径）。
@@ -60,7 +60,7 @@
   - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:63-219`（理解提取内容）
 - [x] 临时“ECS → RenderScene”桥：`src/ecs_asset/ecs_render_scene.*` 把 RenderWorld 写回 `RenderScene.objects`；按 `(mesh, material, submesh)` 生成单 submesh view，旧 ForwardRenderer 可直接渲染。
   - 参考：`$HBG/src/render/scene/render_object.h:11-21`、`forward_renderer.cpp:2808-2880`、`draw_list.cpp:59-150`
-- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（76 cases / 898 assertions，含 M2 batch/archetype/allocator/instance-store/upload/dirty-tracker/batch-gpu/batch-builder/draw-source 测试）。
+- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（80 cases / 989 assertions，含 M2 batch/archetype/allocator/instance-store/upload/dirty-tracker/batch-gpu/batch-builder/draw-source 测试）。
 - [x] 1M 静态实例导入/提取基准：`tools/bench_static_scene.cpp`，RelWithDebInfo import **725–758 ms** / extraction **854–978 ms**；Debug 13.9 s / 21.1 s。
 - [x] 旧 ForwardRenderer 小场景渲染 smoke：`tools/ecs_render_smoke.cpp`，3 实例；M1 bridge 路径 D3D11/Vulkan 与直接 `RenderScene` 参考路径截图 **byte_diff=0**。当前 `--mode=ecs` 已切换到 M2 persistent instance source。
 
@@ -90,15 +90,15 @@
 - [x] `src/ecs_render/instance_store.*`：持久 `StorageVertex` buffer、stride、增长/替换。
   - 参考：`$EG/.../EntitiesGraphicsSystem.cs:654-663, 838, 974-982, 2378-2414`；`$HBG/src/gfx/buffer.cpp:165-197, 217-252`；`$HBG/.../forward_renderer.cpp:1982-2000`
   - 实现：单物理 buffer + 1GiB 虚拟 `GpuAllocator`；32MiB 初始、倍增到 1023MiB；`StorageVertex` + `ResourceManager::updateBuffer`；CPU shadow 在增长时重传旧前缀；stride 必须为 16 的倍数且为 2 的幂。测试覆盖对齐分配、复用、增长保数据、非法范围/配置；D3D11/Vulkan smoke 覆盖真实 buffer 创建与 64KiB→128KiB 增长。
-  - 差异：暂未实现多 chunk 和 compute `ReplaceBuffer`；`BatchTable` GPU allocation 已接入，draw 端尚未接入。
+  - 差异：暂未实现多 chunk 和 compute `ReplaceBuffer`；`BatchTable` GPU allocation 与 draw 端已接入。
 - [x] `src/ecs_render/instance_batch_allocator.*`：`BatchTable` ↔ `InstanceStore` GPU range 分配。
   - 参考：`$EG/.../EntitiesGraphicsSystem.cs:2151-2253`
   - 实现：`BatchAllocationPolicy` 解耦 `ecs_core` 与 GPU；`InstanceStoreBatchAllocator` 按 `capacity * stride` 分配、按 `kMaxBytesPerBatch` 限制单批、兼容 archetype stride；GC/clear/析构释放。
   - 实现：`RenderBatch::gpuAllocation/gpuStride`、`BatchTable::gpuInstanceIndex`、`RenderWorld::slotToBatch/slotInBatch`。测试覆盖分配、GC 复用、失败路径和释放。
-- [x] `src/ecs_render/batch_builder.*`：RenderWorld slot → BatchTable/InstanceStore 初始写入。
-  - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:79-153`、`EntitiesGraphicsSystem.cs:2151-2253`
-  - 实现：按 `MaterialMeshInfo` 生成 BatchKey，分配 batch/slot，写 `LocalToWorld` 64B 到持久 buffer，记录 `slotToBatch/slotInBatch`，聚合 batch bounds，经 `UploadQueue` 合并上传。
-  - 差异：当前是全量 rebuild；增量/迁移在后续接入 dirty tracker。
+- [x] `src/ecs_render/batch_builder.*`：RenderWorld slot → BatchTable/InstanceStore 初始写入与增量更新。
+  - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:79-153`、`EntitiesGraphicsSystem.cs:1969-2030, 2151-2253`、`DrawCommandGeneration.cs:1110`
+  - 实现：`rebuild` 按 `MaterialMeshInfo` 生成 BatchKey 并全量建批；`update(dirty)` 只处理新增/迁移/脏 slot，写 `LocalToWorld` 到持久 buffer，通过 `retiredBatchSlots` 释放旧 slot，聚合/重算受影响 batch bounds，经 `UploadQueue` 合并上传并消费脏标记。
+  - 差异：移除/迁移留下的 batch hole 用零矩阵填充，`EcsBatchDrawSource` 仍按 `highWater` 绘制；还没有 slot compaction。batch 结构变化后调用方需 `EcsBatchDrawSource::rebuild()`。
 - [x] `src/ecs_render/upload.*`：脏区间、staging ring、3 帧在飞、`bgfx::update`。
   - 参考：`$EG/.../SparseUploader.cs:698-816`、`GpuUploadOperation.cs:12-100`、`EntitiesGraphicsChunkUpdate.cs:109-149`；`$HBG/src/gfx/buffer.cpp:217-252`
   - 实现：`UploadQueue` 复制到 CPU staging，按 offset 合并相邻区间、拒绝重叠；`InstanceStore::write` → `bgfx::update`；in-flight ring 默认 3 帧；统计 pending/in-flight/uploaded/峰值。测试覆盖合并、重叠拒绝、stride/范围校验、帧回收和空 flush。
@@ -106,7 +106,7 @@
 - [x] `src/ecs_render/dirty_tracker.*`：transform/bounds/property/structural 脏标记。
   - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:79-153`
   - 实现：每 slot 位标记、按 kind 合并连续 slot 范围、added/removed 队列去重；`DirtyObserver` 用 entt `on_construct/on_update/on_destroy` 监听 `LocalToWorld`/bounds/LOD/filter/MaterialMeshInfo；`extractDirty` 只更新脏 slot。
-  - 差异：entt 没有 ECS chunk version，组件可写后需 `registry.patch<T>()` 或显式 `markEntity`；chunk 级版本/structural 队列仍在 M3 细化。
+  - 差异：entt 没有 ECS chunk version，组件可写后需 `registry.patch<T>()` 或显式 `markEntity`；chunk 级版本/跨 slot 合并仍在 M3 细化。
 - [x] `EcsDrawSource` + ForwardRenderer 接入：
   - `renderer/src/render/culling/draw_list.*`：`buildFromSource`
   - `renderer/src/render/passes/forward_renderer.*`：`setDrawSource`
@@ -118,7 +118,7 @@
 - [ ] Shadow instanced 使用持久实例 buffer + 每批 offset。
   - 参考：`$HBG/.../forward_renderer.cpp:4470-4511`
 - [ ] 1M 基准场景/脚本；`--ecs-bench` 初版。
-- [ ] 测试：batch/allocator/upload/slot；截图 static。
+- [x] 测试：batch/allocator/upload/slot/增量 builder；截图 static。
 
 **Gate A**：
 - 1M 总量/≤100k 可见，1080p60，D3D11+Vulkan。
@@ -135,7 +135,7 @@
 
 - [ ] `src/ecs/systems/motion.*`：prevWorld/MatrixPrevious 更新。
   - 参考：`$EG/.../MatrixPreviousSystem.cs:14-72`
-- [ ] `src/ecs_render/dirty_tracker.*`：结构性变更队列（新增/删除/迁移）。
+- [x] `src/ecs_render/dirty_tracker.*`：结构性变更队列（新增/删除/迁移，M2 已按 slot 实现）。
   - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1740-1846`（新 chunk/旧 chunk/GC）
 - [ ] `RenderFilterSettings` → `BatchFilterSettings`；filter 表/索引。
   - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1154-1188`

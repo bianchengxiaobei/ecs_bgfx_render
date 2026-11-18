@@ -21,6 +21,12 @@ enum class RenderEntityFlag : std::uint32_t {
     Disabled = 1u << 3,
 };
 
+struct RetiredBatchSlot {
+    BatchId batch = kInvalidBatch;
+    std::uint32_t slot = kInvalidBatchSlot;
+    std::uint32_t renderSlot = 0;
+};
+
 class RenderWorld {
 public:
     static constexpr std::uint32_t kInvalidSlot = UINT32_MAX;
@@ -68,6 +74,10 @@ public:
     std::span<const BatchId> slotToBatch() const noexcept { return m_slotToBatch; }
     std::span<std::uint32_t> slotInBatch() noexcept { return m_slotInBatch; }
     std::span<const std::uint32_t> slotInBatch() const noexcept { return m_slotInBatch; }
+    std::span<const RetiredBatchSlot> retiredBatchSlots() const noexcept {
+        return m_retiredBatchSlots;
+    }
+    void clearRetiredBatchSlots() noexcept { m_retiredBatchSlots.clear(); }
 
 private:
     void pushSlot();
@@ -84,6 +94,7 @@ private:
     std::vector<std::uint32_t> m_flags;
     std::vector<BatchId> m_slotToBatch;
     std::vector<std::uint32_t> m_slotInBatch;
+    std::vector<RetiredBatchSlot> m_retiredBatchSlots;
     std::vector<std::uint32_t> m_freeSlots;
     entt::dense_map<entt::entity, std::uint32_t> m_slots;
     std::size_t m_liveCount = 0;

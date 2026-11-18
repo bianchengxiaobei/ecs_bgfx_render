@@ -30,6 +30,7 @@ TEST_CASE("RenderWorld reserves capacity and tracks entities") {
     CHECK(renderWorld.remove(a));
     CHECK(renderWorld.find(a) == RenderWorld::kInvalidSlot);
     CHECK(renderWorld.liveCount() == 1);
+    CHECK(renderWorld.retiredBatchSlots().empty());
 
     const entt::entity c = world.create();
     CHECK(renderWorld.add(c) == slotA);
@@ -38,6 +39,7 @@ TEST_CASE("RenderWorld reserves capacity and tracks entities") {
     renderWorld.clear();
     CHECK(renderWorld.empty());
     CHECK(renderWorld.slotCount() == 0);
+    CHECK(renderWorld.retiredBatchSlots().empty());
 }
 
 TEST_CASE("RenderWorld stores and clears batch mappings") {
@@ -66,7 +68,14 @@ TEST_CASE("RenderWorld stores and clears batch mappings") {
     CHECK(renderWorld.batchId(slotB) == 4);
 
     CHECK(renderWorld.remove(b));
+    REQUIRE(renderWorld.retiredBatchSlots().size() == 1);
+    CHECK(renderWorld.retiredBatchSlots()[0].batch == 4);
+    CHECK(renderWorld.retiredBatchSlots()[0].slot == 2);
+    CHECK(renderWorld.retiredBatchSlots()[0].renderSlot == slotB);
     CHECK(renderWorld.batchId(slotB) == kInvalidBatch);
+
     CHECK(renderWorld.add(b) == slotB);
     CHECK(renderWorld.batchId(slotB) == kInvalidBatch);
+    renderWorld.clearRetiredBatchSlots();
+    CHECK(renderWorld.retiredBatchSlots().empty());
 }

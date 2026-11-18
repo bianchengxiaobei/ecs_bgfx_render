@@ -2,7 +2,7 @@
 
 在 C++20 中用 **entt** 重建 Unity **Entities Graphics 1.0.16** 的运行时能力，并以 **hdrp-bgfx** 作为渲染后端的新项目。
 
-> 当前状态：**M0 已完成**；M1 已收口；M2 已实现持久实例 buffer/上传、BatchTable/Builder、DirtyTracker 与 EcsDrawSource；ForwardRenderer 已用持久 buffer 实例化 forward opaque（D3D11/Vulkan 截图与参考一致）；下一步补齐 prepass/shadow/gbuffer/motion。
+> 当前状态：**M0 已完成**；M1 已收口；M2 已实现持久实例 buffer/上传、BatchTable、DirtyTracker、增量 EcsBatchBuilder 与 EcsDrawSource；ForwardRenderer 已用持久 buffer 实例化 forward opaque（D3D11/Vulkan 截图与参考一致）；下一步补齐 shadow/prepass/gbuffer/motion。
 > 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行，D3D11 + Vulkan 的 `gfx-test` 与 `render-test` 已通过。
 > 后续实现严格按照 `docs/` 中的文档和 `docs/13-milestones.md` 的检查单逐步推进。
 

@@ -302,9 +302,12 @@ new batch key
 - `RenderBatch` 保存 `gpuAllocation` 和 `gpuStride`；`BatchTable::gpuInstanceIndex(BatchSlot)` 返回持久 buffer 中的实例索引。
 - batch 创建失败（非法 archetype、stride 不兼容、分配失败）时 `acquire/findOrCreate` 返回无效 ID/空 slot。
 - GC、`clear()` 和 `BatchTable` 析构都会通过 policy 释放 GPU range；policy/allocator 必须比 `BatchTable` 活得久。
-- `RenderWorld::slotToBatch/slotInBatch` 已提供；`EcsBatchBuilder` 在全量 build 时写入映射并上传 64B transform。
-- `EcsBatchBuilder` 当前是全量 rebuild；后续接入 dirty tracker 后只更新新增/迁移/脏 slot。
+- `RenderWorld::slotToBatch/slotInBatch` 已提供；`EcsBatchBuilder::rebuild` 初次写入全部映射，`EcsBatchBuilder::update(dirty)` 只处理脏 slot。
+- `update` 对新增/迁移 slot 重新 `acquire`，对旧 slot 通过 `RenderWorld::retiredBatchSlots` 释放；transform 变化只上传对应 stride；`Bounds` 只重算受影响 batch 的 bounds，避免全表扫描。
+- 移除/迁移留下的 batch slot 上传零矩阵（完整 stride），`EcsBatchDrawSource` 仍按 `highWater` 绘制，空洞实例退化为零面积；后续再实现 slot compaction。
+- 帧顺序：`extractDirty` → `builder.update`（内部 flush）→ `table.collectGarbage` → `EcsBatchDrawSource::rebuild` → culling/draw。builder 必须先 flush，避免 GC 释放仍有在飞 zero upload 的 batch。
 - `EcsBatchDrawSource` 每 batch 生成一个 `DrawItem`，带 `persistentInstances/firstInstance/instanceCount`；`ForwardRenderer` 直接绑定 `InstanceStore` buffer。当前只接管 forward opaque，source 模式下强制 forward 并清空 prepass/gbuffer/motion/shadow 列表。
+- 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:79-153`（changed component upload）、`EntitiesGraphicsSystem.cs:1969-2030`（batch 移除/GPU 释放）、`DrawCommandGeneration.cs:1110`（`ChunkOffsetInBatch`）。
 
 ### 5.2 销毁/回收
 

@@ -2,6 +2,7 @@
 #include "ecs/world.h"
 #include "ecs_render/batch_builder.h"
 #include "ecs_render/batch_table.h"
+#include "ecs_render/dirty_tracker.h"
 #include "ecs_render/extraction.h"
 #include "ecs_render/graphics_archetype.h"
 #include "ecs_render/instance_batch_allocator.h"
@@ -63,6 +64,12 @@ float readFloat(const std::span<const std::byte> bytes, const std::size_t offset
     float value = 0.0f;
     std::memcpy(&value, bytes.data() + offset, sizeof(value));
     return value;
+}
+
+std::size_t gpuOffset(const RenderBatch& batch, const std::uint32_t slotInBatch,
+                      const std::uint32_t stride) {
+    return static_cast<std::size_t>(batch.gpuAllocation.begin) +
+           static_cast<std::size_t>(slotInBatch) * stride;
 }
 
 } // namespace
@@ -127,4 +134,243 @@ TEST_CASE("EcsBatchBuilder reports missing GPU setup") {
     CHECK(!builder.rebuild(renderWorld, &error));
     CHECK(!error.empty());
     CHECK(renderWorld.batchId(0) == kInvalidBatch);
+}
+
+TEST_CASE("EcsBatchBuilder updates dirty transforms without rebuilding") {
+    ecs::World world;
+    RenderWorld renderWorld;
+    DirtyTracker dirty;
+    DirtyObserver observer(world.registry(), renderWorld, dirty);
+
+    const entt::entity first = makeRenderable(world.registry(), 1.0f);
+    const entt::entity second = makeRenderable(world.registry(), 2.0f);
+    extractDirty(world.registry(), renderWorld, dirty, true);
+    REQUIRE(renderWorld.liveCount() == 2);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeLayout(), storeConfig()));
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t archetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, archetype, 2);
+
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+    dirty.consume(DirtyFlags::All);
+    REQUIRE(dirty.empty());
+
+    const std::uint32_t firstSlot = renderWorld.find(first);
+    const std::uint32_t secondSlot = renderWorld.find(second);
+    REQUIRE(firstSlot != RenderWorld::kInvalidSlot);
+    REQUIRE(secondSlot != RenderWorld::kInvalidSlot);
+    REQUIRE(renderWorld.batchId(firstSlot) == renderWorld.batchId(secondSlot));
+    const BatchId batchId = renderWorld.batchId(secondSlot);
+    const RenderBatch* batch = table.batch(batchId);
+    REQUIRE(batch != nullptr);
+    const std::uint32_t slotInBatch = renderWorld.slotInBatch(secondSlot);
+    const std::size_t offset = gpuOffset(*batch, slotInBatch, store.stride());
+    CHECK(readFloat(store.cpuData(), offset + 12 * sizeof(float)) == doctest::Approx(2.0f));
+
+    const std::uint64_t uploadedBefore = builder.uploads().stats().uploadedBytes;
+    world.registry().get<ecs::LocalToWorld>(second).value = translationX(20.0f);
+    world.registry().patch<ecs::LocalToWorld>(second);
+
+    extractDirty(world.registry(), renderWorld, dirty);
+    CHECK(hasFlag(dirty.flags(secondSlot), DirtyFlags::Transform));
+    REQUIRE(builder.update(renderWorld, dirty, &error));
+    CHECK(error.empty());
+    CHECK(builder.bytesWritten() == 64);
+    CHECK(builder.slotsWritten() == 1);
+    CHECK(renderWorld.batchId(secondSlot) == batchId);
+    CHECK(renderWorld.slotInBatch(secondSlot) == slotInBatch);
+    CHECK(readFloat(store.cpuData(), offset + 12 * sizeof(float)) == doctest::Approx(20.0f));
+    const std::size_t firstOffset =
+        gpuOffset(*table.batch(batchId), renderWorld.slotInBatch(firstSlot), store.stride());
+    CHECK(readFloat(store.cpuData(), firstOffset + 12 * sizeof(float)) == doctest::Approx(1.0f));
+    CHECK(builder.uploads().stats().uploadedBytes == uploadedBefore + 64);
+    CHECK(dirty.empty());
+}
+
+TEST_CASE("EcsBatchBuilder retires removed slots and recomputes bounds") {
+    ecs::World world;
+    RenderWorld renderWorld;
+    DirtyTracker dirty;
+    DirtyObserver observer(world.registry(), renderWorld, dirty);
+
+    makeRenderable(world.registry(), 1.0f);
+    makeRenderable(world.registry(), 2.0f);
+    const entt::entity third = makeRenderable(world.registry(), 3.0f);
+    extractDirty(world.registry(), renderWorld, dirty, true);
+    REQUIRE(renderWorld.liveCount() == 3);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeLayout(), storeConfig()));
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t archetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{3, 2, &allocator});
+    EcsBatchBuilder builder(table, store, archetype, 3);
+
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+    dirty.consume(DirtyFlags::All);
+
+    const std::uint32_t thirdSlot = renderWorld.find(third);
+    REQUIRE(thirdSlot != RenderWorld::kInvalidSlot);
+    const BatchId batchId = renderWorld.batchId(thirdSlot);
+    const std::uint32_t thirdSlotInBatch = renderWorld.slotInBatch(thirdSlot);
+    const RenderBatch* batch = table.batch(batchId);
+    REQUIRE(batch != nullptr);
+    CHECK(batch->bounds.max.x == doctest::Approx(3.5f));
+    const std::size_t thirdOffset = gpuOffset(*batch, thirdSlotInBatch, store.stride());
+    CHECK(readFloat(store.cpuData(), thirdOffset + 12 * sizeof(float)) == doctest::Approx(3.0f));
+
+    world.destroy(third);
+    extractDirty(world.registry(), renderWorld, dirty, true);
+    CHECK(renderWorld.find(third) == RenderWorld::kInvalidSlot);
+    REQUIRE(builder.update(renderWorld, dirty, &error));
+    CHECK(builder.bytesWritten() == 64);
+    CHECK(builder.slotsWritten() == 1);
+    CHECK(renderWorld.liveCount() == 2);
+
+    batch = table.batch(batchId);
+    REQUIRE(batch != nullptr);
+    CHECK(batch->liveCount == 2);
+    CHECK(batch->highWater == 3);
+    CHECK(batch->bounds.max.x == doctest::Approx(2.5f));
+    CHECK(readFloat(store.cpuData(), thirdOffset + 12 * sizeof(float)) == doctest::Approx(0.0f));
+    CHECK(readFloat(store.cpuData(), thirdOffset) == doctest::Approx(0.0f));
+
+    const entt::entity fourth = makeRenderable(world.registry(), 4.0f);
+    extractDirty(world.registry(), renderWorld, dirty, true);
+    REQUIRE(builder.update(renderWorld, dirty, &error));
+    CHECK(renderWorld.find(fourth) != RenderWorld::kInvalidSlot);
+    CHECK(renderWorld.liveCount() == 3);
+    CHECK(builder.bytesWritten() == 64);
+    batch = table.batch(batchId);
+    REQUIRE(batch != nullptr);
+    CHECK(batch->liveCount == 3);
+    CHECK(batch->bounds.max.x == doctest::Approx(4.5f));
+    const std::uint32_t fourthSlot = renderWorld.find(fourth);
+    const std::size_t fourthOffset =
+        gpuOffset(*batch, renderWorld.slotInBatch(fourthSlot), store.stride());
+    CHECK(readFloat(store.cpuData(), fourthOffset + 12 * sizeof(float)) == doctest::Approx(4.0f));
+    CHECK(dirty.empty());
+}
+
+TEST_CASE("EcsBatchBuilder migrates slots when material changes") {
+    ecs::World world;
+    RenderWorld renderWorld;
+    DirtyTracker dirty;
+    DirtyObserver observer(world.registry(), renderWorld, dirty);
+
+    const entt::entity first = makeRenderable(world.registry(), 1.0f);
+    makeRenderable(world.registry(), 2.0f);
+    extractDirty(world.registry(), renderWorld, dirty, true);
+    REQUIRE(renderWorld.liveCount() == 2);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeLayout(), storeConfig()));
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t archetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, archetype, 2);
+
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+    dirty.consume(DirtyFlags::All);
+
+    const std::uint32_t firstSlot = renderWorld.find(first);
+    const BatchId oldBatchId = renderWorld.batchId(firstSlot);
+    const std::uint32_t oldSlotInBatch = renderWorld.slotInBatch(firstSlot);
+    const RenderBatch* oldBatch = table.batch(oldBatchId);
+    REQUIRE(oldBatch != nullptr);
+    const std::size_t oldOffset = gpuOffset(*oldBatch, oldSlotInBatch, store.stride());
+
+    world.registry().get<ecs::MaterialMeshInfo>(first) =
+        ecs::MaterialMeshInfo::fromArrayIndices(1, 0);
+    world.registry().patch<ecs::MaterialMeshInfo>(first);
+    extractDirty(world.registry(), renderWorld, dirty);
+    REQUIRE(builder.update(renderWorld, dirty, &error));
+    CHECK(builder.bytesWritten() == 128);
+    CHECK(builder.slotsWritten() == 2);
+
+    const BatchId newBatchId = renderWorld.batchId(firstSlot);
+    CHECK(newBatchId != oldBatchId);
+    CHECK(newBatchId != kInvalidBatch);
+    const RenderBatch* newBatch = table.batch(newBatchId);
+    REQUIRE(newBatch != nullptr);
+    CHECK(newBatch->key.materialId == 1);
+    CHECK(newBatch->liveCount == 1);
+    CHECK(newBatch->bounds.min.x == doctest::Approx(0.5f));
+    CHECK(newBatch->bounds.max.x == doctest::Approx(1.5f));
+
+    oldBatch = table.batch(oldBatchId);
+    REQUIRE(oldBatch != nullptr);
+    CHECK(oldBatch->liveCount == 1);
+    CHECK(oldBatch->bounds.min.x == doctest::Approx(1.5f));
+    CHECK(oldBatch->bounds.max.x == doctest::Approx(2.5f));
+    CHECK(readFloat(store.cpuData(), oldOffset + 12 * sizeof(float)) == doctest::Approx(0.0f));
+
+    const std::size_t newOffset =
+        gpuOffset(*newBatch, renderWorld.slotInBatch(firstSlot), store.stride());
+    CHECK(readFloat(store.cpuData(), newOffset + 12 * sizeof(float)) == doctest::Approx(1.0f));
+
+    BatchKey oldKey;
+    oldKey.meshId = 0;
+    oldKey.materialId = 0;
+    CHECK(table.find(oldKey) == oldBatchId);
+    BatchKey newKey = oldKey;
+    newKey.materialId = 1;
+    CHECK(table.find(newKey) == newBatchId);
+    CHECK(dirty.empty());
+}
+
+TEST_CASE("EcsBatchBuilder overwrites a retired slot without overlapping uploads") {
+    ecs::World world;
+    RenderWorld renderWorld;
+    DirtyTracker dirty;
+    DirtyObserver observer(world.registry(), renderWorld, dirty);
+
+    const entt::entity first = makeRenderable(world.registry(), 1.0f);
+    makeRenderable(world.registry(), 2.0f);
+    extractDirty(world.registry(), renderWorld, dirty, true);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeLayout(), storeConfig()));
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t archetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, archetype, 2);
+
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+    dirty.consume(DirtyFlags::All);
+
+    const std::uint32_t firstSlot = renderWorld.find(first);
+    const BatchId batchId = renderWorld.batchId(firstSlot);
+    const std::uint32_t slotInBatch = renderWorld.slotInBatch(firstSlot);
+    const RenderBatch* batch = table.batch(batchId);
+    REQUIRE(batch != nullptr);
+
+    world.destroy(first);
+    const entt::entity replacement = makeRenderable(world.registry(), 5.0f);
+    extractDirty(world.registry(), renderWorld, dirty, true);
+    CHECK(renderWorld.find(first) == RenderWorld::kInvalidSlot);
+    REQUIRE(renderWorld.find(replacement) == firstSlot);
+    REQUIRE(builder.update(renderWorld, dirty, &error));
+    CHECK(builder.bytesWritten() == 64);
+    CHECK(builder.slotsWritten() == 1);
+
+    batch = table.batch(batchId);
+    REQUIRE(batch != nullptr);
+    CHECK(batch->liveCount == 2);
+    const std::size_t offset = gpuOffset(*batch, slotInBatch, store.stride());
+    CHECK(readFloat(store.cpuData(), offset + 12 * sizeof(float)) == doctest::Approx(5.0f));
+    CHECK(batch->bounds.min.x == doctest::Approx(1.5f));
+    CHECK(batch->bounds.max.x == doctest::Approx(5.5f));
+    CHECK(dirty.empty());
 }

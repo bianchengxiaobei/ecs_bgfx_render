@@ -1,4 +1,4 @@
-﻿# 03 ECS 数据模型与脏标记
+# 03 ECS 数据模型与脏标记
 
 ## 0. 当前实现（M1 第一片，2026-11-18）
 
@@ -19,7 +19,7 @@
 | BatchKey / BatchTable / 容量拆分与 GC | `src/ecs_render/batch_key.h`、`batch_table.h/.cpp` |
 | 属性布局 / layoutId / maxEntitiesPerBatch | `src/ecs_render/graphics_archetype.h/.cpp` |
 | GPU 持久实例区 best-fit 分配/合并 | `src/ecs_render/gpu_allocator.h/.cpp` |
-| 测试 | `tests/ecs/*`、`tests/ecs_asset/*`、`tests/ecs_render/*`（76 cases / 898 assertions） |
+| 测试 | `tests/ecs/*`、`tests/ecs_asset/*`、`tests/ecs_render/*`（80 cases / 989 assertions） |
 
 尚未实现：脏增量、1M 静态渲染基准；1M CPU 侧导入/提取基准已加入 `tools/bench_static_scene.cpp`，旧 RenderScene 桥已用 3 实例 smoke 验证。
 
@@ -223,6 +223,7 @@ struct RenderWorld {
 
 - `worldBounds` 由 bounds 系统写入；`batchBounds` 由提取/结构变化时聚合。
 - `slotToBatch`/`slotInBatch` 用于绘制和上传定位；`EcsBatchBuilder` 在 batch 分配后写入，`remove`/slot 复用时自动清空。`EcsBatchDrawSource` 消费 BatchTable 的 GPU range。
+- `remove` 在清空映射前把 `{batch, slotInBatch, renderSlot}` 记入 `retiredBatchSlots`；`EcsBatchBuilder::update` 消费它并释放旧 batch slot，因此 extraction 先移除 slot 也不会漏掉 GPU range。
 - 静态实体不存 `prevWorld`（用 `flags` 判断）。
 
 ### 3.3 slot 生命周期

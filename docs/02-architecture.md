@@ -397,6 +397,8 @@ public:
 
 `DrawItem` 增加 `persistentInstances/firstInstance/instanceCount`；`DrawList::buildFromSource` 过滤、排序并分组。`ForwardRenderer` 增加 `setDrawSource(EcsDrawSource*)`，source 模式下不再遍历 `RenderScene.objects`，并强制 forward（prepass/gbuffer/motion/shadow 留到 M3）。旧路径保留用于编辑器/对照场景。`EcsBatchDrawSource` 在 `ecs_draw` 库中把 `BatchTable` 的 batch 转成 `DrawItem`。
 
+`EcsBatchBuilder` 的帧序为：`extractDirty` 更新 `RenderWorld`，`builder.update(dirty)` 处理新增/迁移/脏 slot 并 flush 上传，`BatchTable::collectGarbage` 回收空批，最后 `EcsBatchDrawSource::rebuild` 刷新 batch 列表。移除 slot 在 `RenderWorld` 中记录到 `retiredBatchSlots`，builder 释放旧 batch slot 并写零矩阵，避免 batch `highWater` 中留下旧实例。
+
 ## 7. 与 hdrp-bgfx 的集成策略
 
 **选择：fork hdrp-bgfx 到 `renderer/`，而不是打补丁或只做外挂适配层。**

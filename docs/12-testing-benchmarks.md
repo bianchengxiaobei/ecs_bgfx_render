@@ -1,4 +1,4 @@
-﻿# 12 测试与性能基准
+# 12 测试与性能基准
 
 ## 0. M0 基线（已完成）
 
@@ -10,7 +10,7 @@
 | RelWithDebInfo `ctest --preset vs2022-local-relwithdebinfo` | **3/3 passed** |
 | `hbg_tests` | **232 cases / 29,317 assertions** |
 | `hbg_idl_check` | pass |
-| `ecs_graphics_tests` | **76 cases / 898 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot/batch mapping、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、GpuAllocator、InstanceStore、UploadQueue、batch GPU allocation/builder/draw source） |
+| `ecs_graphics_tests` | **80 cases / 989 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot/batch mapping、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、GpuAllocator、InstanceStore、UploadQueue、batch GPU allocation/builder/draw source） |
 | D3D11 `--gfx-test` | exit 0，`draw=2 compute=1 textures=5 triangles=24` |
 | Vulkan `--gfx-test` | exit 0，同上 |
 | D3D11/Vulkan `--render-test`（BoxTextured） | 两张 1280×720 截图 **0 diff**（Debug + RelWithDebInfo） |
@@ -52,10 +52,11 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 - `UploadQueue` 已完成 CPU staging、相邻区间合并、重叠拒绝、3 帧 in-flight ring 与统计；真实 `bgfx::update` 路径由 smoke 覆盖。
 - `DirtyTracker`/`DirtyObserver` 已完成按 kind 的连续 slot 区间、added/removed 去重和 entt observer；`extractDirty` 只刷新脏 slot，测试覆盖 observer patch、增量更新和移除。
 - `BatchTable` 已接入 `InstanceStore`：每批 GPU range、`gpuInstanceIndex`、GC/clear/析构释放；`EcsBatchBuilder` 写 64B transform、聚合 bounds。
+- `EcsBatchBuilder::update(dirty)` 已接入 `DirtyTracker`：只上传脏 transform、迁移 mesh/material key、释放/清零移除 slot、重算受影响 batch bounds；测试覆盖增量 transform、移除缩 bounds、material 迁移、retired slot 复用无重叠上传。
 - `EcsBatchDrawSource` + `ForwardRenderer::setDrawSource` 已接入：每 batch 一个 persistent `DrawItem`，ForwardRenderer 用持久 buffer + `firstInstance/count` 提交。
 - `ecs_render_smoke` 新增 GPU 集成检查：创建 64KiB `InstanceStore`，通过 `UploadQueue` 写入并分配触发 128KiB 增长；D3D11/Vulkan Debug 均 exit 0。
-- M2 ECS source smoke（3 cube）：`ecs_source=1`、`ecs_batches=1`、`draws=6`（参考路径 34）；D3D11/Vulkan 均 exit 0，截图与参考路径 **byte_diff=0**。
-- 当前测试总量 **76 cases / 898 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
+- M2 ECS source smoke（3 cube）：`ecs_source=1`、`ecs_batches=1`、`draws=6`（参考路径 34）；D3D11/Vulkan 均 exit 0，四个 reference/ECS 组合截图 SHA256 一致（`byte_diff=0`）。
+- 当前测试总量 **80 cases / 989 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
 
 ## 1. 测试分层
 
