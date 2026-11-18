@@ -96,7 +96,7 @@ struct RenderObject {
    - `ForwardInstanced` 支持属性布局/prevWorld（按需）。
 4. per-batch 实例范围：`Encoder::setInstanceDataBuffer(buffer, start, count)`；当前 `drawForwardBatch` 从 transient `InstanceData` 改为持久 buffer range。
 
-当前状态（M2）：`DrawList::buildFromSource`、`ForwardRenderer::setDrawSource`、Forward opaque 持久 range 已实现；source 模式强制 forward，prepass/gbuffer/motion/shadow 尚未迁移。
+当前状态（M2）：`DrawList::buildFromSource`、`ForwardRenderer::setDrawSource`、Forward opaque 与 Shadow caster 持久 range 已实现；source 模式强制 forward，prepass/gbuffer/motion 尚未迁移。source 模式暂时禁用 GPU shadow culling/indirect，使用 CPU shadow 剔除。
 5. `submitIndirect` 路径：可选（模式 B），复用 shadow GPU path（`:1941-2000, 4513-4571`）。
 6. `supportLightLayers` 不再阻止实例化：把 light layer 放入 batch key/实例属性（第一年按 layer 分批）。
 7. 修复 `drawForwardBatch` 对所有 pass 都用 `ForwardInstanced` 的问题：按 `ShaderPass`/material pass mask 选择程序。

@@ -60,7 +60,7 @@
   - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:63-219`（理解提取内容）
 - [x] 临时“ECS → RenderScene”桥：`src/ecs_asset/ecs_render_scene.*` 把 RenderWorld 写回 `RenderScene.objects`；按 `(mesh, material, submesh)` 生成单 submesh view，旧 ForwardRenderer 可直接渲染。
   - 参考：`$HBG/src/render/scene/render_object.h:11-21`、`forward_renderer.cpp:2808-2880`、`draw_list.cpp:59-150`
-- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（80 cases / 989 assertions，含 M2 batch/archetype/allocator/instance-store/upload/dirty-tracker/batch-gpu/batch-builder/draw-source 测试）。
+- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（80 cases / 990 assertions，含 M2 batch/archetype/allocator/instance-store/upload/dirty-tracker/batch-gpu/batch-builder/draw-source 测试）。
 - [x] 1M 静态实例导入/提取基准：`tools/bench_static_scene.cpp`，RelWithDebInfo import **725–758 ms** / extraction **854–978 ms**；Debug 13.9 s / 21.1 s。
 - [x] 旧 ForwardRenderer 小场景渲染 smoke：`tools/ecs_render_smoke.cpp`，3 实例；M1 bridge 路径 D3D11/Vulkan 与直接 `RenderScene` 参考路径截图 **byte_diff=0**。当前 `--mode=ecs` 已切换到 M2 persistent instance source。
 
@@ -112,11 +112,13 @@
   - `renderer/src/render/passes/forward_renderer.*`：`setDrawSource`
   - 参考：`docs/05` §5、`docs/11` §3.2–3.3
   - 实现：`EcsBatchDrawSource` 每 batch 生成一个 persistent `DrawItem`；`DrawList::buildFromSource` 做 pass/queue/frustum 过滤和排序；`ForwardRenderer` 用 `setInstanceDataBuffer(persistent, firstInstance, count)`。
-  - 差异：当前 source 只接管 forward opaque；deferred/prepass/gbuffer/motion/shadow 在 source 模式下清空并强制 forward。
+  - 差异：当前 source 接管 forward opaque 与 shadow caster；deferred/prepass/gbuffer/motion 在 source 模式下清空并强制 forward。shadow 暂用 CPU culling，关闭 source 模式的 GPU shadow culling/indirect。
 - [x] Forward instanced 使用持久实例 buffer + 每批 offset。
   - 参考：`$HBG/.../forward_renderer.cpp:4470-4511, 4573-4661`
-- [ ] Shadow instanced 使用持久实例 buffer + 每批 offset。
-  - 参考：`$HBG/.../forward_renderer.cpp:4470-4511`
+- [x] Shadow instanced 使用持久实例 buffer + 每批 offset。
+  - 参考：`$HBG/.../forward_renderer.cpp:4470-4511, 4573-4661`
+  - 实现：source 分支用 `ShadowCaster` pass mask 建 `m_shadowDrawList`；`drawShadowBatch` 对 persistent item 绑定 `InstanceStore` buffer + `firstInstance/instanceCount`；source 模式跳过 GPU shadow culling/indirect，保留 CPU per-request 剔除。
+  - 验证：`ecs_render_smoke --shadows` 加地面接收 shadow，D3D11/Vulkan 的 reference/ECS 像素逐字节一致。
 - [ ] 1M 基准场景/脚本；`--ecs-bench` 初版。
 - [x] 测试：batch/allocator/upload/slot/增量 builder；截图 static。
 

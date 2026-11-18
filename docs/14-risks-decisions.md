@@ -24,8 +24,9 @@
 | D18 | M2 上传先用 CPU staging + `bgfx::update`，不移植 `ThreadedSparseUploader` compute 上传；60fps 不达标时再切 compute | M2 实施决策 |
 | D19 | entt 脏检测用 `on_update` + `registry.patch` 和显式 `DirtyTracker::markEntity`；不模拟 ECS chunk version | M2 实施决策 |
 | D20 | `BatchTable` 通过 `BatchAllocationPolicy` 解耦 GPU；`InstanceStoreBatchAllocator` 放在 `ecs_gpu`，保持 `ecs_core` 不依赖渲染资源 | M2 实施决策 |
-| D21 | ECS source 第一版只接管 forward opaque；source 模式强制 forward，prepass/gbuffer/motion/shadow 后续按 pass 补齐 | M2 实施决策 |
+| D21 | ECS source 第一版接管 forward opaque + shadow caster；source 模式强制 forward，prepass/gbuffer/motion 后续按 pass 补齐 | M2 实施决策 |
 | D22 | M2 增量 builder 按 slot 处理新增/迁移/脏 transform；旧 slot 通过 `retiredBatchSlots` 释放并写零矩阵，batch bounds 只重算受影响批；source 在结构变化后重 build | M2 实施决策 |
+| D23 | source 模式暂时关闭 GPU shadow culling/indirect，shadow 走 CPU per-request 剔除 + persistent `ShadowInstanced`；避免 GPU caster 数据要求每实例 world 矩阵 | M2 实施决策 |
 
 ## 2. 风险登记
 

@@ -62,6 +62,14 @@ hbg::Mat4 translation(float x, float y, float z) {
     return matrix;
 }
 
+hbg::Mat4 groundTransform() {
+    hbg::Mat4 matrix = translation(0.0f, -0.6f, 0.0f);
+    matrix.values[0] = 20.0f;
+    matrix.values[5] = 0.1f;
+    matrix.values[10] = 20.0f;
+    return matrix;
+}
+
 hbg::render::Camera makeCamera(std::uint16_t width, std::uint16_t height) {
     hbg::render::Camera camera;
     camera.world = hbg::inverse(hbg::lookAtRH(hbg::Vec3(0.0f, 1.5f, 6.0f), hbg::Vec3(0.0f, 0.0f, 0.0f),
@@ -79,13 +87,16 @@ hbg::render::Light makeLight() {
     light.type = hbg::render::LightType::Directional;
     light.color = hbg::Vec3(1.0f, 0.95f, 0.9f);
     light.intensity = 4.0f;
+    light.castShadows = true;
+    light.shadowConfigured = true;
     light.world = hbg::Mat4::identity();
     return light;
 }
 
 hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry& assets,
                                            const std::vector<hbg::Mat4>& transforms,
-                                           const hbg::render::RenderScene& templateScene) {
+                                           const hbg::render::RenderScene& templateScene,
+                                           bool includeGround) {
     hbg::render::RenderScene scene;
     scene.sourcePath = "reference";
     scene.cameras = templateScene.cameras;
@@ -102,6 +113,14 @@ hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry&
     }
 
     const hbg::asset::Mesh& mesh = scene.meshes.front();
+    if (includeGround) {
+        hbg::render::RenderObject ground;
+        ground.meshIndex = 0;
+        ground.world = groundTransform();
+        ground.prevWorld = ground.world;
+        ground.worldBounds = hbg::transformBounds(ground.world, mesh.bounds);
+        scene.objects.push_back(ground);
+    }
     for (const hbg::Mat4& transform : transforms) {
         hbg::render::RenderObject object;
         object.meshIndex = 0;
@@ -171,6 +190,7 @@ int main(int argc, char** argv) {
     std::uint32_t frames = 3;
     std::string mode = "ecs";
     std::string screenshot;
+    bool shadows = false;
     bgfx::RendererType::Enum backend = bgfx::RendererType::Direct3D11;
 
     for (int index = 1; index < argc; ++index) {
@@ -183,6 +203,8 @@ int main(int argc, char** argv) {
             frames = static_cast<std::uint32_t>(std::strtoul(argument.c_str() + 9, nullptr, 10));
         } else if (argument.rfind("--screenshot=", 0) == 0) {
             screenshot = argument.substr(13);
+        } else if (argument == "--shadows") {
+            shadows = true;
         } else if (argument.rfind("--backend=", 0) == 0) {
             const auto parsed = hbg::parseBackend(argument.substr(10));
             if (!parsed.has_value()) {
@@ -192,7 +214,7 @@ int main(int argc, char** argv) {
             backend = *parsed;
         } else {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
-                                 "[--frames=N] [--screenshot=path]\n",
+                                 "[--frames=N] [--screenshot=path] [--shadows]\n",
                          argv[0]);
             return 2;
         }
@@ -221,6 +243,21 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if (shadows) {
+        hbg::ecs_asset::InstanceGroup groundGroup;
+        groundGroup.mesh = assets.meshName(meshHandle);
+        groundGroup.material = assets.materialName(materialHandle);
+        groundGroup.count = 1;
+        groundGroup.isStatic = true;
+        hbg::ecs_asset::InstanceBlob groundBlob;
+        groundBlob.count = 1;
+        groundBlob.transforms = {groundTransform()};
+        if (!hbg::ecs_asset::importInstanceGroup(world, assets, groundGroup, groundBlob, &error)) {
+            std::fprintf(stderr, "ecs ground import failed: %s\n", error.c_str());
+            return 1;
+        }
+    }
+
     hbg::ecs_render::RenderWorld renderWorld;
     hbg::ecs_render::extractAll(world.registry(), renderWorld);
 
@@ -236,7 +273,7 @@ int main(int argc, char** argv) {
 
     hbg::render::RenderScene reference;
     if (mode == "reference") {
-        reference = makeReferenceScene(assets, blob.transforms, templateScene);
+        reference = makeReferenceScene(assets, blob.transforms, templateScene, shadows);
     }
     hbg::render::RenderScene& scene = mode == "reference" ? reference : bridge.scene();
 
@@ -276,7 +313,7 @@ int main(int argc, char** argv) {
         hbg::render::FrameSettings::defaults(hbg::render::FrameSettingsRenderType::Camera);
     frameSettings.setLitShaderMode(hbg::render::LitShaderMode::Forward);
     renderer.setSettings(hbg::render::PipelineSettings::defaults(), frameSettings);
-    renderer.setShadowsEnabled(false);
+    renderer.setShadowsEnabled(shadows);
     renderer.setDebugDisplayMode(hbg::render::DebugDisplayMode::None);
 
     if (!validateInstanceStore(device.resources())) {
@@ -353,10 +390,11 @@ int main(int argc, char** argv) {
     const hbg::render::ForwardRenderer::FrameDiagnostics diagnostics = renderer.frameDiagnostics();
     const bgfx::Stats* stats = bgfx::getStats();
     const std::uint32_t drawCalls = stats != nullptr ? stats->numDraw : 0;
-    std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u ecs_source=%d ecs_batches=%u\n",
+    std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u ecs_source=%d "
+                "ecs_batches=%u shadows=%d\n",
                 mode.c_str(), scene.objects.size(), scene.meshes.size(), scene.materials.size(),
                 drawCalls, diagnostics.passCount, diagnostics.ecsDrawSource ? 1 : 0,
-                diagnostics.ecsDrawBatches);
+                diagnostics.ecsDrawBatches, shadows ? 1 : 0);
 
     renderer.setDrawSource(nullptr);
     ecsSource.reset();
