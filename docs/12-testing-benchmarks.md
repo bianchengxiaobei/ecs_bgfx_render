@@ -73,6 +73,15 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
   - `--frames=4 --dynamic=10000`（Vulkan，仅动态 transform）：reference/ECS 截图 SHA256 均 `9FB2C8FD0C161B3E2282F2E1AD78CC4786CBF30B30AB9DB2EC70DDCE7DE536F8`；`ecs_last_slots=10000`、`ecs_last_bytes=1,280,000`，证明增量更新只写脏 slot。
   - filter 切换帧会迁移 batch，迁移时旧 slot 清零：`ecs_last_slots=10,313`、`ecs_last_bytes=1,320,064`（313 个额外 zero write，≤2×），不是全量重建。
   - `--frames=5 --deferred --shadows --toggle-filter --toggle-shadows`（D3D11）：reference/ECS 截图 SHA256 均 `2713EA93EED97133E59B7CC5438E69FEA5ABCC489B1BB992BE73299F6521ED52`。
+- M3 Gate A2 组合基准（`ecs_render_smoke --ecs-bench --dynamic=10000`，990k static + 10k dynamic，合计 1M，RelWithDebInfo，1920×1080）：
+  - `--ecs-bench` 与 `--dynamic` 合计算例；static visible 90k、dynamic visible 10k；`batch_active=1000`、capacity 1M，初始上传 `1,000,000 slots / 128,000,000 bytes`，随后每帧仅 `10,000 slots / 1,280,000 bytes`。
+  - Vulkan forward（no shadow）：`ecs_batches=100`、`visible_instances=100000`、`draws=237`、`passes=31`；steady **7.7–9.9 ms（100–130 fps）**，GPU 2.0–2.1 ms；`patch/update/rebuild` 约 3.7/4.6/0.1 ms。
+  - D3D11 deferred（no shadow）：`ecs_batches=100`、`visible_instances=100000`、`draws=240`、`passes=33`；steady **7.9 ms（126 fps）**，GPU 5.2 ms。
+  - Vulkan forward + shadow：`draws=548`、`passes=35`、`visible_instances=100001`（含 ground）；steady **10.5 ms（95 fps）**。D3D11 deferred + shadow：`draws=551`、`passes=37`；steady **14.2 ms（71 fps）**。
+  - Vulkan + shadow + filter/shadow toggle：`draws=533`、`ecs_batches=102`、`visible_instances=100003`；steady **16.5 ms（60.6 fps）**；末帧迁移 `10,002 slots / 1,280,256 bytes`，仍为增量迁移而非全量重建。
+  - `sync(..., includeObjects=false)` 跳过 990k static `RenderObject`；source-only 桥只保留 mesh view。组合路径显式 `DirtyTracker::mark` 写入 10k 脏 slot；单独 10k dynamic smoke 仍走 observer/patch 路径，旧哈希不变。
+  - `EcsBatchDrawSource::rebuild` 对 opaque-only 场景跳过 transparent slot 扫描，1M 静态 source 初始化从 9–30 ms 降到 0.1–0.3 ms。
+  - 截图：Vulkan no-shadow `7FD538526FBC064B271457D2D08755C70D193418BBA97F94F862A590EAC4C996`；D3D11 deferred no-shadow `D14D7ECBDD1D48803401625719FBD7D9B6EDE7D57624317465B33C423070327B`；Vulkan shadow `F318C4BC34AF41A75D8DDE7A9E979780E870CE3573E032FB249B3F48BBDA2816`。
 - M2 Gate A 1M 静态基准（`ecs_render_smoke --ecs-bench`，RelWithDebInfo，1920×1080，100k visible）：
   - 场景：1,000,000 个静态实例；前 100,000 个组成 400×250 可见网格，其余位于远平面外；相机固定，static filter motionMode=Camera。
   - `sync(..., includeObjects=false)` 跳过 1M 个 `RenderObject`，避免 `ForwardRenderer::init` 构建 1M 参考 draw item；source 仍通过 bridge 的 mesh view 绑定。
@@ -80,7 +89,7 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
   - D3D11 deferred：`ecs_batches=100`、`visible_instances=100000`、`draws=230`、`passes=32`；steady frame **2.8–4.0 ms（249–360 fps）**，GPU frame 1.7–1.8 ms。
   - 初始上传 `1,000,000 slots / 128,000,000 bytes`；随后每帧空 dirty update 均为 `0 slots / 0 bytes`。
   - `BatchTable`：1000 active batches、1,000,000 capacity、128,000,000 GPU bytes；`InstanceStore` physical/used 均 128,000,000 bytes。
-  - 初始化：import 约 0.45–1.1 s、extract 约 0.48–0.92 s、batch build 约 1.35–2.14 s、source rebuild 约 9–30 ms。
+  - 初始化：import 约 0.45–1.1 s、extract 约 0.48–0.92 s、batch build 约 1.35–2.14 s、source rebuild 0.1–0.3 ms（opaque-only 跳过 transparent slot 扫描；优化前 9–30 ms）。
   - `bgfx::Stats::gpuMemoryUsed` 还包含后端/driver 记账（D3D11 约 1.5–1.9 GB），ECS 自身 batch/store 占用以上表 128 MB 为准。
   - 截图：Vulkan `2B4544A0428A2D55C0BA0CA27D9EFE955CDD0F60CD3326DC234E617A5BADCBB0`；D3D11 deferred `7BCA71D19481B491950E848CDCDA3150B84082C7C10C66819F02A6CBF6808330`。
 - 当前测试总量 **86 cases / 1084 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
@@ -155,9 +164,13 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe `
   --mode=ecs --ecs-bench --backend=d3d11 --deferred `
   --width=1920 --height=1080 --frames=120
+
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe `
+  --mode=ecs --ecs-bench --dynamic=10000 --backend=vulkan `
+  --width=1920 --height=1080 --frames=120
 ```
 
-输出 CSV/JSON：`--ecs-stats=out.csv` 仍待接入；当前输出单行 `bench` 统计。
+输出 CSV/JSON：`--ecs-stats=out.csv` 仍待接入；当前输出单行 `bench` 统计，含 `patch_ms`/`dirty_ms`/`update_ms`/`rebuild_ms`/`render_ms` 阶段均值、batch/store 内存、draw/pass 和可见实例数。
 
 ### 1.4 压力/稳定性
 

@@ -133,8 +133,10 @@ bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
     };
 
     std::vector<ZeroTarget> zeroTargets;
-    std::unordered_set<BatchId> affectedBatches;
-    std::unordered_set<std::uint64_t> writtenOffsets;
+    std::vector<BatchId> affectedBatches;
+    std::vector<std::uint64_t> writtenOffsets;
+    affectedBatches.reserve(dirty.dirtySlots().size());
+    writtenOffsets.reserve(dirty.dirtySlots().size());
 
     for (const RetiredBatchSlot& retired : renderWorld.retiredBatchSlots()) {
         if (retired.batch == kInvalidBatch) {
@@ -145,7 +147,7 @@ bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
         const RenderBatch* batch = m_table->batch(retired.batch);
         if (batch != nullptr && retired.slot < batch->capacity) {
             zeroTargets.push_back(ZeroTarget{retired.batch, retired.slot});
-            affectedBatches.insert(retired.batch);
+            affectedBatches.push_back(retired.batch);
         }
         m_table->release(BatchSlot{retired.batch, retired.slot});
     }
@@ -169,7 +171,7 @@ bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
             if (hasOldSlot) {
                 removeBatchSlot(oldBatchId, slot);
                 zeroTargets.push_back(ZeroTarget{oldBatchId, oldSlotInBatch});
-                affectedBatches.insert(oldBatchId);
+                affectedBatches.push_back(oldBatchId);
                 m_table->release(BatchSlot{oldBatchId, oldSlotInBatch});
             }
             renderWorld.clearBatch(slot);
@@ -189,7 +191,7 @@ bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
             if (hasOldSlot) {
                 removeBatchSlot(oldBatchId, slot);
                 zeroTargets.push_back(ZeroTarget{oldBatchId, oldSlotInBatch});
-                affectedBatches.insert(oldBatchId);
+                affectedBatches.push_back(oldBatchId);
                 m_table->release(BatchSlot{oldBatchId, oldSlotInBatch});
             }
 
@@ -198,15 +200,15 @@ bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
                 return fail(error, "failed to assign render slot to a batch");
             }
             addBatchSlot(newSlot.batch, slot);
-            affectedBatches.insert(newSlot.batch);
+            affectedBatches.push_back(newSlot.batch);
 
             if (!enqueueTransform(renderWorld, slot, newSlot.batch, newSlot.slot, error)) {
                 return false;
             }
             const RenderBatch* writtenBatch = m_table->batch(newSlot.batch);
-            writtenOffsets.insert(writtenBatch->gpuAllocation.begin +
-                                  static_cast<std::uint64_t>(newSlot.slot) *
-                                      m_store->stride());
+            writtenOffsets.push_back(writtenBatch->gpuAllocation.begin +
+                                     static_cast<std::uint64_t>(newSlot.slot) *
+                                         m_store->stride());
             continue;
         }
 
@@ -214,33 +216,44 @@ bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
             if (!enqueueTransform(renderWorld, slot, oldBatchId, oldSlotInBatch, error)) {
                 return false;
             }
-            writtenOffsets.insert(oldBatch->gpuAllocation.begin +
-                                  static_cast<std::uint64_t>(oldSlotInBatch) *
-                                      m_store->stride());
+            writtenOffsets.push_back(oldBatch->gpuAllocation.begin +
+                                     static_cast<std::uint64_t>(oldSlotInBatch) *
+                                         m_store->stride());
         }
 
         if (hasFlag(flags, DirtyFlags::Transform | DirtyFlags::Bounds)) {
-            affectedBatches.insert(oldBatchId);
+            affectedBatches.push_back(oldBatchId);
         }
     }
 
-    for (const ZeroTarget& target : zeroTargets) {
-        const RenderBatch* batch = m_table->batch(target.batch);
-        if (batch == nullptr || batch->gpuAllocation.empty() ||
-            target.slot >= batch->capacity) {
-            continue;
-        }
-        const std::uint64_t offset =
-            batch->gpuAllocation.begin +
-            static_cast<std::uint64_t>(target.slot) * m_store->stride();
-        if (!writtenOffsets.insert(offset).second) {
-            continue;
-        }
-        if (!enqueueZero(target.batch, target.slot, error)) {
-            return false;
+    if (!zeroTargets.empty()) {
+        std::sort(writtenOffsets.begin(), writtenOffsets.end());
+        writtenOffsets.erase(std::unique(writtenOffsets.begin(), writtenOffsets.end()),
+                             writtenOffsets.end());
+        std::unordered_set<std::uint64_t> zeroOffsets;
+        zeroOffsets.reserve(zeroTargets.size());
+        for (const ZeroTarget& target : zeroTargets) {
+            const RenderBatch* batch = m_table->batch(target.batch);
+            if (batch == nullptr || batch->gpuAllocation.empty() ||
+                target.slot >= batch->capacity) {
+                continue;
+            }
+            const std::uint64_t offset =
+                batch->gpuAllocation.begin +
+                static_cast<std::uint64_t>(target.slot) * m_store->stride();
+            if (std::binary_search(writtenOffsets.begin(), writtenOffsets.end(), offset) ||
+                !zeroOffsets.insert(offset).second) {
+                continue;
+            }
+            if (!enqueueZero(target.batch, target.slot, error)) {
+                return false;
+            }
         }
     }
 
+    std::sort(affectedBatches.begin(), affectedBatches.end());
+    affectedBatches.erase(std::unique(affectedBatches.begin(), affectedBatches.end()),
+                          affectedBatches.end());
     for (const BatchId batchId : affectedBatches) {
         rebuildBatchBounds(batchId, renderWorld);
     }

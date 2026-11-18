@@ -51,6 +51,7 @@ void EcsBatchDrawSource::rebuild() {
     }
     m_items.reserve(m_table->batchCount());
 
+    bool hasTransparent = false;
     for (BatchId id = 0; id < static_cast<BatchId>(m_table->batchCount()); ++id) {
         const RenderBatch* batch = m_table->batch(id);
         if (batch == nullptr || batch->liveCount == 0 || batch->highWater == 0 ||
@@ -63,6 +64,7 @@ void EcsBatchDrawSource::rebuild() {
         const render::RenderQueueType queueType = render::renderQueueType(material.renderQueue);
         const BatchFilterSettings* filter = m_table->filter(batch->key.filterIndex);
         if (render::isTransparentQueue(queueType)) {
+            hasTransparent = true;
             continue;
         }
 
@@ -102,6 +104,10 @@ void EcsBatchDrawSource::rebuild() {
         item.sortKey.stateKey = item.batchKey;
         applyFilter(item, filter);
         m_items.push_back(item);
+    }
+
+    if (!hasTransparent) {
+        return;
     }
 
     for (std::uint32_t slot = 0; slot < m_renderWorld->slotCount(); ++slot) {

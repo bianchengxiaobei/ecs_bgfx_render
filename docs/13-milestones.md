@@ -173,14 +173,16 @@
   - 验证：`--motion` debug 视图在 Vulkan forward/forward+shadow/deferred 与 D3D11 deferred 下 reference/ECS SHA256 均为 `C007F2...`，非零运动像素约 48.5k。
 - [x] 测试：动态场景截图、阴影开关、动态跨帧 MV。
   - 参考：`$EG/.../MatrixPreviousSystem.cs:14-72`、`$EG/.../EntitiesGraphicsSystem.cs:1740-1846`。
-  - 实现：`ecs_render_smoke` 新增 `--dynamic[=N]`、`--toggle-filter`、`--toggle-shadows`；10k 动态实例每帧更新 transform/previous world/bounds/filter，走 `extractDirty` → `EcsBatchBuilder::update` → `EcsBatchDrawSource::rebuild`；reference 路径同步 `RenderObject`。
+  - 实现：`ecs_render_smoke` 新增 `--dynamic[=N]`、`--toggle-filter`、`--toggle-shadows`；10k 动态实例每帧更新 transform/previous world/bounds/filter，走 `extractDirty` → `EcsBatchBuilder::update` → `EcsBatchDrawSource::rebuild`；reference 路径同步 `RenderObject`。组合 benchmark 使用显式 `DirtyTracker::mark`，独立 dynamic smoke 保留 observer/patch 路径。
   - 验证：Vulkan forward+shadow+filter/shadow toggle、Vulkan motion、D3D11 deferred 的 reference/ECS 截图均逐字节一致；仅 transform 帧上传 10,000 slots / 1,280,000 bytes，filter 迁移帧 10,313 slots / 1,320,064 bytes。
   - 细节：过滤状态变化会迁移 batch 并清零旧 slot，额外上传量受 2× 上限校验；动态 source `ecs_batches=10`，draw call 保持 O(batch)。
 
-**Gate A2（部分）**：
+**Gate A2（完成）**：
 - [x] 10k 动态独立 smoke：每帧仅写脏 slot，source `ecs_batches=10`，reference/ECS 截图一致。
-- [ ] 10k 动态 + 990k 静态组合场景（当前 10k dynamic 与 1M static 分开验证）。
-- [x] Prepass/GBuffer/MV/Shadow 的 source draw call 为 O(batch)：10k dynamic 10 batches；1M static 100 visible batches。
+- [x] 10k 动态 + 990k 静态组合场景：`ecs_render_smoke --ecs-bench --dynamic=10000`（合计 1M）；static/dynamic 各 90k/10k 可见，`ecs_batches=100`、`batch_active=1000`、`visible_instances=100000`；no-shadow Vulkan steady **7.7–9.9 ms**、D3D11 deferred **7.9 ms**。
+- [x] 组合阴影/过滤：Vulkan shadow 10.5 ms、D3D11 deferred shadow 14.2 ms；filter/shadow toggle 16.5 ms（60.6 fps），末帧迁移 `10,002 slots / 1,280,256 bytes`。
+- [x] 组合路径 `sync(..., includeObjects=false)` 跳过 990k `RenderObject`，显式 `DirtyTracker::mark` 写 10k 动态 slot；opaque-only `EcsBatchDrawSource::rebuild` 跳过 transparent slot 扫描，source 初始化 0.1–0.3 ms。
+- [x] Prepass/GBuffer/MV/Shadow 的 source draw call 为 O(batch)：10k dynamic 10 batches；1M static/combined 100 visible batches。
 - [x] 透明排序/阴影过滤正确（独立 smoke + filter pass mask 测试）。
 
 ---
