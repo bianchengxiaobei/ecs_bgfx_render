@@ -294,7 +294,23 @@ public:
 };
 ```
 
-实例数据 buffer 固定 stride；当前 stride 必须是 16 的倍数且为 2 的幂。上传由后续 `ecs_render/upload.*` 聚合脏区间，`InstanceStore` 只负责持久分配、shadow 和 GPU 写入。
+实例数据 buffer 固定 stride；当前 stride 必须是 16 的倍数且为 2 的幂。`InstanceStore` 只负责持久分配、shadow 和 GPU 写入。
+
+### 6.4.1 `ecs_render/upload.h`
+
+```cpp
+class UploadQueue {
+public:
+    explicit UploadQueue(InstanceStore& store, uint32_t framesInFlight = 3);
+    bool enqueue(uint64_t offset, const void* data, uint64_t size);
+    bool flush();
+    void endFrame();
+    void reset();
+    UploadStats stats() const;
+};
+```
+
+`UploadQueue` 负责本帧 CPU staging、相邻区间合并、重叠拒绝与 in-flight ring；`flush` 最终走 `InstanceStore::write` → `bgfx::update`。
 
 ### 6.5 `ecs_render/culling.h`
 

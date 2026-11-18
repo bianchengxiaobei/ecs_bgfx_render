@@ -21,6 +21,7 @@
 | D15 | 变形第一年 dense 4-bone + ≤8 BlendShape target | 本文档决策 |
 | D16 | 本机使用 `vs2022-local` 预设复用已缓存依赖；`vs2022` 保留 FetchContent 路径 | M0 实施决策 |
 | D17 | 本机默认 `HBG_BUILD_SHADERS=OFF`，使用 `renderer/shaders/build` 预生成 shader；M11.0 再解决 O3 工具链 | M0 实施决策 |
+| D18 | M2 上传先用 CPU staging + `bgfx::update`，不移植 `ThreadedSparseUploader` compute 上传；60fps 不达标时再切 compute | M2 实施决策 |
 
 ## 2. 风险登记
 
@@ -48,6 +49,7 @@
 | enkiTS/taskflow 引入复杂度 | 先用简单线程池/`std::for_each`；M4 再换 |
 | 1M 实体 entt 内存/创建时间 | 批量创建、预分配、sidecar 二进制、避免逐实体结构变更 |
 | 截图回归跨 GPU 差异 | 阈值/PSNR；双后端分别基线；关键功能用像素/单元测试 |
+| CPU staging + `bgfx::update` 多一次拷贝 | 统计每帧上传字节/区间；M3/M5 视瓶颈切 compute 上传 |
 
 ### 低风险
 

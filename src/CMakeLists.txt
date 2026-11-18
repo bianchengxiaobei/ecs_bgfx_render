@@ -22,6 +22,7 @@ endif()
 
 add_library(ecs_gpu STATIC
     ecs_render/instance_store.cpp
+    ecs_render/upload.cpp
 )
 
 target_include_directories(ecs_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

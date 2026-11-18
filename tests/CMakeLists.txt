@@ -12,6 +12,7 @@
     ecs_render/test_batch_table.cpp
     ecs_render/test_gpu_allocator.cpp
     ecs_render/test_instance_store.cpp
+    ecs_render/test_upload.cpp
     ecs_render/test_render_world.cpp
     ecs_render/test_extraction.cpp
 )

@@ -243,6 +243,28 @@ struct UploadRange {
 - 上传 ring 的缓冲区在 N 帧后才可复用；实现 `UploadRing`，记录每帧使用的 buffer。
 - 不能用“每帧新建 buffer”的方式，否则驱动/分配器压力大。
 
+### 4.4 当前实现（M2）
+
+```cpp
+class UploadQueue {
+public:
+    explicit UploadQueue(InstanceStore& store, uint32_t framesInFlight = 3);
+    bool enqueue(uint64_t offset, const void* data, uint64_t size);
+    bool flush();
+    void endFrame();
+    void reset();
+    UploadStats stats() const;
+};
+```
+
+- `enqueue` 把数据复制到本帧 CPU staging；要求 `offset/size` 按 stride 对齐且落在物理 buffer 内。
+- `flush` 按 offset 排序并拒绝重叠区间；相邻且源 staging 也连续的区间合并，再逐段调用 `InstanceStore::write` → `ResourceManager::updateBuffer` → `bgfx::update`。
+- `flush` 成功后把 staging/ranges 移入 in-flight ring；`endFrame` 在 N 帧后回收，默认 N=3。
+- `stats` 提供 pending/in-flight/uploaded 字节、实际 update 次数和单帧峰值。
+- 当前 ring 主要保护 CPU staging 生命周期，并为后续 compute/staging buffer 路径保留结构；`bgfx::update` 本身会复制数据（`buffer.cpp:237-247`）。
+- 参考：`$EG/.../SparseUploader.cs:698-816`、`GpuUploadOperation.cs:12-100`、`EntitiesGraphicsChunkUpdate.cs:109-149`、`EntitiesGraphicsSystem.cs:1882-1905`。
+- 差异：尚未实现多线程 `ThreadedSparseUploader`、compute shader 上传和矩阵 3x4/逆矩阵转换；这些留给 M3/M5 的属性更新。
+
 ## 5. 批生命周期
 
 ### 5.1 创建

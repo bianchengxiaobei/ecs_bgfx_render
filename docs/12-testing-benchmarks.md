@@ -10,7 +10,7 @@
 | RelWithDebInfo `ctest --preset vs2022-local-relwithdebinfo` | **3/3 passed** |
 | `hbg_tests` | **232 cases / 29,317 assertions** |
 | `hbg_idl_check` | pass |
-| `ecs_graphics_tests` | **57 cases / 677 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、GpuAllocator、InstanceStore） |
+| `ecs_graphics_tests` | **62 cases / 737 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、GpuAllocator、InstanceStore、UploadQueue） |
 | D3D11 `--gfx-test` | exit 0，`draw=2 compute=1 textures=5 triangles=24` |
 | Vulkan `--gfx-test` | exit 0，同上 |
 | D3D11/Vulkan `--render-test`（BoxTextured） | 两张 1280×720 截图 **0 diff**（Debug + RelWithDebInfo） |
@@ -49,8 +49,9 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 - `GraphicsArchetype` 按属性排序生成稳定 `layoutId`，registry 去重；容量由 fixed/property 字节计算。
 - `GpuAllocator` 已移植 `HeapAllocator` 的 SizeBin best-fit/coalesce/endpoint 逻辑；10 个 allocator 测试（含 200 次随机分配/释放 fuzz）通过。
 - `InstanceStore` 已接入持久 `StorageVertex` buffer：stride 对齐分配、复用、物理容量倍增、CPU shadow 保数据、非法写范围/配置测试。
-- `ecs_render_smoke` 新增 GPU 集成检查：创建 64KiB `InstanceStore`，写入 64KiB，再分配触发 128KiB 增长；D3D11/Vulkan Debug 均 exit 0。
-- 当前测试总量 **57 cases / 677 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
+- `UploadQueue` 已完成 CPU staging、相邻区间合并、重叠拒绝、3 帧 in-flight ring 与统计；真实 `bgfx::update` 路径由 smoke 覆盖。
+- `ecs_render_smoke` 新增 GPU 集成检查：创建 64KiB `InstanceStore`，通过 `UploadQueue` 写入并分配触发 128KiB 增长；D3D11/Vulkan Debug 均 exit 0。
+- 当前测试总量 **62 cases / 737 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
 
 ## 1. 测试分层
 
@@ -63,7 +64,7 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 | `test_batch_table` | BatchKey 去重、容量拆分、slot 复用、GC、instance range 合并、bounds | `docs/04` |
 | `test_gpu_allocator` | best-fit、对齐、释放/coalesce、Resize/增长、sub-block、double release、随机 fuzz、validate | `$EG/.../HeapAllocator.cs` |
 | `test_instance_store` | stride 分配、复用、物理增长/保数据、写范围/对齐、非法配置 | `docs/04` |
-| `test_upload` | 脏区间合并、帧在飞、buffer 增长 | `docs/04` |
+| `test_upload` | 脏区间合并、重叠拒绝、stride/范围校验、帧在飞回收、空 flush | `docs/04` |
 | `test_instance_layout` | 属性 offset、attribute 顺序、纹理 fallback | `docs/06` |
 | `test_culling` | 视锥、LOD、split、receiver planes、可见位图 | `$EG/.../EntitiesGraphicsCulling.cs` |
 | `test_frustum_planes` | Intersect2/NoPartial 与参考实现一致 | `$EG/.../FrustumPlanes.cs` |

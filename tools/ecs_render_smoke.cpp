@@ -9,6 +9,7 @@
 #include "ecs_asset/scene_importer.h"
 #include "ecs_render/extraction.h"
 #include "ecs_render/instance_store.h"
+#include "ecs_render/upload.h"
 #include "gfx/device.h"
 #include "render/passes/forward_renderer.h"
 
@@ -127,19 +128,24 @@ bool validateInstanceStore(hbg::gfx::ResourceManager& resources) {
         return false;
     }
 
+    hbg::ecs_render::UploadQueue uploads(store, 3);
     const hbg::ecs_render::GpuAllocation first = store.allocate(64ull << 10);
     std::vector<std::byte> data(64ull << 10, std::byte{0x3c});
-    if (first.empty() || !store.write(first, data.data(), data.size())) {
+    if (first.empty() || !uploads.enqueue(first.begin, data.data(), data.size()) || !uploads.flush()) {
         store.shutdown();
         return false;
     }
 
     const hbg::ecs_render::GpuAllocation second = store.allocate(64ull << 10);
-    if (second.empty() || store.capacity() < (128ull << 10) || !store.validate()) {
+    if (second.empty() || !uploads.enqueue(second.begin, data.data(), data.size()) || !uploads.flush() ||
+        store.capacity() < (128ull << 10) || !store.validate()) {
         store.shutdown();
         return false;
     }
 
+    uploads.endFrame();
+    uploads.endFrame();
+    uploads.endFrame();
     store.shutdown();
     return true;
 }
