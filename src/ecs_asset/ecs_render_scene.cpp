@@ -99,6 +99,13 @@ std::uint32_t EcsRenderSceneBridge::ensureMeshView(const AssetRegistry& assets,
     return viewIndex;
 }
 
+std::uint32_t EcsRenderSceneBridge::findMeshView(const std::uint32_t meshIndex,
+                                                 const std::uint32_t materialIndex,
+                                                 const std::int32_t submesh) const {
+    const auto it = m_meshViews.find(MeshViewKey{meshIndex, materialIndex, submesh});
+    return it == m_meshViews.end() ? UINT32_MAX : it->second;
+}
+
 bool EcsRenderSceneBridge::sync(const AssetRegistry& assets,
                                 const ecs_render::RenderWorld& renderWorld, std::string* error) {
     if (error != nullptr) {

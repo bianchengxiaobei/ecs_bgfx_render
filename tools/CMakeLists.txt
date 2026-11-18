@@ -9,7 +9,7 @@ else()
 endif()
 
 add_executable(ecs_render_smoke ecs_render_smoke.cpp)
-target_link_libraries(ecs_render_smoke PRIVATE hbg_app ecs_assets ecs_gpu)
+target_link_libraries(ecs_render_smoke PRIVATE hbg_app ecs_assets ecs_gpu ecs_draw)
 target_compile_features(ecs_render_smoke PRIVATE cxx_std_20)
 
 if(MSVC)

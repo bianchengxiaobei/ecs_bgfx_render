@@ -20,6 +20,8 @@ class EcsRenderSceneBridge {
 
     render::RenderScene& scene() { return m_scene; }
     const render::RenderScene& scene() const { return m_scene; }
+    std::uint32_t findMeshView(std::uint32_t meshIndex, std::uint32_t materialIndex,
+                               std::int32_t submesh) const;
 
   private:
     using MeshViewKey = std::tuple<std::uint32_t, std::uint32_t, std::int32_t>;

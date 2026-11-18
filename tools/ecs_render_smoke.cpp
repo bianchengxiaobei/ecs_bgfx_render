@@ -7,7 +7,12 @@
 #include "ecs_asset/ecs_render_scene.h"
 #include "ecs_asset/instance_blob.h"
 #include "ecs_asset/scene_importer.h"
+#include "ecs_render/batch_builder.h"
+#include "ecs_render/batch_table.h"
+#include "ecs_render/ecs_batch_draw_source.h"
 #include "ecs_render/extraction.h"
+#include "ecs_render/graphics_archetype.h"
+#include "ecs_render/instance_batch_allocator.h"
 #include "ecs_render/instance_store.h"
 #include "ecs_render/upload.h"
 #include "gfx/device.h"
@@ -19,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -108,14 +114,19 @@ hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry&
     return scene;
 }
 
-bool validateInstanceStore(hbg::gfx::ResourceManager& resources) {
-    hbg::ecs_render::InstanceStore store;
+hbg::gfx::VertexLayout makeInstanceLayout() {
     hbg::gfx::VertexLayout layout;
     layout.add(bgfx::Attrib::TexCoord0, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord3, 4, bgfx::AttribType::Float)
         .end();
+    return layout;
+}
+
+bool validateInstanceStore(hbg::gfx::ResourceManager& resources) {
+    hbg::ecs_render::InstanceStore store;
+    const hbg::gfx::VertexLayout layout = makeInstanceLayout();
 
     hbg::ecs_render::InstanceStoreConfig config;
     config.allocatorBytes = 8ull << 20;
@@ -261,8 +272,10 @@ int main(int argc, char** argv) {
         window.shutdown();
         return 1;
     }
-    renderer.setSettings(hbg::render::PipelineSettings::defaults(),
-                         hbg::render::FrameSettings::defaults(hbg::render::FrameSettingsRenderType::Camera));
+    hbg::render::FrameSettings frameSettings =
+        hbg::render::FrameSettings::defaults(hbg::render::FrameSettingsRenderType::Camera);
+    frameSettings.setLitShaderMode(hbg::render::LitShaderMode::Forward);
+    renderer.setSettings(hbg::render::PipelineSettings::defaults(), frameSettings);
     renderer.setShadowsEnabled(false);
     renderer.setDebugDisplayMode(hbg::render::DebugDisplayMode::None);
 
@@ -274,6 +287,57 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    std::unique_ptr<hbg::ecs_render::InstanceStore> ecsStore;
+    std::unique_ptr<hbg::ecs_render::GraphicsArchetypeRegistry> ecsArchetypes;
+    std::unique_ptr<hbg::ecs_render::InstanceStoreBatchAllocator> ecsAllocator;
+    std::unique_ptr<hbg::ecs_render::BatchTable> ecsBatches;
+    std::unique_ptr<hbg::ecs_render::EcsBatchBuilder> ecsBuilder;
+    std::unique_ptr<hbg::ecs_render::EcsBatchDrawSource> ecsSource;
+
+    if (mode == "ecs") {
+        ecsStore = std::make_unique<hbg::ecs_render::InstanceStore>();
+        hbg::ecs_render::InstanceStoreConfig storeConfig;
+        storeConfig.allocatorBytes = 8ull << 20;
+        storeConfig.initialBufferBytes = 64ull << 10;
+        storeConfig.maxBufferBytes = 1ull << 20;
+        storeConfig.copyChunkBytes = 16ull << 10;
+        storeConfig.name = "ecs.smoke.instanceStore";
+        if (!ecsStore->initialize(&device.resources(), makeInstanceLayout(), storeConfig)) {
+            std::fprintf(stderr, "ecs instance store initialization failed\n");
+            renderer.shutdown(device.resources());
+            device.shutdown();
+            window.shutdown();
+            return 1;
+        }
+
+        ecsArchetypes = std::make_unique<hbg::ecs_render::GraphicsArchetypeRegistry>();
+        const std::uint32_t archetype =
+            ecsArchetypes->findOrAdd(hbg::ecs_render::GraphicsArchetype({}, 64));
+        ecsAllocator = std::make_unique<hbg::ecs_render::InstanceStoreBatchAllocator>(
+            *ecsStore, *ecsArchetypes);
+        ecsBatches = std::make_unique<hbg::ecs_render::BatchTable>(
+            hbg::ecs_render::BatchTableConfig{65536, 2, ecsAllocator.get()});
+        ecsBuilder = std::make_unique<hbg::ecs_render::EcsBatchBuilder>(
+            *ecsBatches, *ecsStore, archetype, 1024);
+        if (!ecsBuilder->rebuild(renderWorld, &error)) {
+            std::fprintf(stderr, "ecs batch build failed: %s\n", error.c_str());
+            renderer.setDrawSource(nullptr);
+            ecsBuilder.reset();
+            ecsBatches.reset();
+            ecsAllocator.reset();
+            ecsStore->shutdown();
+            renderer.shutdown(device.resources());
+            device.shutdown();
+            window.shutdown();
+            return 1;
+        }
+
+        ecsSource = std::make_unique<hbg::ecs_render::EcsBatchDrawSource>(
+            *ecsBatches, *ecsStore, bridge, scene);
+        ecsSource->rebuild();
+        renderer.setDrawSource(ecsSource.get());
+    }
+
     for (std::uint32_t frame = 0; frame < frames; ++frame) {
         renderer.render(scene, width, height, static_cast<float>(frame) / 60.0f);
         if (frame + 1 == frames && !screenshot.empty()) {
@@ -281,15 +345,27 @@ int main(int argc, char** argv) {
         }
         bgfx::frame();
         device.resources().endFrame();
+        if (ecsBuilder) {
+            ecsBuilder->endFrame();
+        }
     }
 
     const hbg::render::ForwardRenderer::FrameDiagnostics diagnostics = renderer.frameDiagnostics();
     const bgfx::Stats* stats = bgfx::getStats();
     const std::uint32_t drawCalls = stats != nullptr ? stats->numDraw : 0;
-    std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u\n", mode.c_str(),
-                scene.objects.size(), scene.meshes.size(), scene.materials.size(), drawCalls,
-                diagnostics.passCount);
+    std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u ecs_source=%d ecs_batches=%u\n",
+                mode.c_str(), scene.objects.size(), scene.meshes.size(), scene.materials.size(),
+                drawCalls, diagnostics.passCount, diagnostics.ecsDrawSource ? 1 : 0,
+                diagnostics.ecsDrawBatches);
 
+    renderer.setDrawSource(nullptr);
+    ecsSource.reset();
+    ecsBuilder.reset();
+    ecsBatches.reset();
+    ecsAllocator.reset();
+    if (ecsStore) {
+        ecsStore->shutdown();
+    }
     renderer.shutdown(device.resources());
     device.shutdown();
     window.shutdown();

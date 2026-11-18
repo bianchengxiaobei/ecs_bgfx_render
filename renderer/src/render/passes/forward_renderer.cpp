@@ -4,6 +4,7 @@
 #include "core/log.h"
 #include "gfx/encoder.h"
 #include "gfx/state.h"
+#include "render/culling/draw_source.h"
 #include "render/lighting/ltc_lut.h"
 #include "render/passes/prepass_utils.h"
 
@@ -2763,6 +2764,8 @@ ForwardRenderer::FrameDiagnostics ForwardRenderer::frameDiagnostics() const {
     diagnostics.volumetricFogLocalMasks = m_volumetricFogLocalMasks;
     diagnostics.shadowDrawnItems = m_shadowDrawnItems;
     diagnostics.shadowCulledItems = m_shadowCulledItems;
+    diagnostics.ecsDrawSource = m_ecsDrawSource != nullptr;
+    diagnostics.ecsDrawBatches = static_cast<std::uint32_t>(m_opaqueDrawList.batches().size());
     diagnostics.shadowCacheActive = m_shadowManager.cacheActive();
     diagnostics.shadowCachedRequests = m_shadowManager.cachedRequestCount();
     diagnostics.shadowAreaCacheActive = m_shadowManager.areaCacheActive();
@@ -2806,6 +2809,28 @@ ForwardRenderer::FrameDiagnostics ForwardRenderer::frameDiagnostics() const {
 }
 
 void ForwardRenderer::buildDrawLists(const RenderScene& scene) {
+    if (m_ecsDrawSource != nullptr) {
+        DrawListDesc sourceDesc;
+        sourceDesc.passTags = kForwardPassMask;
+        sourceDesc.queueRange = kRenderQueueRangeAllOpaque;
+        sourceDesc.sortingCriteria = kOpaqueSortingCriteria;
+        sourceDesc.frustumCull = true;
+        if (m_frameSettings.isEnabled(FrameSettingsField::OpaqueObjects)) {
+            m_opaqueDrawList.buildFromSource(*m_ecsDrawSource, m_viewState, sourceDesc);
+        } else {
+            m_opaqueDrawList.clear();
+        }
+        m_forwardOpaqueDrawList.clear();
+        m_transparentDrawList.clear();
+        m_prepassDrawList.clear();
+        m_gbufferDrawList.clear();
+        m_motionVectorDrawList.clear();
+        m_shadowDrawList.clear();
+        m_wireframeDrawList.clear();
+        m_depthPrepassActive = false;
+        return;
+    }
+
     DrawListDesc desc;
     desc.passTags = kForwardPassMask;
 
@@ -4573,7 +4598,7 @@ bool ForwardRenderer::renderGpuShadowPass(gfx::Encoder& encoder, bgfx::ViewId vi
 bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view, const DrawList& list,
                                        const DrawBatch& batch, const RenderScene& scene,
                                        gfx::TextureHandle contactShadow, bool clusterList) {
-    if (m_pipelineSettings.supportLightLayers || batch.itemCount < 2 ||
+    if (m_pipelineSettings.supportLightLayers ||
         batch.firstItem + batch.itemCount > list.items().size()) {
         return false;
     }
@@ -4583,6 +4608,12 @@ bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view,
         first.indexCount == 0) {
         return false;
     }
+    if (!first.persistentInstances && batch.itemCount < 2) {
+        return false;
+    }
+    if (first.persistentInstances && (m_ecsDrawSource == nullptr || first.instanceCount == 0)) {
+        return false;
+    }
     const GpuMesh& mesh = m_materialSystem.meshes()[first.meshIndex];
     const GpuMaterial& material = m_materialSystem.materials()[first.materialIndex];
     const asset::Material& sourceMaterial = scene.materials[first.materialIndex];
@@ -4590,18 +4621,30 @@ bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view,
         return false;
     }
     const gfx::ProgramHandle program = lightListProgram(shader::PassId::ForwardInstanced, material.variantKey);
-    if (!program.valid() || gfx::InstanceData::available(batch.itemCount, kInstanceStride) < batch.itemCount) {
+    if (!program.valid()) {
         return false;
     }
 
+    gfx::BufferHandle persistentBuffer;
     gfx::InstanceData instances;
-    if (!instances.allocate(batch.itemCount, kInstanceStride)) {
-        return false;
-    }
-    float* data = instances.floats();
-    for (uint32_t index = 0; index < batch.itemCount; ++index) {
-        const DrawItem& item = list.items()[batch.firstItem + index];
-        std::memcpy(data + static_cast<std::size_t>(index) * 16, item.world.data(), 16 * sizeof(float));
+    if (first.persistentInstances) {
+        persistentBuffer = m_ecsDrawSource->instanceBuffer();
+        if (!persistentBuffer.valid()) {
+            return false;
+        }
+    } else {
+        if (gfx::InstanceData::available(batch.itemCount, kInstanceStride) < batch.itemCount) {
+            return false;
+        }
+        if (!instances.allocate(batch.itemCount, kInstanceStride)) {
+            return false;
+        }
+        float* data = instances.floats();
+        for (uint32_t index = 0; index < batch.itemCount; ++index) {
+            const DrawItem& item = list.items()[batch.firstItem + index];
+            std::memcpy(data + static_cast<std::size_t>(index) * 16, item.world.data(),
+                        16 * sizeof(float));
+        }
     }
 
     encoder.setState(forwardState(sourceMaterial, false, m_depthPrepassActive));
@@ -4655,7 +4698,11 @@ bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view,
                        BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
     encoder.setVertexBuffer(0, mesh.vertexBuffer);
     encoder.setIndexBuffer(mesh.indexBuffer, first.indexOffset, first.indexCount);
-    encoder.setInstanceDataBuffer(instances);
+    if (first.persistentInstances) {
+        encoder.setInstanceDataBuffer(persistentBuffer, first.firstInstance, first.instanceCount);
+    } else {
+        encoder.setInstanceDataBuffer(instances);
+    }
     encoder.submit(view, program);
     return true;
 }
@@ -6078,7 +6125,8 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     const bool depthPrepass = opaqueObjects && !m_prepassDrawList.empty();
     const bool motionVectors = motionVectorsActive();
 
-    bool deferred = m_frameSettings.litShaderMode() == LitShaderMode::Deferred;
+    bool deferred = m_frameSettings.litShaderMode() == LitShaderMode::Deferred &&
+                    m_ecsDrawSource == nullptr;
     if (deferred) {
         const char* reason = deferredUnavailableReason();
         if (reason != nullptr) {

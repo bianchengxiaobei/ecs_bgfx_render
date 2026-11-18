@@ -62,7 +62,7 @@ bool EcsBatchBuilder::rebuild(RenderWorld& renderWorld, std::string* error) {
         }
 
         const ecs::MaterialMeshInfo& info = renderWorld.materialMeshInfo()[slot];
-        if (info.meshArrayIndex() < 0 || info.materialArrayIndex() < 0) {
+        if (info.meshArrayIndex() < 0 || info.materialArrayIndex() < 0 || info.submesh < 0) {
             continue;
         }
 

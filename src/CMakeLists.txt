@@ -65,4 +65,18 @@ else()
     target_compile_options(ecs_assets PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+add_library(ecs_draw STATIC
+    ecs_render/ecs_batch_draw_source.cpp
+)
+
+target_include_directories(ecs_draw PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ecs_draw PUBLIC ecs_gpu ecs_assets hbg_app)
+target_compile_features(ecs_draw PUBLIC cxx_std_20)
+
+if(MSVC)
+    target_compile_options(ecs_draw PRIVATE /W4 /permissive- /Zc:preprocessor)
+else()
+    target_compile_options(ecs_draw PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 

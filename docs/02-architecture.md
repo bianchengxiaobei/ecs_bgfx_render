@@ -389,13 +389,13 @@ namespace hbg::render {
 class EcsDrawSource {
 public:
     virtual ~EcsDrawSource() = default;
-    virtual const std::vector<DrawCommand>& commands(PassId pass, ViewId view) const = 0;
-    virtual const InstanceRange& instanceRange(const DrawCommand&) const = 0;
+    virtual std::span<const DrawItem> items() const = 0;
+    virtual gfx::BufferHandle instanceBuffer() const = 0;
 };
 }
 ```
 
-`ForwardRenderer` 增加 `setDrawSource(EcsDrawSource*)`；有 ECS source 时不再遍历 `RenderScene.objects`。旧路径保留用于编辑器/对照场景。
+`DrawItem` 增加 `persistentInstances/firstInstance/instanceCount`；`DrawList::buildFromSource` 过滤、排序并分组。`ForwardRenderer` 增加 `setDrawSource(EcsDrawSource*)`，source 模式下不再遍历 `RenderScene.objects`，并强制 forward（prepass/gbuffer/motion/shadow 留到 M3）。旧路径保留用于编辑器/对照场景。`EcsBatchDrawSource` 在 `ecs_draw` 库中把 `BatchTable` 的 batch 转成 `DrawItem`。
 
 ## 7. 与 hdrp-bgfx 的集成策略
 

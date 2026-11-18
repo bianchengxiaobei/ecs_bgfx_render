@@ -10,6 +10,7 @@
     ecs_asset/test_scene_importer.cpp
     ecs_asset/test_sidecar.cpp
     ecs_render/test_batch_builder.cpp
+    ecs_render/test_batch_draw_source.cpp
     ecs_render/test_batch_gpu.cpp
     ecs_render/test_batch_table.cpp
     ecs_render/test_dirty_tracker.cpp
@@ -20,7 +21,7 @@
     ecs_render/test_extraction.cpp
 )
 
-target_link_libraries(ecs_graphics_tests PRIVATE ecs_gpu ecs_assets doctest::doctest)
+target_link_libraries(ecs_graphics_tests PRIVATE ecs_draw ecs_gpu ecs_assets doctest::doctest)
 target_compile_definitions(ecs_graphics_tests PRIVATE ECS_GRAPHICS_PROJECT_ROOT="${CMAKE_SOURCE_DIR}")
 target_compile_features(ecs_graphics_tests PRIVATE cxx_std_20)
 

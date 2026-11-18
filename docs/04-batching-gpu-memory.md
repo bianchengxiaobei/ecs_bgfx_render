@@ -203,7 +203,7 @@ public:
 
 - 插入新 batch 前检查 `GpuAllocation.end` 是否超过物理容量；超过则按 2 倍增长，上限 1023MiB。
 - 新 buffer 创建后，从 CPU shadow 重传已写入的前缀；然后销毁旧 buffer，并继续使用新的 `BufferHandle`。
-- 替换后，所有持有旧 handle 的绘制状态需要在下一帧更新；当前尚未接入 draw 端，因此由后续 `EcsDrawSource`/`BatchTable` 负责。
+- 替换后，旧 handle 失效；`EcsBatchDrawSource::instanceBuffer()` 每次取 `InstanceStore::buffer()`，draw 使用最新 handle，allocation offset 不变。
 - 超过 1GiB 虚拟地址空间时返回分配失败；日志由上层统计/提示。
 
 ## 4. 上传
@@ -304,6 +304,7 @@ new batch key
 - GC、`clear()` 和 `BatchTable` 析构都会通过 policy 释放 GPU range；policy/allocator 必须比 `BatchTable` 活得久。
 - `RenderWorld::slotToBatch/slotInBatch` 已提供；`EcsBatchBuilder` 在全量 build 时写入映射并上传 64B transform。
 - `EcsBatchBuilder` 当前是全量 rebuild；后续接入 dirty tracker 后只更新新增/迁移/脏 slot。
+- `EcsBatchDrawSource` 每 batch 生成一个 `DrawItem`，带 `persistentInstances/firstInstance/instanceCount`；`ForwardRenderer` 直接绑定 `InstanceStore` buffer。当前只接管 forward opaque，source 模式下强制 forward 并清空 prepass/gbuffer/motion/shadow 列表。
 
 ### 5.2 销毁/回收
 

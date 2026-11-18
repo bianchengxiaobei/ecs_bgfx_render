@@ -15,6 +15,8 @@
 
 namespace hbg::render {
 
+class EcsDrawSource;
+
 struct DrawItem {
     uint32_t objectIndex = UINT32_MAX;
     uint32_t meshIndex = UINT32_MAX;
@@ -29,6 +31,9 @@ struct DrawItem {
     RenderQueueType queueType = RenderQueueType::Unknown;
     ShaderPassMask passMask = 0;
     bool transparent = false;
+    bool persistentInstances = false;
+    uint32_t firstInstance = 0;
+    uint32_t instanceCount = 0;
     DrawSortKey sortKey;
     uint64_t batchKey = 0;
 };
@@ -51,6 +56,8 @@ struct DrawListDesc {
 class DrawList {
   public:
     void build(const RenderScene& scene, const ViewState& viewState, const DrawListDesc& desc);
+    void buildFromSource(const EcsDrawSource& source, const ViewState& viewState,
+                         const DrawListDesc& desc);
     void buildCulled(const DrawList& source, const std::array<Vec4, 6>& planes);
     void clear();
 

@@ -36,6 +36,8 @@ class Encoder;
 
 namespace hbg::render {
 
+class EcsDrawSource;
+
 class ForwardRenderer {
   public:
     struct FrameDiagnostics {
@@ -78,6 +80,8 @@ class ForwardRenderer {
         uint32_t volumetricFogLocalMasks = 0;
         uint32_t shadowDrawnItems = 0;
         uint32_t shadowCulledItems = 0;
+        bool ecsDrawSource = false;
+        uint32_t ecsDrawBatches = 0;
         bool shadowCacheActive = false;
         uint32_t shadowCachedRequests = 0;
         bool shadowAreaCacheActive = false;
@@ -143,6 +147,8 @@ class ForwardRenderer {
 
     void render(const RenderScene& scene, uint16_t width, uint16_t height, float time);
     bool valid() const { return m_valid; }
+    void setDrawSource(const EcsDrawSource* source) { m_ecsDrawSource = source; }
+    const EcsDrawSource* drawSource() const { return m_ecsDrawSource; }
     void setDebugLightData(bool enabled) {
         m_debugDisplayMode = enabled ? DebugDisplayMode::LightData : DebugDisplayMode::None;
     }
@@ -570,6 +576,7 @@ class ForwardRenderer {
     DrawList m_gbufferDrawList;
     DrawList m_motionVectorDrawList;
     DrawList m_wireframeDrawList;
+    const EcsDrawSource* m_ecsDrawSource = nullptr;
     ViewState m_viewState;
     Camera m_camera;
     Vec3 m_cameraPosition{0.0f, 0.0f, 0.0f};
