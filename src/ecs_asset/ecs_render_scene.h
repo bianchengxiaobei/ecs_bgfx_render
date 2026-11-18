@@ -16,7 +16,7 @@ class EcsRenderSceneBridge {
     bool init(const AssetRegistry& assets, const render::RenderScene* templateScene = nullptr,
               std::string* error = nullptr);
     bool sync(const AssetRegistry& assets, const ecs_render::RenderWorld& renderWorld,
-              std::string* error = nullptr);
+              std::string* error = nullptr, bool includeObjects = true);
 
     render::RenderScene& scene() { return m_scene; }
     const render::RenderScene& scene() const { return m_scene; }

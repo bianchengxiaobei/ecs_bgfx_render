@@ -100,7 +100,7 @@ struct RenderObject {
 5. `submitIndirect` 路径：可选（模式 B），复用 shadow GPU path（`:1941-2000, 4513-4571`）。
 6. `supportLightLayers` 不再阻止实例化：把 light layer 放入 batch key/实例属性（第一年按 layer 分批）。
 7. 修复 `drawForwardBatch` 对所有 pass 都用 `ForwardInstanced` 的问题：按 `ShaderPass`/material pass mask 选择程序。
-8. 增加统计：draw call、实例数、材质绑定数、per-pass 可见数；扩展 `FrameDiagnostics`。
+8. 增加统计：draw call、实例数、材质绑定数、per-pass 可见数；扩展 `FrameDiagnostics`。当前 `FrameDiagnostics` 增加 `opaqueInstances`，按 source persistent `instanceCount` 汇总可见实例，供 1M Gate A 基准验证。
 9. 透明：保持逐 item 排序；source 将透明 batch 展开为单实例 DrawItem，逐项绑定持久 range；后续大规模透明可改为 batch 内实例排序。
 
 ### 3.4 `src/render/material/material_system.h/.cpp`

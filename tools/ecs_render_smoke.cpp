@@ -22,6 +22,7 @@
 #include <bgfx/bgfx.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -102,6 +103,32 @@ hbg::Mat4 dynamicTransform(const std::uint32_t index, const std::uint32_t count,
     matrix.values[13] = y;
     matrix.values[14] = z;
     return matrix;
+}
+
+hbg::Mat4 staticBenchTransform(const std::uint32_t index, const std::uint32_t visibleCount) {
+    hbg::Mat4 matrix = hbg::Mat4::identity();
+    matrix.values[0] = 0.03f;
+    matrix.values[5] = 0.03f;
+    matrix.values[10] = 0.03f;
+    if (index >= visibleCount) {
+        matrix.values[14] = 500.0f;
+        return matrix;
+    }
+
+    const std::uint32_t columns = 400u;
+    const std::uint32_t rows = (visibleCount + columns - 1u) / columns;
+    const std::uint32_t column = index % columns;
+    const std::uint32_t row = index / columns;
+    matrix.values[12] = (static_cast<float>(column) - static_cast<float>(columns - 1u) * 0.5f) * 0.05f;
+    matrix.values[13] =
+        (static_cast<float>(row) - static_cast<float>(rows - 1u) * 0.5f) * 0.05f - 1.5f;
+    matrix.values[14] = -6.0f;
+    return matrix;
+}
+
+double milliseconds(std::chrono::steady_clock::time_point begin,
+                    std::chrono::steady_clock::time_point end) {
+    return std::chrono::duration<double, std::milli>(end - begin).count();
 }
 
 hbg::ecs::RenderFilterSettings dynamicFilter(const std::uint32_t index, const std::uint32_t frame,
@@ -257,6 +284,8 @@ int main(int argc, char** argv) {
     std::uint16_t height = 720;
     std::uint32_t frames = 3;
     std::uint32_t dynamic = 0;
+    std::uint32_t staticCount = 0;
+    std::uint32_t visibleCount = 100000;
     std::string mode = "ecs";
     std::string screenshot;
     bool shadows = false;
@@ -276,6 +305,10 @@ int main(int argc, char** argv) {
             mode = "ecs";
         } else if (argument.rfind("--frames=", 0) == 0) {
             frames = static_cast<std::uint32_t>(std::strtoul(argument.c_str() + 9, nullptr, 10));
+        } else if (argument.rfind("--width=", 0) == 0) {
+            width = static_cast<std::uint16_t>(std::strtoul(argument.c_str() + 8, nullptr, 10));
+        } else if (argument.rfind("--height=", 0) == 0) {
+            height = static_cast<std::uint16_t>(std::strtoul(argument.c_str() + 9, nullptr, 10));
         } else if (argument.rfind("--screenshot=", 0) == 0) {
             screenshot = argument.substr(13);
         } else if (argument == "--shadows") {
@@ -292,6 +325,12 @@ int main(int argc, char** argv) {
             dynamic = 10000;
         } else if (argument.rfind("--dynamic=", 0) == 0) {
             dynamic = static_cast<std::uint32_t>(std::strtoul(argument.c_str() + 10, nullptr, 10));
+        } else if (argument == "--ecs-bench") {
+            staticCount = 1000000;
+        } else if (argument.rfind("--static=", 0) == 0) {
+            staticCount = static_cast<std::uint32_t>(std::strtoul(argument.c_str() + 9, nullptr, 10));
+        } else if (argument.rfind("--visible=", 0) == 0) {
+            visibleCount = static_cast<std::uint32_t>(std::strtoul(argument.c_str() + 10, nullptr, 10));
         } else if (argument == "--toggle-filter") {
             toggleFilter = true;
         } else if (argument == "--toggle-shadows") {
@@ -305,12 +344,25 @@ int main(int argc, char** argv) {
             backend = *parsed;
         } else {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
-                                 "[--frames=N] [--dynamic[=N]] [--screenshot=path] [--shadows] "
-                                 "[--toggle-shadows] [--toggle-filter] [--deferred] [--motion] "
-                                 "[--transparent] [--unlit]\n",
+                                 "[--frames=N] [--width=N] [--height=N] [--dynamic[=N]] "
+                                 "[--ecs-bench] [--static=N] [--visible=N] [--screenshot=path] "
+                                 "[--shadows] [--toggle-shadows] [--toggle-filter] [--deferred] "
+                                 "[--motion] [--transparent] [--unlit]\n",
                          argv[0]);
             return 2;
         }
+    }
+
+    if (dynamic > 0 && staticCount > 0) {
+        std::fprintf(stderr, "--dynamic and --static/--ecs-bench are mutually exclusive\n");
+        return 2;
+    }
+    if (staticCount > 0 && mode == "reference") {
+        std::fprintf(stderr, "--static/--ecs-bench supports only --mode=ecs\n");
+        return 2;
+    }
+    if (staticCount > 0) {
+        visibleCount = std::min(visibleCount, staticCount);
     }
 
     hbg::ecs::World world;
@@ -337,13 +389,21 @@ int main(int argc, char** argv) {
     hbg::ecs_asset::InstanceGroup group;
     group.mesh = assets.meshName(meshHandle);
     group.material = assets.materialName(materialHandle);
-    group.count = dynamic > 0 ? dynamic : 3;
+    group.count = staticCount > 0 ? staticCount : (dynamic > 0 ? dynamic : 3);
     group.isStatic = dynamic == 0;
+    if (staticCount > 0) {
+        group.filter.motionMode = hbg::ecs::MotionVectorGenerationMode::Camera;
+    }
 
     hbg::ecs_asset::InstanceBlob blob;
     blob.count = group.count;
     std::vector<hbg::ecs::RenderFilterSettings> dynamicFilters;
-    if (dynamic > 0) {
+    if (staticCount > 0) {
+        blob.transforms.resize(staticCount);
+        for (std::uint32_t index = 0; index < staticCount; ++index) {
+            blob.transforms[index] = staticBenchTransform(index, visibleCount);
+        }
+    } else if (dynamic > 0) {
         blob.transforms.reserve(dynamic);
         dynamicFilters.resize(dynamic);
         for (std::uint32_t index = 0; index < dynamic; ++index) {
@@ -359,7 +419,7 @@ int main(int argc, char** argv) {
                            translation(1.5f, 0.0f, 0.0f)};
     }
     std::vector<hbg::Mat4> previousTransforms = blob.previousTransforms;
-    if (motion && dynamic == 0) {
+    if (motion && dynamic == 0 && staticCount == 0) {
         previousTransforms.clear();
         previousTransforms.reserve(blob.transforms.size());
         for (const hbg::Mat4& transform : blob.transforms) {
@@ -370,11 +430,20 @@ int main(int argc, char** argv) {
         blob.previousTransforms = previousTransforms;
     }
 
+    double importMs = 0.0;
+    double extractMs = 0.0;
+    double batchMs = 0.0;
+    double sourceMs = 0.0;
+    double averageFrameMs = 0.0;
+    double steadyFrameMs = 0.0;
     std::string error;
+    const auto importBegin = std::chrono::steady_clock::now();
     if (!hbg::ecs_asset::importInstanceGroup(world, assets, group, blob, &error)) {
         std::fprintf(stderr, "ecs import failed: %s\n", error.c_str());
         return 1;
     }
+    const auto importEnd = std::chrono::steady_clock::now();
+    importMs = milliseconds(importBegin, importEnd);
 
     std::vector<entt::entity> dynamicEntities;
     if (dynamic > 0) {
@@ -428,43 +497,50 @@ int main(int argc, char** argv) {
     }
 
     hbg::ecs_render::RenderWorld renderWorld;
+    renderWorld.reserve(group.count);
+    const auto extractBegin = std::chrono::steady_clock::now();
     hbg::ecs_render::extractAll(world.registry(), renderWorld);
+    const auto extractEnd = std::chrono::steady_clock::now();
+    extractMs = milliseconds(extractBegin, extractEnd);
 
     hbg::render::RenderScene templateScene;
     templateScene.cameras.push_back(makeCamera(width, height));
     templateScene.lights.push_back(makeLight());
 
     hbg::ecs_asset::EcsRenderSceneBridge bridge;
-    if (!bridge.init(assets, &templateScene, &error) || !bridge.sync(assets, renderWorld, &error)) {
+    if (!bridge.init(assets, &templateScene, &error) ||
+        !bridge.sync(assets, renderWorld, &error, mode == "reference")) {
         std::fprintf(stderr, "ecs bridge failed: %s\n", error.c_str());
         return 1;
     }
 
-    std::vector<hbg::Mat4> referenceTransforms = blob.transforms;
-    std::vector<hbg::Mat4> referencePreviousTransforms = previousTransforms;
+    std::vector<hbg::Mat4> referenceTransforms;
+    std::vector<hbg::Mat4> referencePreviousTransforms;
     std::vector<hbg::ecs::RenderFilterSettings> referenceFilters;
-    if (dynamic > 0) {
-        referenceTransforms.clear();
-        referencePreviousTransforms.clear();
-        referenceFilters.reserve(dynamic);
-        referenceTransforms.reserve(dynamic);
-        referencePreviousTransforms.reserve(dynamic);
-        for (const entt::entity entity : dynamicEntities) {
-            referenceTransforms.push_back(world.registry().get<hbg::ecs::LocalToWorld>(entity).value);
-            const auto* previous =
-                world.registry().try_get<hbg::ecs::BuiltinMaterialPropertyUnity_MatrixPreviousM>(
-                    entity);
-            referencePreviousTransforms.push_back(previous != nullptr
-                                                      ? previous->value
-                                                      : referenceTransforms.back());
-            referenceFilters.push_back(
-                world.registry().get<hbg::ecs::RenderFilterSettings>(entity));
-        }
-    }
-
     const std::size_t referenceObjectOffset = shadows ? 1u : 0u;
     hbg::render::RenderScene reference;
     if (mode == "reference") {
+        referenceTransforms = blob.transforms;
+        referencePreviousTransforms = previousTransforms;
+        if (dynamic > 0) {
+            referenceTransforms.clear();
+            referencePreviousTransforms.clear();
+            referenceFilters.reserve(dynamic);
+            referenceTransforms.reserve(dynamic);
+            referencePreviousTransforms.reserve(dynamic);
+            for (const entt::entity entity : dynamicEntities) {
+                referenceTransforms.push_back(
+                    world.registry().get<hbg::ecs::LocalToWorld>(entity).value);
+                const auto* previous =
+                    world.registry().try_get<hbg::ecs::BuiltinMaterialPropertyUnity_MatrixPreviousM>(
+                        entity);
+                referencePreviousTransforms.push_back(previous != nullptr
+                                                          ? previous->value
+                                                          : referenceTransforms.back());
+                referenceFilters.push_back(
+                    world.registry().get<hbg::ecs::RenderFilterSettings>(entity));
+            }
+        }
         reference = makeReferenceScene(assets, referenceTransforms, referencePreviousTransforms,
                                        referenceFilters, templateScene, groundMatrix, shadows);
     }
@@ -540,9 +616,9 @@ int main(int argc, char** argv) {
         ecsStore = std::make_unique<hbg::ecs_render::InstanceStore>();
         hbg::ecs_render::InstanceStoreConfig storeConfig;
         const std::uint64_t instanceBytes =
-            static_cast<std::uint64_t>(group.count) * 256ull;
-        storeConfig.allocatorBytes = std::max(8ull << 20, instanceBytes * 4ull);
-        storeConfig.initialBufferBytes = 64ull << 10;
+            static_cast<std::uint64_t>(group.count) * 128ull;
+        storeConfig.allocatorBytes = std::max(8ull << 20, instanceBytes * 2ull);
+        storeConfig.initialBufferBytes = std::max(64ull << 10, instanceBytes);
         storeConfig.maxBufferBytes = std::max(1ull << 20, instanceBytes * 2ull);
         storeConfig.copyChunkBytes = 16ull << 10;
         storeConfig.name = "ecs.smoke.instanceStore";
@@ -562,8 +638,11 @@ int main(int argc, char** argv) {
         ecsBatches = std::make_unique<hbg::ecs_render::BatchTable>(
             hbg::ecs_render::BatchTableConfig{65536, 2, ecsAllocator.get()});
         ecsBuilder = std::make_unique<hbg::ecs_render::EcsBatchBuilder>(
-            *ecsBatches, *ecsStore, archetype, 1024);
-        if (!ecsBuilder->rebuild(renderWorld, &error)) {
+            *ecsBatches, *ecsStore, archetype, staticCount > 0 ? 1000u : 1024u);
+        const auto batchBegin = std::chrono::steady_clock::now();
+        const bool built = ecsBuilder->rebuild(renderWorld, &error);
+        batchMs = milliseconds(batchBegin, std::chrono::steady_clock::now());
+        if (!built) {
             std::fprintf(stderr, "ecs batch build failed: %s\n", error.c_str());
             renderer.setDrawSource(nullptr);
             ecsBuilder.reset();
@@ -578,23 +657,34 @@ int main(int argc, char** argv) {
 
         ecsSource = std::make_unique<hbg::ecs_render::EcsBatchDrawSource>(
             *ecsBatches, *ecsStore, renderWorld, bridge, scene);
+        const auto sourceBegin = std::chrono::steady_clock::now();
         ecsSource->rebuild();
+        sourceMs = milliseconds(sourceBegin, std::chrono::steady_clock::now());
         renderer.setDrawSource(ecsSource.get());
 
-        if (dynamic > 0) {
+        if (dynamic > 0 || staticCount > 0) {
             ecsDirty = std::make_unique<hbg::ecs_render::DirtyTracker>();
             ecsDirty->reserve(renderWorld.slotCount());
-            ecsObserver = std::make_unique<hbg::ecs_render::DirtyObserver>(
-                world.registry(), renderWorld, *ecsDirty);
+            if (dynamic > 0) {
+                ecsObserver = std::make_unique<hbg::ecs_render::DirtyObserver>(
+                    world.registry(), renderWorld, *ecsDirty);
+            }
         }
     }
 
     std::uint32_t dynamicUpdates = 0;
-    std::uint32_t lastSlotsWritten = ecsBuilder ? ecsBuilder->slotsWritten() : 0;
-    std::uint64_t lastBytesWritten = ecsBuilder ? ecsBuilder->bytesWritten() : 0;
+    const std::uint32_t initialSlotsWritten = ecsBuilder ? ecsBuilder->slotsWritten() : 0;
+    const std::uint64_t initialBytesWritten = ecsBuilder ? ecsBuilder->bytesWritten() : 0;
+    std::uint32_t lastSlotsWritten = initialSlotsWritten;
+    std::uint64_t lastBytesWritten = initialBytesWritten;
     int exitCode = 0;
+    const auto frameBegin = std::chrono::steady_clock::now();
+    const std::uint32_t warmupFrames = frames > 10u ? 10u : 0u;
+    std::vector<double> frameDurations;
+    frameDurations.reserve(frames);
 
     for (std::uint32_t frame = 0; frame < frames; ++frame) {
+        const auto currentFrameBegin = std::chrono::steady_clock::now();
         if (frame > 0 && dynamic > 0) {
             const float time = static_cast<float>(frame) / 60.0f;
             const hbg::asset::Mesh& cube = assets.mesh(meshHandle);
@@ -667,6 +757,24 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (staticCount > 0 && ecsBuilder != nullptr && ecsDirty != nullptr) {
+            if (!ecsBuilder->update(renderWorld, *ecsDirty, &error)) {
+                std::fprintf(stderr, "ecs static batch update failed: %s\n", error.c_str());
+                exitCode = 1;
+                break;
+            }
+            lastSlotsWritten = ecsBuilder->slotsWritten();
+            lastBytesWritten = ecsBuilder->bytesWritten();
+            if (lastSlotsWritten != 0 || lastBytesWritten != 0) {
+                std::fprintf(stderr, "static scene uploaded data: slots=%u bytes=%llu\n",
+                             lastSlotsWritten,
+                             static_cast<unsigned long long>(lastBytesWritten));
+                exitCode = 1;
+                break;
+            }
+            ecsDirty->endFrame();
+        }
+
         if (toggleShadows) {
             renderer.setShadowsEnabled(shadows && (frame % 2u) == 0u);
         }
@@ -679,21 +787,80 @@ int main(int argc, char** argv) {
         if (ecsBuilder) {
             ecsBuilder->endFrame();
         }
+        if (frame >= warmupFrames && !(frame + 1 == frames && !screenshot.empty())) {
+            frameDurations.push_back(
+                milliseconds(currentFrameBegin, std::chrono::steady_clock::now()));
+        }
     }
 
+    const auto frameEnd = std::chrono::steady_clock::now();
+    if (frames > 0) {
+        averageFrameMs = milliseconds(frameBegin, frameEnd) / static_cast<double>(frames);
+    }
+    steadyFrameMs = averageFrameMs;
+    if (!frameDurations.empty()) {
+        std::sort(frameDurations.begin(), frameDurations.end());
+        steadyFrameMs = frameDurations[frameDurations.size() / 2u];
+    }
     const hbg::render::ForwardRenderer::FrameDiagnostics diagnostics = renderer.frameDiagnostics();
     const bgfx::Stats* stats = bgfx::getStats();
     const std::uint32_t drawCalls = stats != nullptr ? stats->numDraw : 0;
-    std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u ecs_source=%d "
-                "ecs_batches=%u ecs_transparent=%u dynamic=%u dynamic_updates=%u ecs_last_slots=%u "
-                "ecs_last_bytes=%llu shadows=%d deferred=%d deferred_active=%d motion=%d "
-                "transparent=%d unlit=%d\n",
-                mode.c_str(), scene.objects.size(), scene.meshes.size(), scene.materials.size(),
-                drawCalls, diagnostics.passCount, diagnostics.ecsDrawSource ? 1 : 0,
-                diagnostics.ecsDrawBatches, diagnostics.ecsTransparentItems, dynamic, dynamicUpdates,
-                lastSlotsWritten, static_cast<unsigned long long>(lastBytesWritten),
-                shadows ? 1 : 0, deferred ? 1 : 0, diagnostics.deferred ? 1 : 0, motion ? 1 : 0,
+    double cpuSubmitMs = 0.0;
+    double gpuFrameMs = 0.0;
+    if (stats != nullptr) {
+        cpuSubmitMs = stats->cpuTimerFreq > 0
+                          ? static_cast<double>(stats->cpuTimeFrame) * 1000.0 /
+                                static_cast<double>(stats->cpuTimerFreq)
+                          : 0.0;
+        gpuFrameMs = stats->gpuTimerFreq > 0
+                         ? static_cast<double>(stats->gpuTimeEnd - stats->gpuTimeBegin) * 1000.0 /
+                               static_cast<double>(stats->gpuTimerFreq)
+                         : 0.0;
+        if (gpuFrameMs <= 0.0 && stats->latencyGpu > 0) {
+            gpuFrameMs = static_cast<double>(stats->latencyGpu) / 1000000.0;
+        }
+    }
+    const std::uint32_t visibleTarget = staticCount > 0 ? visibleCount : 0;
+    std::printf("mode=%s objects=%zu instances=%u meshes=%zu materials=%zu draws=%u passes=%u "
+                "ecs_source=%d ecs_batches=%u visible_instances=%llu ecs_transparent=%u static=%u "
+                "visible=%u dynamic=%u dynamic_updates=%u ecs_initial_slots=%u "
+                "ecs_initial_bytes=%llu ecs_last_slots=%u ecs_last_bytes=%llu shadows=%d deferred=%d "
+                "deferred_active=%d motion=%d transparent=%d unlit=%d\n",
+                mode.c_str(), scene.objects.size(), group.count, scene.meshes.size(),
+                scene.materials.size(), drawCalls, diagnostics.passCount,
+                diagnostics.ecsDrawSource ? 1 : 0, diagnostics.ecsDrawBatches,
+                static_cast<unsigned long long>(diagnostics.opaqueInstances),
+                diagnostics.ecsTransparentItems, staticCount, visibleTarget, dynamic, dynamicUpdates,
+                initialSlotsWritten,
+                static_cast<unsigned long long>(initialBytesWritten), lastSlotsWritten,
+                static_cast<unsigned long long>(lastBytesWritten), shadows ? 1 : 0,
+                deferred ? 1 : 0, diagnostics.deferred ? 1 : 0, motion ? 1 : 0,
                 transparent ? 1 : 0, unlit ? 1 : 0);
+    if (staticCount > 0) {
+        const hbg::ecs_render::BatchTableStats batchStats =
+            ecsBatches ? ecsBatches->stats() : hbg::ecs_render::BatchTableStats{};
+        const hbg::ecs_render::InstanceStoreStats storeStats =
+            ecsStore ? ecsStore->stats() : hbg::ecs_render::InstanceStoreStats{};
+        std::printf("bench static=%u visible=%u import_ms=%.1f extract_ms=%.1f batch_ms=%.1f "
+                    "source_ms=%.1f avg_frame_ms=%.3f steady_frame_ms=%.3f fps=%.1f avg_fps=%.1f "
+                    "cpu_submit_ms=%.3f gpu_frame_ms=%.3f draw=%u passes=%u ecs_batches=%u "
+                    "visible_instances=%llu batch_active=%u batch_capacity=%llu batch_gpu_bytes=%llu "
+                    "store_physical=%llu store_used=%llu gpu_memory=%lld rt_memory=%lld\n",
+                    staticCount, visibleCount, importMs, extractMs, batchMs, sourceMs,
+                    averageFrameMs, steadyFrameMs,
+                    steadyFrameMs > 0.0 ? 1000.0 / steadyFrameMs : 0.0,
+                    averageFrameMs > 0.0 ? 1000.0 / averageFrameMs : 0.0, cpuSubmitMs, gpuFrameMs,
+                    drawCalls, diagnostics.passCount,
+                    diagnostics.ecsDrawBatches,
+                    static_cast<unsigned long long>(diagnostics.opaqueInstances),
+                    batchStats.activeBatches,
+                    static_cast<unsigned long long>(batchStats.totalCapacity),
+                    static_cast<unsigned long long>(batchStats.gpuBytes),
+                    static_cast<unsigned long long>(storeStats.physicalBytes),
+                    static_cast<unsigned long long>(storeStats.usedBytes),
+                    stats != nullptr ? static_cast<long long>(stats->gpuMemoryUsed) : 0ll,
+                    stats != nullptr ? static_cast<long long>(stats->rtMemoryUsed) : 0ll);
+    }
 
     ecsObserver.reset();
     ecsDirty.reset();

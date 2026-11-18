@@ -106,6 +106,35 @@ TEST_CASE("EcsRenderSceneBridge converts render entities to a RenderScene") {
     CHECK(materials[1] == 1);
 }
 
+TEST_CASE("EcsRenderSceneBridge sync without objects keeps mesh views") {
+    ecs::World world;
+    AssetRegistry assets;
+    assets.addMesh("mesh", makeBridgeMesh(1));
+    assets.addMaterial("material", asset::Material{});
+
+    InstanceGroup group;
+    group.mesh = "mesh";
+    group.material = "material";
+    group.count = 1;
+    group.isStatic = true;
+
+    InstanceBlob blob;
+    blob.count = 1;
+    blob.transforms.push_back(translation(1.0f, 2.0f, 3.0f));
+
+    std::string error;
+    REQUIRE(importInstanceGroup(world, assets, group, blob, &error));
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets, nullptr, &error));
+    REQUIRE(bridge.sync(assets, renderWorld, &error, false));
+    CHECK(bridge.scene().objects.empty());
+    REQUIRE(bridge.scene().meshes.size() == 1);
+    CHECK(bridge.findMeshView(0, 0, 0) != UINT32_MAX);
+}
+
 TEST_CASE("EcsRenderSceneBridge handles meshes without submeshes") {
     ecs::World world;
     AssetRegistry assets;

@@ -107,13 +107,16 @@ std::uint32_t EcsRenderSceneBridge::findMeshView(const std::uint32_t meshIndex,
 }
 
 bool EcsRenderSceneBridge::sync(const AssetRegistry& assets,
-                                const ecs_render::RenderWorld& renderWorld, std::string* error) {
+                                const ecs_render::RenderWorld& renderWorld, std::string* error,
+                                const bool includeObjects) {
     if (error != nullptr) {
         error->clear();
     }
 
     m_scene.objects.clear();
-    m_scene.objects.reserve(renderWorld.liveCount());
+    if (includeObjects) {
+        m_scene.objects.reserve(renderWorld.liveCount());
+    }
 
     for (std::uint32_t slot = 0; slot < renderWorld.slotCount(); ++slot) {
         if (!renderWorld.validSlot(slot)) {
@@ -132,6 +135,9 @@ bool EcsRenderSceneBridge::sync(const AssetRegistry& assets,
             static_cast<std::int32_t>(info.submesh), error);
         if (meshView == UINT32_MAX) {
             return false;
+        }
+        if (!includeObjects) {
+            continue;
         }
 
         render::RenderObject object;

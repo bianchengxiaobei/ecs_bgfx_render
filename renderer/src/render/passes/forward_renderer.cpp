@@ -2779,6 +2779,10 @@ ForwardRenderer::FrameDiagnostics ForwardRenderer::frameDiagnostics() const {
     diagnostics.ecsDrawSource = m_ecsDrawSource != nullptr;
     diagnostics.ecsDrawBatches = static_cast<std::uint32_t>(m_opaqueDrawList.batches().size());
     diagnostics.ecsTransparentItems = static_cast<std::uint32_t>(m_transparentDrawList.size());
+    for (const DrawItem& item : m_opaqueDrawList.items()) {
+        diagnostics.opaqueInstances +=
+            item.persistentInstances ? static_cast<std::uint64_t>(item.instanceCount) : 1ull;
+    }
     diagnostics.shadowCacheActive = m_shadowManager.cacheActive();
     diagnostics.shadowCachedRequests = m_shadowManager.cachedRequestCount();
     diagnostics.shadowAreaCacheActive = m_shadowManager.areaCacheActive();

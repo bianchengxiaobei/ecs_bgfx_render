@@ -19,9 +19,9 @@
 | BatchKey / BatchTable / 容量拆分与 GC | `src/ecs_render/batch_key.h`、`batch_table.h/.cpp` |
 | 属性布局 / layoutId / maxEntitiesPerBatch | `src/ecs_render/graphics_archetype.h/.cpp` |
 | GPU 持久实例区 best-fit 分配/合并 | `src/ecs_render/gpu_allocator.h/.cpp` |
-| 测试 | `tests/ecs/*`、`tests/ecs_asset/*`、`tests/ecs_render/*`（82 cases / 1034 assertions） |
+| 测试 | `tests/ecs/*`、`tests/ecs_asset/*`、`tests/ecs_render/*`（86 cases / 1084 assertions） |
 
-尚未实现：脏增量、1M 静态渲染基准；1M CPU 侧导入/提取基准已加入 `tools/bench_static_scene.cpp`，旧 RenderScene 桥已用 3 实例 smoke 验证。
+当前已完成脏增量、1M CPU 侧导入/提取基准（`tools/bench_static_scene.cpp`）和 1M static source 基准（`ecs_render_smoke --ecs-bench`）；旧 RenderScene 桥用 3 实例 smoke 验证，M2 已增加 source-only bridge 路径。
 
 ## 1. entt 基础约定
 

@@ -105,6 +105,12 @@ ctest --preset vs2022-local-debug
   --dynamic=10000 --shadows --toggle-filter --toggle-shadows --screenshot=build\ecs_dynamic.png
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=vulkan --frames=5 `
   --dynamic=10000 --shadows --toggle-filter --toggle-shadows --screenshot=build\ecs_dynamic_ref.png
+
+# 1M 静态 / 100k 可见 / 1080p Gate A 基准（输出 bench 行）
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe `
+  --mode=ecs --ecs-bench --backend=vulkan --width=1920 --height=1080 --frames=120
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe `
+  --mode=ecs --ecs-bench --backend=d3d11 --deferred --width=1920 --height=1080 --frames=120
 ```
 
 `vs2022`（不带 `-local`）是联网/FetchContent 路径；`CMakeUserPresets.json` 只保存本机依赖路径，已被 `.gitignore` 忽略。

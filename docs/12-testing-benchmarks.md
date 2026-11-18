@@ -10,7 +10,7 @@
 | RelWithDebInfo `ctest --preset vs2022-local-relwithdebinfo` | **3/3 passed** |
 | `hbg_tests` | **233 cases / 29,370 assertions** |
 | `hbg_idl_check` | pass |
-| `ecs_graphics_tests` | **85 cases / 1078 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot/batch mapping、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、BatchFilterSettings、GpuAllocator、InstanceStore、UploadQueue、batch GPU allocation/builder/draw source、prevWorld 写入、透明逐实例展开、filter/pass mask） |
+| `ecs_graphics_tests` | **86 cases / 1084 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot/batch mapping、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、BatchFilterSettings、GpuAllocator、InstanceStore、UploadQueue、batch GPU allocation/builder/draw source、prevWorld 写入、透明逐实例展开、filter/pass mask、source-only bridge） |
 | D3D11 `--gfx-test` | exit 0，`draw=2 compute=1 textures=5 triangles=24` |
 | Vulkan `--gfx-test` | exit 0，同上 |
 | D3D11/Vulkan `--render-test`（BoxTextured） | 两张 1280×720 截图 **0 diff**（Debug + RelWithDebInfo） |
@@ -38,7 +38,7 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 | ECS→RenderScene 路径 | exit 0，`draws=34`，`opaque=3` | exit 0，`draws=34`，`opaque=3` |
 | 与直接 `RenderScene` 参考路径截图 | **byte_diff=0** | **byte_diff=0** |
 
-说明：这是 bridge 正确性验证，不是 1M 渲染验证；1M 绘制进入 M2 的批处理/实例化路径。
+说明：这是 bridge 正确性验证；M1 阶段尚未渲染 1M。当前 1M Gate A 已由 M2 的 `--ecs-bench` 批处理/实例化路径覆盖。
 
 ## 0.2 M2 批处理基础（2026-11-18）
 
@@ -73,7 +73,17 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
   - `--frames=4 --dynamic=10000`（Vulkan，仅动态 transform）：reference/ECS 截图 SHA256 均 `9FB2C8FD0C161B3E2282F2E1AD78CC4786CBF30B30AB9DB2EC70DDCE7DE536F8`；`ecs_last_slots=10000`、`ecs_last_bytes=1,280,000`，证明增量更新只写脏 slot。
   - filter 切换帧会迁移 batch，迁移时旧 slot 清零：`ecs_last_slots=10,313`、`ecs_last_bytes=1,320,064`（313 个额外 zero write，≤2×），不是全量重建。
   - `--frames=5 --deferred --shadows --toggle-filter --toggle-shadows`（D3D11）：reference/ECS 截图 SHA256 均 `2713EA93EED97133E59B7CC5438E69FEA5ABCC489B1BB992BE73299F6521ED52`。
-- 当前测试总量 **85 cases / 1078 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
+- M2 Gate A 1M 静态基准（`ecs_render_smoke --ecs-bench`，RelWithDebInfo，1920×1080，100k visible）：
+  - 场景：1,000,000 个静态实例；前 100,000 个组成 400×250 可见网格，其余位于远平面外；相机固定，static filter motionMode=Camera。
+  - `sync(..., includeObjects=false)` 跳过 1M 个 `RenderObject`，避免 `ForwardRenderer::init` 构建 1M 参考 draw item；source 仍通过 bridge 的 mesh view 绑定。
+  - Vulkan forward：`batch_active=1000`、`ecs_batches=100`、`visible_instances=100000`、`draws=227`、`passes=30`；steady frame **2.3–3.6 ms（278–427 fps）**，GPU frame 1.7–1.9 ms。
+  - D3D11 deferred：`ecs_batches=100`、`visible_instances=100000`、`draws=230`、`passes=32`；steady frame **2.8–4.0 ms（249–360 fps）**，GPU frame 1.7–1.8 ms。
+  - 初始上传 `1,000,000 slots / 128,000,000 bytes`；随后每帧空 dirty update 均为 `0 slots / 0 bytes`。
+  - `BatchTable`：1000 active batches、1,000,000 capacity、128,000,000 GPU bytes；`InstanceStore` physical/used 均 128,000,000 bytes。
+  - 初始化：import 约 0.45–1.1 s、extract 约 0.48–0.92 s、batch build 约 1.35–2.14 s、source rebuild 约 9–30 ms。
+  - `bgfx::Stats::gpuMemoryUsed` 还包含后端/driver 记账（D3D11 约 1.5–1.9 GB），ECS 自身 batch/store 占用以上表 128 MB 为准。
+  - 截图：Vulkan `2B4544A0428A2D55C0BA0CA27D9EFE955CDD0F60CD3326DC234E617A5BADCBB0`；D3D11 deferred `7BCA71D19481B491950E848CDCDA3150B84082C7C10C66819F02A6CBF6808330`。
+- 当前测试总量 **86 cases / 1084 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
 
 ## 1. 测试分层
 
@@ -135,16 +145,19 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 | 上传 | 每帧字节、区间数 |
 | 缓存 | 静态场景每帧上传≈0、LOD 未变时重算≈0 |
 
-命令（计划）：
+命令（当前 smoke 工具）：
 
 ```powershell
-.\build\vs2022\RelWithDebInfo\ecs_graphics.exe `
-  --backend=d3d11 `
-  --ecs-scene=assets\m_ecs_static_1m.ecs.json `
-  --ecs-bench --frames=300 --width=1920 --height=1080
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe `
+  --mode=ecs --ecs-bench --backend=vulkan `
+  --width=1920 --height=1080 --frames=120
+
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe `
+  --mode=ecs --ecs-bench --backend=d3d11 --deferred `
+  --width=1920 --height=1080 --frames=120
 ```
 
-输出 CSV/JSON：`--ecs-stats=out.csv`。
+输出 CSV/JSON：`--ecs-stats=out.csv` 仍待接入；当前输出单行 `bench` 统计。
 
 ### 1.4 压力/稳定性
 

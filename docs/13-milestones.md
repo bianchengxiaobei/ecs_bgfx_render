@@ -60,7 +60,7 @@
   - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:63-219`（理解提取内容）
 - [x] 临时“ECS → RenderScene”桥：`src/ecs_asset/ecs_render_scene.*` 把 RenderWorld 写回 `RenderScene.objects`；按 `(mesh, material, submesh)` 生成单 submesh view，旧 ForwardRenderer 可直接渲染。
   - 参考：`$HBG/src/render/scene/render_object.h:11-21`、`forward_renderer.cpp:2808-2880`、`draw_list.cpp:59-150`
-- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（82 cases / 1034 assertions，含 M2 batch/archetype/allocator/instance-store/upload/dirty-tracker/batch-gpu/batch-builder/draw-source/prevWorld/透明展开测试）。
+- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（当前 86 cases / 1084 assertions，含 M2 batch/archetype/allocator/instance-store/upload/dirty-tracker/batch-gpu/batch-builder/draw-source/prevWorld/透明展开/source-only bridge 测试）。
 - [x] 1M 静态实例导入/提取基准：`tools/bench_static_scene.cpp`，RelWithDebInfo import **725–758 ms** / extraction **854–978 ms**；Debug 13.9 s / 21.1 s。
 - [x] 旧 ForwardRenderer 小场景渲染 smoke：`tools/ecs_render_smoke.cpp`，3 实例；M1 bridge 路径 D3D11/Vulkan 与直接 `RenderScene` 参考路径截图 **byte_diff=0**。当前 `--mode=ecs` 已切换到 M2 persistent instance source。
 
@@ -119,13 +119,16 @@
   - 参考：`$HBG/.../forward_renderer.cpp:4470-4511, 4573-4661`
   - 实现：source 分支用 `ShadowCaster` pass mask 建 `m_shadowDrawList`；`drawShadowBatch` 对 persistent item 绑定 `InstanceStore` buffer + `firstInstance/instanceCount`；source 模式跳过 GPU shadow culling/indirect，保留 CPU per-request 剔除。
   - 验证：`ecs_render_smoke --shadows` 加地面接收 shadow，D3D11/Vulkan 的 reference/ECS 像素逐字节一致。
-- [ ] 1M 基准场景/脚本；`--ecs-bench` 初版。
+- [x] 1M 基准场景/脚本；`--ecs-bench` 初版。
+  - 实现：`ecs_render_smoke --ecs-bench`（等价 `--static=1000000 --visible=100000`）；静态 400×250 可见网格 + 远平面外实例；`EcsRenderSceneBridge::sync(..., includeObjects=false)` 避免 1M `RenderObject`/参考 draw item；`EcsBatchBuilder::update` 每帧空 dirty，验证零上传。
+  - 参考：`$EG/.../EntitiesGraphicsSystem.cs:107-136, 1740-1846`；`$EG/.../EntitiesGraphicsStats.cs`；`$HBG/.../forward_renderer.cpp:5232-5562`。
+  - 验证：Vulkan forward steady 2.3–3.6 ms、D3D11 deferred 2.8–4.0 ms（1920×1080，100k visible，source 100 visible batches / 227–230 draws）；batch/store 均 128 MB，1M 初始上传 128 MB，后续每帧 0 字节。
 - [x] 测试：batch/allocator/upload/slot/增量 builder；截图 static。
 
-**Gate A**：
-- 1M 总量/≤100k 可见，1080p60，D3D11+Vulkan。
-- 静态场景每帧上传≈0；无每帧全量拷贝。
-- batch/GPU 内存统计可复现。
+**Gate A（M2 初测）**：
+- [x] 1M 总量/100k 可见，1080p60：Vulkan forward 278–427 fps；D3D11 deferred 249–360 fps。D3D11 lit forward 仍受本机缺少 `forward.fs` DXBC 种子限制。
+- [x] 静态场景每帧上传 0；空 dirty `EcsBatchBuilder::update` 输出 0 slots/0 bytes。
+- [x] batch/GPU 内存统计可复现：1000 active batches、1M capacity、128 MB `BatchTable` GPU bytes / `InstanceStore` physical bytes。
 
 ---
 
@@ -174,10 +177,11 @@
   - 验证：Vulkan forward+shadow+filter/shadow toggle、Vulkan motion、D3D11 deferred 的 reference/ECS 截图均逐字节一致；仅 transform 帧上传 10,000 slots / 1,280,000 bytes，filter 迁移帧 10,313 slots / 1,320,064 bytes。
   - 细节：过滤状态变化会迁移 batch 并清零旧 slot，额外上传量受 2× 上限校验；动态 source `ecs_batches=10`，draw call 保持 O(batch)。
 
-**Gate A2**：
-- 10k 动态 + 990k 静态稳定。
-- Prepass/GBuffer/MV/Shadow 的 draw call 从 O(对象) 降到 O(batch)。
-- 透明排序/阴影过滤正确。
+**Gate A2（部分）**：
+- [x] 10k 动态独立 smoke：每帧仅写脏 slot，source `ecs_batches=10`，reference/ECS 截图一致。
+- [ ] 10k 动态 + 990k 静态组合场景（当前 10k dynamic 与 1M static 分开验证）。
+- [x] Prepass/GBuffer/MV/Shadow 的 source draw call 为 O(batch)：10k dynamic 10 batches；1M static 100 visible batches。
+- [x] 透明排序/阴影过滤正确（独立 smoke + filter pass mask 测试）。
 
 ---
 
