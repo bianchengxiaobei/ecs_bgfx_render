@@ -66,6 +66,13 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 - M3 transparent smoke（3 个重叠 cube，`--transparent`，Vulkan）：reference/ECS 均 `draws=8`、`passes=8`、`ecs_transparent=3`，SHA256 均为 `677667A7F8DC90F369E63AE50DEB06A4FBB38C771F30F3BE275D1AC801733B71`；ECS 为每个透明实例单独绑定持久 range，reference/ECS 逐字节一致。D3D11 forward 受本机缺失 `forward.fs.0..11` DXBC 影响，当前只验证 Vulkan。
 - M3 ForwardOnly/Unlit smoke（3 个 cube，`--unlit`）：D3D11/Vulkan 的 forward 与 deferred、reference/ECS 均 `draws=34/30`、`passes=31`，SHA256 均为 `220AC8E54ECA9405F8116F44FDD06E1E2EF8F6BBB34D688C636130F8370EF215`；图像含约 48.5k 个非背景像素。`--unlit --transparent` 的 D3D11/Vulkan reference/ECS 均为 `draws=8`、`passes=8`、`ecs_transparent=3`，SHA256 均为 `13223CC7D675DFB7EFC58C4B46AF22EF0774671DDFC9A8BEDCF9A1E6A8E0CC73`。
 - M3 filter smoke：`BatchFilterSettings` 单元测试覆盖 filter 表去重、不同 filter 拆批、filter 更新迁移、`ShadowsOnly`/`Off`/`Camera` pass mask 与 light layer；默认 Vulkan forward/deferred/transparent/motion 与 D3D11 deferred/unlit 哈希均未变化。
+- M3 dynamic 10k smoke（`ecs_render_smoke --dynamic=10000`）：
+  - 每帧更新 `LocalToWorld`、`BuiltinMaterialPropertyUnity_MatrixPreviousM`、`WorldRenderBounds` 和 `RenderFilterSettings`，先 `extractDirty`，再 `EcsBatchBuilder::update`，最后 `EcsBatchDrawSource::rebuild`；reference 路径同步更新对应 `RenderObject`。
+  - `--frames=5 --shadows --toggle-filter --toggle-shadows`（Vulkan，末帧阴影开）：reference/ECS 均 10001 objects；source `ecs_batches=10`、`draws=57`、`passes=35`；截图 SHA256 均 `04AC424D551CAA1B420AB4924EDD4098D4ABB8AFE8CAAD0E3FE51805CD7C3C00`。
+  - `--frames=4 --motion --toggle-filter`（Vulkan，motion debug）：reference/ECS 均 10000 objects；source `draws=57`、`passes=31`；截图 SHA256 均 `1DA6D17ECCC74987F324633CF71D60A381BFB16D47E8294CA722ED6659A95CB7`。
+  - `--frames=4 --dynamic=10000`（Vulkan，仅动态 transform）：reference/ECS 截图 SHA256 均 `9FB2C8FD0C161B3E2282F2E1AD78CC4786CBF30B30AB9DB2EC70DDCE7DE536F8`；`ecs_last_slots=10000`、`ecs_last_bytes=1,280,000`，证明增量更新只写脏 slot。
+  - filter 切换帧会迁移 batch，迁移时旧 slot 清零：`ecs_last_slots=10,313`、`ecs_last_bytes=1,320,064`（313 个额外 zero write，≤2×），不是全量重建。
+  - `--frames=5 --deferred --shadows --toggle-filter --toggle-shadows`（D3D11）：reference/ECS 截图 SHA256 均 `2713EA93EED97133E59B7CC5438E69FEA5ABCC489B1BB992BE73299F6521ED52`。
 - 当前测试总量 **85 cases / 1078 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
 
 ## 1. 测试分层

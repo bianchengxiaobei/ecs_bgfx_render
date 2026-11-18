@@ -168,7 +168,11 @@
   - 128B 实例布局（`i_data0..3` 当前 world、`i_data4..7` 上一帧 world）+ `PassId::MotionVectorsInstanced`。
   - `renderObjectsMotionVectors` 对 persistent item 绑定 `InstanceStore` range，复用 `motion_vectors.fs`；source 分支按 `kMotionVectorsPassMask` 构建列表。
   - 验证：`--motion` debug 视图在 Vulkan forward/forward+shadow/deferred 与 D3D11 deferred 下 reference/ECS SHA256 均为 `C007F2...`，非零运动像素约 48.5k。
-- [ ] 测试：动态场景截图、阴影开关、动态跨帧 MV（基础 MV/filter 已完成）。
+- [x] 测试：动态场景截图、阴影开关、动态跨帧 MV。
+  - 参考：`$EG/.../MatrixPreviousSystem.cs:14-72`、`$EG/.../EntitiesGraphicsSystem.cs:1740-1846`。
+  - 实现：`ecs_render_smoke` 新增 `--dynamic[=N]`、`--toggle-filter`、`--toggle-shadows`；10k 动态实例每帧更新 transform/previous world/bounds/filter，走 `extractDirty` → `EcsBatchBuilder::update` → `EcsBatchDrawSource::rebuild`；reference 路径同步 `RenderObject`。
+  - 验证：Vulkan forward+shadow+filter/shadow toggle、Vulkan motion、D3D11 deferred 的 reference/ECS 截图均逐字节一致；仅 transform 帧上传 10,000 slots / 1,280,000 bytes，filter 迁移帧 10,313 slots / 1,320,064 bytes。
+  - 细节：过滤状态变化会迁移 batch 并清零旧 slot，额外上传量受 2× 上限校验；动态 source `ecs_batches=10`，draw call 保持 O(batch)。
 
 **Gate A2**：
 - 10k 动态 + 990k 静态稳定。

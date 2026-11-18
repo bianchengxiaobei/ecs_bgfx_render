@@ -2,6 +2,7 @@
 #include "app/window.h"
 #include "core/log.h"
 #include "core/math.h"
+#include "ecs/components.h"
 #include "ecs/world.h"
 #include "ecs_asset/asset_registry.h"
 #include "ecs_asset/ecs_render_scene.h"
@@ -20,6 +21,8 @@
 
 #include <bgfx/bgfx.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -70,6 +73,60 @@ hbg::Mat4 groundTransform() {
     return matrix;
 }
 
+hbg::Mat4 dynamicGroundTransform() {
+    hbg::Mat4 matrix = translation(0.0f, -4.2f, -6.0f);
+    matrix.values[0] = 40.0f;
+    matrix.values[5] = 0.1f;
+    matrix.values[10] = 40.0f;
+    return matrix;
+}
+
+hbg::Mat4 dynamicTransform(const std::uint32_t index, const std::uint32_t count,
+                           const float time) {
+    const std::uint32_t columns =
+        std::min<std::uint32_t>(200u, std::max<std::uint32_t>(1u, count));
+    const std::uint32_t rows = (count + columns - 1u) / columns;
+    const std::uint32_t column = index % columns;
+    const std::uint32_t row = index / columns;
+    const float x = (static_cast<float>(column) - static_cast<float>(columns - 1u) * 0.5f) * 0.12f +
+                    std::sin(time * 2.3f + static_cast<float>(index) * 0.01f) * 0.03f;
+    const float y = (static_cast<float>(row) - static_cast<float>(rows - 1u) * 0.5f) * 0.12f +
+                    std::cos(time * 1.7f + static_cast<float>(index) * 0.013f) * 0.03f;
+    const float z = -6.0f + std::sin(time * 0.8f + static_cast<float>(index) * 0.017f) * 0.02f;
+
+    hbg::Mat4 matrix = hbg::Mat4::identity();
+    matrix.values[0] = 0.05f;
+    matrix.values[5] = 0.05f;
+    matrix.values[10] = 0.05f;
+    matrix.values[12] = x;
+    matrix.values[13] = y;
+    matrix.values[14] = z;
+    return matrix;
+}
+
+hbg::ecs::RenderFilterSettings dynamicFilter(const std::uint32_t index, const std::uint32_t frame,
+                                             const bool toggleFilter) {
+    hbg::ecs::RenderFilterSettings filter;
+    if (index % 32u == 0u) {
+        filter.shadowCastingMode = hbg::ecs::ShadowCastingMode::ShadowsOnly;
+    } else if (toggleFilter) {
+        filter.shadowCastingMode = ((index + frame) % 2u) == 0u
+                                       ? hbg::ecs::ShadowCastingMode::On
+                                       : hbg::ecs::ShadowCastingMode::Off;
+    }
+    return filter;
+}
+
+void applyFilter(hbg::render::RenderObject& object,
+                 const hbg::ecs::RenderFilterSettings& filter) {
+    object.lightLayerMask = static_cast<std::uint16_t>(filter.renderingLayerMask & 0xffffu);
+    object.shadowCastingMode = static_cast<hbg::render::ShadowCastingMode>(filter.shadowCastingMode);
+    object.motionMode =
+        static_cast<hbg::render::MotionVectorGenerationMode>(filter.motionMode);
+    object.receiveShadows = filter.receiveShadows;
+    object.staticShadowCaster = filter.staticShadowCaster;
+}
+
 hbg::render::Camera makeCamera(std::uint16_t width, std::uint16_t height) {
     hbg::render::Camera camera;
     camera.world = hbg::inverse(hbg::lookAtRH(hbg::Vec3(0.0f, 1.5f, 6.0f), hbg::Vec3(0.0f, 0.0f, 0.0f),
@@ -96,8 +153,9 @@ hbg::render::Light makeLight() {
 hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry& assets,
                                            const std::vector<hbg::Mat4>& transforms,
                                            const std::vector<hbg::Mat4>& previousTransforms,
+                                           const std::vector<hbg::ecs::RenderFilterSettings>& filters,
                                            const hbg::render::RenderScene& templateScene,
-                                           bool includeGround) {
+                                           const hbg::Mat4& groundMatrix, bool includeGround) {
     hbg::render::RenderScene scene;
     scene.sourcePath = "reference";
     scene.cameras = templateScene.cameras;
@@ -117,7 +175,7 @@ hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry&
     if (includeGround) {
         hbg::render::RenderObject ground;
         ground.meshIndex = 0;
-        ground.world = groundTransform();
+        ground.world = groundMatrix;
         ground.prevWorld = ground.world;
         ground.worldBounds = hbg::transformBounds(ground.world, mesh.bounds);
         scene.objects.push_back(ground);
@@ -130,6 +188,9 @@ hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry&
         object.prevWorld =
             index < previousTransforms.size() ? previousTransforms[index] : transform;
         object.worldBounds = hbg::transformBounds(transform, mesh.bounds);
+        if (index < filters.size()) {
+            applyFilter(object, filters[index]);
+        }
         scene.objects.push_back(object);
     }
     scene.recomputeBounds();
@@ -195,6 +256,7 @@ int main(int argc, char** argv) {
     std::uint16_t width = 1280;
     std::uint16_t height = 720;
     std::uint32_t frames = 3;
+    std::uint32_t dynamic = 0;
     std::string mode = "ecs";
     std::string screenshot;
     bool shadows = false;
@@ -202,6 +264,8 @@ int main(int argc, char** argv) {
     bool motion = false;
     bool transparent = false;
     bool unlit = false;
+    bool toggleFilter = false;
+    bool toggleShadows = false;
     bgfx::RendererType::Enum backend = bgfx::RendererType::Direct3D11;
 
     for (int index = 1; index < argc; ++index) {
@@ -224,6 +288,14 @@ int main(int argc, char** argv) {
             transparent = true;
         } else if (argument == "--unlit") {
             unlit = true;
+        } else if (argument == "--dynamic") {
+            dynamic = 10000;
+        } else if (argument.rfind("--dynamic=", 0) == 0) {
+            dynamic = static_cast<std::uint32_t>(std::strtoul(argument.c_str() + 10, nullptr, 10));
+        } else if (argument == "--toggle-filter") {
+            toggleFilter = true;
+        } else if (argument == "--toggle-shadows") {
+            toggleShadows = true;
         } else if (argument.rfind("--backend=", 0) == 0) {
             const auto parsed = hbg::parseBackend(argument.substr(10));
             if (!parsed.has_value()) {
@@ -233,7 +305,8 @@ int main(int argc, char** argv) {
             backend = *parsed;
         } else {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
-                                 "[--frames=N] [--screenshot=path] [--shadows] [--deferred] [--motion] "
+                                 "[--frames=N] [--dynamic[=N]] [--screenshot=path] [--shadows] "
+                                 "[--toggle-shadows] [--toggle-filter] [--deferred] [--motion] "
                                  "[--transparent] [--unlit]\n",
                          argv[0]);
             return 2;
@@ -264,20 +337,30 @@ int main(int argc, char** argv) {
     hbg::ecs_asset::InstanceGroup group;
     group.mesh = assets.meshName(meshHandle);
     group.material = assets.materialName(materialHandle);
-    group.count = 3;
-    group.isStatic = true;
+    group.count = dynamic > 0 ? dynamic : 3;
+    group.isStatic = dynamic == 0;
 
     hbg::ecs_asset::InstanceBlob blob;
-    blob.count = 3;
-    if (transparent) {
+    blob.count = group.count;
+    std::vector<hbg::ecs::RenderFilterSettings> dynamicFilters;
+    if (dynamic > 0) {
+        blob.transforms.reserve(dynamic);
+        dynamicFilters.resize(dynamic);
+        for (std::uint32_t index = 0; index < dynamic; ++index) {
+            blob.transforms.push_back(dynamicTransform(index, dynamic, 0.0f));
+            dynamicFilters[index] = dynamicFilter(index, 0, toggleFilter);
+        }
+        blob.previousTransforms = blob.transforms;
+    } else if (transparent) {
         blob.transforms = {translation(0.0f, 0.0f, 0.8f), translation(0.0f, 0.0f, 0.0f),
                            translation(0.0f, 0.0f, -0.8f)};
     } else {
         blob.transforms = {translation(-1.5f, 0.0f, 0.0f), translation(0.0f, 0.0f, 0.0f),
                            translation(1.5f, 0.0f, 0.0f)};
     }
-    std::vector<hbg::Mat4> previousTransforms;
-    if (motion) {
+    std::vector<hbg::Mat4> previousTransforms = blob.previousTransforms;
+    if (motion && dynamic == 0) {
+        previousTransforms.clear();
         previousTransforms.reserve(blob.transforms.size());
         for (const hbg::Mat4& transform : blob.transforms) {
             hbg::Mat4 previous = transform;
@@ -293,6 +376,39 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    std::vector<entt::entity> dynamicEntities;
+    if (dynamic > 0) {
+        auto view = world.registry().view<hbg::ecs::LocalToWorld>(entt::exclude<hbg::ecs::StaticTag>);
+        for (const entt::entity entity : view) {
+            dynamicEntities.push_back(entity);
+        }
+        if (dynamicEntities.size() != dynamic) {
+            std::fprintf(stderr, "dynamic entity count mismatch: %zu\n", dynamicEntities.size());
+            return 1;
+        }
+
+        const hbg::asset::Mesh& cube = assets.mesh(meshHandle);
+        for (std::uint32_t index = 0; index < dynamic; ++index) {
+            const entt::entity entity = dynamicEntities[index];
+            const hbg::Mat4 initial = dynamicTransform(index, dynamic, 0.0f);
+            world.registry().patch<hbg::ecs::LocalToWorld>(
+                entity, [&initial](hbg::ecs::LocalToWorld& component) { component.value = initial; });
+            world.registry().patch<hbg::ecs::BuiltinMaterialPropertyUnity_MatrixPreviousM>(
+                entity, [&initial](hbg::ecs::BuiltinMaterialPropertyUnity_MatrixPreviousM& component) {
+                    component.value = initial;
+                });
+            world.registry().patch<hbg::ecs::WorldRenderBounds>(
+                entity, [&cube, &initial](hbg::ecs::WorldRenderBounds& component) {
+                    component.value = hbg::transformBounds(initial, cube.bounds);
+                });
+            world.registry().patch<hbg::ecs::RenderFilterSettings>(
+                entity, [&dynamicFilters, index](hbg::ecs::RenderFilterSettings& component) {
+                    component = dynamicFilters[index];
+                });
+        }
+    }
+
+    const hbg::Mat4 groundMatrix = dynamic > 0 ? dynamicGroundTransform() : groundTransform();
     if (shadows) {
         hbg::ecs_asset::InstanceGroup groundGroup;
         groundGroup.mesh = assets.meshName(meshHandle);
@@ -301,7 +417,7 @@ int main(int argc, char** argv) {
         groundGroup.isStatic = true;
         hbg::ecs_asset::InstanceBlob groundBlob;
         groundBlob.count = 1;
-        groundBlob.transforms = {groundTransform()};
+        groundBlob.transforms = {groundMatrix};
         if (motion) {
             groundBlob.previousTransforms = groundBlob.transforms;
         }
@@ -324,10 +440,33 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    std::vector<hbg::Mat4> referenceTransforms = blob.transforms;
+    std::vector<hbg::Mat4> referencePreviousTransforms = previousTransforms;
+    std::vector<hbg::ecs::RenderFilterSettings> referenceFilters;
+    if (dynamic > 0) {
+        referenceTransforms.clear();
+        referencePreviousTransforms.clear();
+        referenceFilters.reserve(dynamic);
+        referenceTransforms.reserve(dynamic);
+        referencePreviousTransforms.reserve(dynamic);
+        for (const entt::entity entity : dynamicEntities) {
+            referenceTransforms.push_back(world.registry().get<hbg::ecs::LocalToWorld>(entity).value);
+            const auto* previous =
+                world.registry().try_get<hbg::ecs::BuiltinMaterialPropertyUnity_MatrixPreviousM>(
+                    entity);
+            referencePreviousTransforms.push_back(previous != nullptr
+                                                      ? previous->value
+                                                      : referenceTransforms.back());
+            referenceFilters.push_back(
+                world.registry().get<hbg::ecs::RenderFilterSettings>(entity));
+        }
+    }
+
+    const std::size_t referenceObjectOffset = shadows ? 1u : 0u;
     hbg::render::RenderScene reference;
     if (mode == "reference") {
-        reference =
-            makeReferenceScene(assets, blob.transforms, previousTransforms, templateScene, shadows);
+        reference = makeReferenceScene(assets, referenceTransforms, referencePreviousTransforms,
+                                       referenceFilters, templateScene, groundMatrix, shadows);
     }
     hbg::render::RenderScene& scene = mode == "reference" ? reference : bridge.scene();
 
@@ -394,13 +533,17 @@ int main(int argc, char** argv) {
     std::unique_ptr<hbg::ecs_render::BatchTable> ecsBatches;
     std::unique_ptr<hbg::ecs_render::EcsBatchBuilder> ecsBuilder;
     std::unique_ptr<hbg::ecs_render::EcsBatchDrawSource> ecsSource;
+    std::unique_ptr<hbg::ecs_render::DirtyTracker> ecsDirty;
+    std::unique_ptr<hbg::ecs_render::DirtyObserver> ecsObserver;
 
     if (mode == "ecs") {
         ecsStore = std::make_unique<hbg::ecs_render::InstanceStore>();
         hbg::ecs_render::InstanceStoreConfig storeConfig;
-        storeConfig.allocatorBytes = 8ull << 20;
+        const std::uint64_t instanceBytes =
+            static_cast<std::uint64_t>(group.count) * 256ull;
+        storeConfig.allocatorBytes = std::max(8ull << 20, instanceBytes * 4ull);
         storeConfig.initialBufferBytes = 64ull << 10;
-        storeConfig.maxBufferBytes = 1ull << 20;
+        storeConfig.maxBufferBytes = std::max(1ull << 20, instanceBytes * 2ull);
         storeConfig.copyChunkBytes = 16ull << 10;
         storeConfig.name = "ecs.smoke.instanceStore";
         if (!ecsStore->initialize(&device.resources(), makeInstanceLayout(), storeConfig)) {
@@ -437,9 +580,96 @@ int main(int argc, char** argv) {
             *ecsBatches, *ecsStore, renderWorld, bridge, scene);
         ecsSource->rebuild();
         renderer.setDrawSource(ecsSource.get());
+
+        if (dynamic > 0) {
+            ecsDirty = std::make_unique<hbg::ecs_render::DirtyTracker>();
+            ecsDirty->reserve(renderWorld.slotCount());
+            ecsObserver = std::make_unique<hbg::ecs_render::DirtyObserver>(
+                world.registry(), renderWorld, *ecsDirty);
+        }
     }
 
+    std::uint32_t dynamicUpdates = 0;
+    std::uint32_t lastSlotsWritten = ecsBuilder ? ecsBuilder->slotsWritten() : 0;
+    std::uint64_t lastBytesWritten = ecsBuilder ? ecsBuilder->bytesWritten() : 0;
+    int exitCode = 0;
+
     for (std::uint32_t frame = 0; frame < frames; ++frame) {
+        if (frame > 0 && dynamic > 0) {
+            const float time = static_cast<float>(frame) / 60.0f;
+            const hbg::asset::Mesh& cube = assets.mesh(meshHandle);
+            for (std::uint32_t index = 0; index < dynamic; ++index) {
+                const entt::entity entity = dynamicEntities[index];
+                const hbg::Mat4 previous =
+                    world.registry().get<hbg::ecs::LocalToWorld>(entity).value;
+                const hbg::Mat4 current = dynamicTransform(index, dynamic, time);
+                const hbg::ecs::RenderFilterSettings filter =
+                    dynamicFilter(index, frame, toggleFilter);
+                dynamicFilters[index] = filter;
+
+                world.registry().patch<hbg::ecs::BuiltinMaterialPropertyUnity_MatrixPreviousM>(
+                    entity,
+                    [&previous](hbg::ecs::BuiltinMaterialPropertyUnity_MatrixPreviousM& component) {
+                        component.value = previous;
+                    });
+                world.registry().patch<hbg::ecs::LocalToWorld>(
+                    entity, [&current](hbg::ecs::LocalToWorld& component) {
+                        component.value = current;
+                    });
+                world.registry().patch<hbg::ecs::WorldRenderBounds>(
+                    entity, [&cube, &current](hbg::ecs::WorldRenderBounds& component) {
+                        component.value = hbg::transformBounds(current, cube.bounds);
+                    });
+                world.registry().patch<hbg::ecs::RenderFilterSettings>(
+                    entity, [&filter](hbg::ecs::RenderFilterSettings& component) {
+                        component = filter;
+                    });
+
+                if (mode == "reference") {
+                    hbg::render::RenderObject& object =
+                        reference.objects[referenceObjectOffset + index];
+                    object.world = current;
+                    object.prevWorld = previous;
+                    object.worldBounds = hbg::transformBounds(current, cube.bounds);
+                    applyFilter(object, filter);
+                }
+            }
+
+            ++dynamicUpdates;
+            if (mode == "reference") {
+                reference.recomputeBounds();
+            }
+            if (ecsBuilder != nullptr && ecsDirty != nullptr) {
+                hbg::ecs_render::extractDirty(world.registry(), renderWorld, *ecsDirty);
+                if (!ecsBuilder->update(renderWorld, *ecsDirty, &error)) {
+                    std::fprintf(stderr, "ecs batch update failed: %s\n", error.c_str());
+                    exitCode = 1;
+                    break;
+                }
+                lastSlotsWritten = ecsBuilder->slotsWritten();
+                lastBytesWritten = ecsBuilder->bytesWritten();
+                const std::uint64_t minimumBytes =
+                    static_cast<std::uint64_t>(dynamic) * ecsStore->stride();
+                if (lastSlotsWritten < dynamic || lastSlotsWritten > dynamic * 2u ||
+                    lastBytesWritten < minimumBytes || lastBytesWritten > minimumBytes * 2ull) {
+                    std::fprintf(stderr,
+                                 "ecs incremental upload mismatch: slots=%u bytes=%llu expected=%u..%u/%llu..%llu\n",
+                                 lastSlotsWritten,
+                                 static_cast<unsigned long long>(lastBytesWritten), dynamic,
+                                 dynamic * 2u,
+                                 static_cast<unsigned long long>(minimumBytes),
+                                 static_cast<unsigned long long>(minimumBytes * 2ull));
+                    exitCode = 1;
+                    break;
+                }
+                ecsSource->rebuild();
+                ecsDirty->endFrame();
+            }
+        }
+
+        if (toggleShadows) {
+            renderer.setShadowsEnabled(shadows && (frame % 2u) == 0u);
+        }
         renderer.render(scene, width, height, static_cast<float>(frame) / 60.0f);
         if (frame + 1 == frames && !screenshot.empty()) {
             bgfx::requestScreenShot(BGFX_INVALID_HANDLE, screenshot.c_str());
@@ -455,14 +685,18 @@ int main(int argc, char** argv) {
     const bgfx::Stats* stats = bgfx::getStats();
     const std::uint32_t drawCalls = stats != nullptr ? stats->numDraw : 0;
     std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u ecs_source=%d "
-                "ecs_batches=%u ecs_transparent=%u shadows=%d deferred=%d deferred_active=%d motion=%d "
+                "ecs_batches=%u ecs_transparent=%u dynamic=%u dynamic_updates=%u ecs_last_slots=%u "
+                "ecs_last_bytes=%llu shadows=%d deferred=%d deferred_active=%d motion=%d "
                 "transparent=%d unlit=%d\n",
                 mode.c_str(), scene.objects.size(), scene.meshes.size(), scene.materials.size(),
                 drawCalls, diagnostics.passCount, diagnostics.ecsDrawSource ? 1 : 0,
-                diagnostics.ecsDrawBatches, diagnostics.ecsTransparentItems, shadows ? 1 : 0,
-                deferred ? 1 : 0, diagnostics.deferred ? 1 : 0, motion ? 1 : 0,
+                diagnostics.ecsDrawBatches, diagnostics.ecsTransparentItems, dynamic, dynamicUpdates,
+                lastSlotsWritten, static_cast<unsigned long long>(lastBytesWritten),
+                shadows ? 1 : 0, deferred ? 1 : 0, diagnostics.deferred ? 1 : 0, motion ? 1 : 0,
                 transparent ? 1 : 0, unlit ? 1 : 0);
 
+    ecsObserver.reset();
+    ecsDirty.reset();
     renderer.setDrawSource(nullptr);
     ecsSource.reset();
     ecsBuilder.reset();
@@ -474,7 +708,7 @@ int main(int argc, char** argv) {
     renderer.shutdown(device.resources());
     device.shutdown();
     window.shutdown();
-    return 0;
+    return exitCode;
 }
 
 
