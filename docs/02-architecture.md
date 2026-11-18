@@ -394,7 +394,7 @@ public:
 }
 ```
 
-`DrawItem` 增加 `persistentInstances/firstInstance/instanceCount`；`DrawList::buildFromSource` 过滤、排序并分组。`ForwardRenderer` 增加 `setDrawSource(EcsDrawSource*)`，source 模式下不再遍历 `RenderScene.objects`；forward opaque、prepass、GBuffer/deferred、motion vectors 与 shadow caster 已使用持久 range，`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward；transparent 留到后续。旧路径保留用于编辑器/对照场景。`EcsBatchDrawSource` 在 `ecs_draw` 库中把 `BatchTable` 的 batch 转成带完整 opaque pass mask 的 `DrawItem`。
+`DrawItem` 增加 `persistentInstances/firstInstance/instanceCount`；`DrawList::buildFromSource` 过滤、排序并分组。`ForwardRenderer` 增加 `setDrawSource(EcsDrawSource*)`，source 模式下不再遍历 `RenderScene.objects`；forward opaque、prepass、GBuffer/deferred、motion vectors、shadow caster 与逐实例透明已使用持久 range，`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward。旧路径保留用于编辑器/对照场景。`EcsBatchDrawSource` 在 `ecs_draw` 库中把 opaque batch 转成带完整 pass mask 的 `DrawItem`，并把透明 batch 按 RenderWorld slot 展开为单实例 `DrawItem`。
 
 `EcsBatchBuilder` 的帧序为：`extractDirty` 更新 `RenderWorld`，`builder.update(dirty)` 处理新增/迁移/脏 slot 并 flush 上传，`BatchTable::collectGarbage` 回收空批，最后 `EcsBatchDrawSource::rebuild` 刷新 batch 列表。移除 slot 在 `RenderWorld` 中记录到 `retiredBatchSlots`，builder 释放旧 batch slot 并写零矩阵，避免 batch `highWater` 中留下旧实例。
 

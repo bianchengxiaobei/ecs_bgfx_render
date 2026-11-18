@@ -18,10 +18,12 @@ struct RenderScene;
 namespace hbg::ecs_render {
 
 class InstanceStore;
+class RenderWorld;
 
 class EcsBatchDrawSource final : public render::EcsDrawSource {
 public:
     EcsBatchDrawSource(const BatchTable& table, const InstanceStore& store,
+                       const RenderWorld& renderWorld,
                        const ecs_asset::EcsRenderSceneBridge& bridge,
                        const render::RenderScene& scene);
 
@@ -35,6 +37,7 @@ public:
 private:
     const BatchTable* m_table = nullptr;
     const InstanceStore* m_store = nullptr;
+    const RenderWorld* m_renderWorld = nullptr;
     const ecs_asset::EcsRenderSceneBridge* m_bridge = nullptr;
     const render::RenderScene* m_scene = nullptr;
     std::vector<render::DrawItem> m_items;

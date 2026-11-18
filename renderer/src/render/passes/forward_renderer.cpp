@@ -2770,6 +2770,7 @@ ForwardRenderer::FrameDiagnostics ForwardRenderer::frameDiagnostics() const {
     diagnostics.shadowCulledItems = m_shadowCulledItems;
     diagnostics.ecsDrawSource = m_ecsDrawSource != nullptr;
     diagnostics.ecsDrawBatches = static_cast<std::uint32_t>(m_opaqueDrawList.batches().size());
+    diagnostics.ecsTransparentItems = static_cast<std::uint32_t>(m_transparentDrawList.size());
     diagnostics.shadowCacheActive = m_shadowManager.cacheActive();
     diagnostics.shadowCachedRequests = m_shadowManager.cachedRequestCount();
     diagnostics.shadowAreaCacheActive = m_shadowManager.areaCacheActive();
@@ -2838,6 +2839,13 @@ void ForwardRenderer::buildDrawLists(const RenderScene& scene) {
             m_gbufferDrawList.clear();
         }
         m_transparentDrawList.clear();
+        if (m_frameSettings.isEnabled(FrameSettingsField::TransparentObjects)) {
+            sourceDesc.passTags = kForwardPassMask;
+            sourceDesc.queueRange = kRenderQueueRangeAllTransparentWithLowRes;
+            sourceDesc.sortingCriteria = kTransparentSortingCriteria;
+            sourceDesc.frustumCull = true;
+            m_transparentDrawList.buildFromSource(*m_ecsDrawSource, m_viewState, sourceDesc);
+        }
         if (objectMotionVectorsActive()) {
             sourceDesc.passTags = kMotionVectorsPassMask;
             sourceDesc.queueRange = kRenderQueueRangeAllOpaque;
@@ -5613,13 +5621,28 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
         const GpuMaterial& gpuMaterial = m_materialSystem.materials()[item.materialIndex];
         const asset::Material& material = scene.materials[item.materialIndex];
 
-        const gfx::ProgramHandle program = lightListProgram(shader::PassId::Forward, gpuMaterial.variantKey);
+        const shader::PassId forwardPass =
+            item.persistentInstances ? shader::PassId::ForwardInstanced : shader::PassId::Forward;
+        const gfx::ProgramHandle program = lightListProgram(forwardPass, gpuMaterial.variantKey);
         if (!program.valid()) {
             return;
         }
 
+        gfx::BufferHandle persistentBuffer;
+        if (item.persistentInstances) {
+            if (m_ecsDrawSource == nullptr) {
+                return;
+            }
+            persistentBuffer = m_ecsDrawSource->instanceBuffer();
+            if (!persistentBuffer.valid()) {
+                return;
+            }
+        }
+
         encoder.setState(forwardState(material, item.transparent, m_depthPrepassActive));
-        encoder.setTransform(item.world.data());
+        if (!item.persistentInstances) {
+            encoder.setTransform(item.world.data());
+        }
         uint32_t objectLayerMask = kRenderingLayersMask;
         if (m_pipelineSettings.supportLightLayers && item.objectIndex < scene.objects.size()) {
             objectLayerMask = scene.objects[item.objectIndex].lightLayerMask;
@@ -5677,6 +5700,9 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
 
         encoder.setVertexBuffer(0, gpuMesh.vertexBuffer);
         encoder.setIndexBuffer(gpuMesh.indexBuffer, item.indexOffset, item.indexCount);
+        if (item.persistentInstances) {
+            encoder.setInstanceDataBuffer(persistentBuffer, item.firstInstance, item.instanceCount);
+        }
         const uint32_t depth =
             item.transparent ? static_cast<uint32_t>(transparentDepth(item.distance) & 0xffffffffu) : 0;
         encoder.submit(view, program, depth);

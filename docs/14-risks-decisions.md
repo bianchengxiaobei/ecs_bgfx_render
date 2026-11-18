@@ -24,12 +24,13 @@
 | D18 | M2 上传先用 CPU staging + `bgfx::update`，不移植 `ThreadedSparseUploader` compute 上传；60fps 不达标时再切 compute | M2 实施决策 |
 | D19 | entt 脏检测用 `on_update` + `registry.patch` 和显式 `DirtyTracker::markEntity`；不模拟 ECS chunk version | M2 实施决策 |
 | D20 | `BatchTable` 通过 `BatchAllocationPolicy` 解耦 GPU；`InstanceStoreBatchAllocator` 放在 `ecs_gpu`，保持 `ecs_core` 不依赖渲染资源 | M2 实施决策 |
-| D21 | ECS source 接管 forward opaque、prepass、GBuffer/deferred、motion vectors 与 shadow caster；`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward；transparent 后续按 pass 补齐 | M2/M3 实施决策 |
+| D21 | ECS source 接管 forward opaque、prepass、GBuffer/deferred、motion vectors、shadow caster 与透明；`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward | M2/M3 实施决策 |
 | D22 | M2 增量 builder 按 slot 处理新增/迁移/脏 transform；旧 slot 通过 `retiredBatchSlots` 释放并写零矩阵，batch bounds 只重算受影响批；source 在结构变化后重 build | M2 实施决策 |
 | D23 | source 模式暂时关闭 GPU shadow culling/indirect，shadow 走 CPU per-request 剔除 + persistent `ShadowInstanced`；避免 GPU caster 数据要求每实例 world 矩阵 | M2 实施决策 |
 | D24 | prepass/GBuffer instanced 复用 `forward_instanced.vs.bin`：三者片元输入相同（`v_worldPos/v_normal/v_tangent/v_bitangent/v_texcoord0`），只新增 `PrepassInstanced`/`GBufferInstanced` program 选择与 manifest 条目，避免新增 VS 和 DXBC 重编译 | M3 实施决策 |
 | D25 | source deferred 只在 `m_gbufferDrawList` 非空时启用；否则回退 forward。deferred 的 forward-only 补绘制仍依赖 `m_forwardOpaqueDrawList`，unlit 的 `ForwardInstancedUnlit` 尚未实现 | M3 实施决策 |
 | D26 | 持久实例布局固定为 128B：`i_data0..3` 当前 world、`i_data4..7` 上一帧 world；`motion_vectors_instanced.vs` 复用 `motion_vectors.fs`。当前所有 opaque batch 都参与 MV，静态 batch 过滤留作后续优化 | M3 实施决策 |
+| D27 | 透明 source 将 batch 按 RenderWorld slot 展开为单实例 `DrawItem`，每个 item 绑定持久 buffer 的单个 instance range，保持逐 item back-to-front 排序；后续大规模透明改为 batch 内排序/上传 | M3 实施决策 |
 
 ## 2. 风险登记
 
@@ -52,7 +53,7 @@
 | 6MiB transient 限制 | 持久 buffer；禁止每帧 transient 打包 1M |
 | 旧 DrawList 架构每 pass 复制 | M3/M4 改为共享可见列表；禁止每 pass DrawItem |
 | 材质绑定 draw 数过多 | 按材质分批；材质数据 buffer/图集（M6+） |
-| 透明排序成本 | 第一年逐 item；透明数量控制；后续按 batch 实例化 |
+| 透明排序成本 | 第一年逐 item；透明数量控制；后续 batch 内排序/上传 |
 | hdrp-bgfx 工作区有未提交改动 | M0 记录 diff；fork 固定基线；回归 |
 | enkiTS/taskflow 引入复杂度 | 先用简单线程池/`std::for_each`；M4 再换 |
 | 1M 实体 entt 内存/创建时间 | 批量创建、预分配、sidecar 二进制、避免逐实体结构变更 |
@@ -97,7 +98,7 @@
 | 线程库选 enkiTS 还是 taskflow | enkiTS（轻量） |
 | 1M 实例 sidecar 用 `.ecsinst` 还是扩展 `.hdrp.json` | 独立 `.ecsinst` + `.ecs.json` 引用 |
 | LOD fade 是否需要 | 第一年做基础 fade；完整 cross-fade 第二年 |
-| 透明是否第一年实例化 | 否；逐 item 排序 |
+| 透明是否第一年实例化 | 是；逐 item 排序 + 单实例持久 range；大规模透明后置 |
 | 是否支持 glTF `EXT_mesh_gpu_instancing` | 可选；sidecar 优先 |
 | 是否支持多相机 | 第一年主相机 + 阴影；多相机第二年 |
 

@@ -200,6 +200,7 @@ int main(int argc, char** argv) {
     bool shadows = false;
     bool deferred = false;
     bool motion = false;
+    bool transparent = false;
     bgfx::RendererType::Enum backend = bgfx::RendererType::Direct3D11;
 
     for (int index = 1; index < argc; ++index) {
@@ -218,6 +219,8 @@ int main(int argc, char** argv) {
             deferred = true;
         } else if (argument == "--motion") {
             motion = true;
+        } else if (argument == "--transparent") {
+            transparent = true;
         } else if (argument.rfind("--backend=", 0) == 0) {
             const auto parsed = hbg::parseBackend(argument.substr(10));
             if (!parsed.has_value()) {
@@ -227,7 +230,8 @@ int main(int argc, char** argv) {
             backend = *parsed;
         } else {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
-                                 "[--frames=N] [--screenshot=path] [--shadows] [--deferred] [--motion]\n",
+                                 "[--frames=N] [--screenshot=path] [--shadows] [--deferred] [--motion] "
+                                 "[--transparent]\n",
                          argv[0]);
             return 2;
         }
@@ -235,9 +239,18 @@ int main(int argc, char** argv) {
 
     hbg::ecs::World world;
     hbg::ecs_asset::AssetRegistry assets;
+    hbg::asset::Material material;
+    std::string materialName = "default";
+    if (transparent) {
+        material.name = "transparent";
+        material.alphaMode = hbg::asset::AlphaMode::Blend;
+        material.renderQueue = hbg::asset::kRenderQueueTransparent;
+        material.baseColorFactor = hbg::Vec4(0.35f, 0.65f, 1.0f, 0.45f);
+        materialName = "transparent";
+    }
     const hbg::ecs_asset::MeshHandle meshHandle = assets.addMesh("cube", makeCubeMesh());
     const hbg::ecs_asset::MaterialHandle materialHandle =
-        assets.addMaterial("default", hbg::asset::Material{});
+        assets.addMaterial(materialName, material);
 
     hbg::ecs_asset::InstanceGroup group;
     group.mesh = assets.meshName(meshHandle);
@@ -247,8 +260,13 @@ int main(int argc, char** argv) {
 
     hbg::ecs_asset::InstanceBlob blob;
     blob.count = 3;
-    blob.transforms = {translation(-1.5f, 0.0f, 0.0f), translation(0.0f, 0.0f, 0.0f),
-                       translation(1.5f, 0.0f, 0.0f)};
+    if (transparent) {
+        blob.transforms = {translation(0.0f, 0.0f, 0.8f), translation(0.0f, 0.0f, 0.0f),
+                           translation(0.0f, 0.0f, -0.8f)};
+    } else {
+        blob.transforms = {translation(-1.5f, 0.0f, 0.0f), translation(0.0f, 0.0f, 0.0f),
+                           translation(1.5f, 0.0f, 0.0f)};
+    }
     std::vector<hbg::Mat4> previousTransforms;
     if (motion) {
         previousTransforms.reserve(blob.transforms.size());
@@ -407,7 +425,7 @@ int main(int argc, char** argv) {
         }
 
         ecsSource = std::make_unique<hbg::ecs_render::EcsBatchDrawSource>(
-            *ecsBatches, *ecsStore, bridge, scene);
+            *ecsBatches, *ecsStore, renderWorld, bridge, scene);
         ecsSource->rebuild();
         renderer.setDrawSource(ecsSource.get());
     }
@@ -428,11 +446,13 @@ int main(int argc, char** argv) {
     const bgfx::Stats* stats = bgfx::getStats();
     const std::uint32_t drawCalls = stats != nullptr ? stats->numDraw : 0;
     std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u ecs_source=%d "
-                "ecs_batches=%u shadows=%d deferred=%d deferred_active=%d motion=%d\n",
+                "ecs_batches=%u ecs_transparent=%u shadows=%d deferred=%d deferred_active=%d motion=%d "
+                "transparent=%d\n",
                 mode.c_str(), scene.objects.size(), scene.meshes.size(), scene.materials.size(),
                 drawCalls, diagnostics.passCount, diagnostics.ecsDrawSource ? 1 : 0,
-                diagnostics.ecsDrawBatches, shadows ? 1 : 0, deferred ? 1 : 0,
-                diagnostics.deferred ? 1 : 0, motion ? 1 : 0);
+                diagnostics.ecsDrawBatches, diagnostics.ecsTransparentItems, shadows ? 1 : 0,
+                deferred ? 1 : 0, diagnostics.deferred ? 1 : 0, motion ? 1 : 0,
+                transparent ? 1 : 0);
 
     renderer.setDrawSource(nullptr);
     ecsSource.reset();

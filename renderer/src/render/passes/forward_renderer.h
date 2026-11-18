@@ -82,6 +82,7 @@ class ForwardRenderer {
         uint32_t shadowCulledItems = 0;
         bool ecsDrawSource = false;
         uint32_t ecsDrawBatches = 0;
+        uint32_t ecsTransparentItems = 0;
         bool shadowCacheActive = false;
         uint32_t shadowCachedRequests = 0;
         bool shadowAreaCacheActive = false;
