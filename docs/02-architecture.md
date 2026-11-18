@@ -282,13 +282,19 @@ struct RenderBatch {
 ```cpp
 class InstanceStore {
 public:
-    bool ensureCapacity(uint32_t bytes);
-    GpuAllocation allocate(uint32_t bytes, uint32_t alignment);
+    bool initialize(gfx::ResourceManager*, const gfx::VertexLayout&, InstanceStoreConfig = {});
+    void shutdown();
+    GpuAllocation allocate(uint64_t bytes, uint32_t alignment = 0);
     void release(GpuAllocation);
-    void upload(const UploadRange* ranges, uint32_t count);
-    bgfx::DynamicVertexBufferHandle buffer() const;
+    bool ensureCapacity(uint64_t bytes);
+    bool write(uint64_t offset, const void* data, uint64_t size);
+    gfx::BufferHandle buffer() const;
+    bgfx::BufferHandle nativeBuffer() const;
+    uint32_t stride() const;
 };
 ```
+
+实例数据 buffer 固定 stride；当前 stride 必须是 16 的倍数且为 2 的幂。上传由后续 `ecs_render/upload.*` 聚合脏区间，`InstanceStore` 只负责持久分配、shadow 和 GPU 写入。
 
 ### 6.5 `ecs_render/culling.h`
 

@@ -20,6 +20,20 @@ else()
     target_compile_options(ecs_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+add_library(ecs_gpu STATIC
+    ecs_render/instance_store.cpp
+)
+
+target_include_directories(ecs_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ecs_gpu PUBLIC ecs_core hbg_gfx)
+target_compile_features(ecs_gpu PUBLIC cxx_std_20)
+
+if(MSVC)
+    target_compile_options(ecs_gpu PRIVATE /W4 /permissive- /Zc:preprocessor)
+else()
+    target_compile_options(ecs_gpu PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 add_library(ecs_assets STATIC
     ecs_asset/asset_registry.cpp
     ecs_asset/ecs_render_scene.cpp

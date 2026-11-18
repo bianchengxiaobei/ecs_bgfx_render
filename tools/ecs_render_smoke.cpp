@@ -8,15 +8,18 @@
 #include "ecs_asset/instance_blob.h"
 #include "ecs_asset/scene_importer.h"
 #include "ecs_render/extraction.h"
+#include "ecs_render/instance_store.h"
 #include "gfx/device.h"
 #include "render/passes/forward_renderer.h"
 
 #include <bgfx/bgfx.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -102,6 +105,43 @@ hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry&
     }
     scene.recomputeBounds();
     return scene;
+}
+
+bool validateInstanceStore(hbg::gfx::ResourceManager& resources) {
+    hbg::ecs_render::InstanceStore store;
+    hbg::gfx::VertexLayout layout;
+    layout.add(bgfx::Attrib::TexCoord0, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord3, 4, bgfx::AttribType::Float)
+        .end();
+
+    hbg::ecs_render::InstanceStoreConfig config;
+    config.allocatorBytes = 8ull << 20;
+    config.initialBufferBytes = 64ull << 10;
+    config.maxBufferBytes = 1ull << 20;
+    config.copyChunkBytes = 16ull << 10;
+    config.name = "ecs.smoke.instanceStore";
+
+    if (!store.initialize(&resources, layout, config)) {
+        return false;
+    }
+
+    const hbg::ecs_render::GpuAllocation first = store.allocate(64ull << 10);
+    std::vector<std::byte> data(64ull << 10, std::byte{0x3c});
+    if (first.empty() || !store.write(first, data.data(), data.size())) {
+        store.shutdown();
+        return false;
+    }
+
+    const hbg::ecs_render::GpuAllocation second = store.allocate(64ull << 10);
+    if (second.empty() || store.capacity() < (128ull << 10) || !store.validate()) {
+        store.shutdown();
+        return false;
+    }
+
+    store.shutdown();
+    return true;
 }
 
 } // namespace
@@ -219,6 +259,14 @@ int main(int argc, char** argv) {
                          hbg::render::FrameSettings::defaults(hbg::render::FrameSettingsRenderType::Camera));
     renderer.setShadowsEnabled(false);
     renderer.setDebugDisplayMode(hbg::render::DebugDisplayMode::None);
+
+    if (!validateInstanceStore(device.resources())) {
+        std::fprintf(stderr, "instance store validation failed\n");
+        renderer.shutdown(device.resources());
+        device.shutdown();
+        window.shutdown();
+        return 1;
+    }
 
     for (std::uint32_t frame = 0; frame < frames; ++frame) {
         renderer.render(scene, width, height, static_cast<float>(frame) / 60.0f);

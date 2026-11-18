@@ -152,8 +152,8 @@ public:
 
 - 直接移植 `$EG/Unity.Entities.Graphics/HeapAllocator.cs:71-686` 的 best-fit 算法：SizeBin、BlocksOfSize、free endpoint、coalescing。
 - 对齐：16 字节（属性流）、256 字节（binding offset/常量缓冲对齐）。
-- 单个 allocator 管理 64MB 块；多个块组成 `InstanceStore`，避免单 buffer 过大。
-- `onePastHighestUsedAddress` 用于决定 buffer 是否需要增长（参考 `EntitiesGraphicsSystem.cs:2378-2410`）。
+- 与 EG 一致，`GpuAllocator` 管理 1GiB 虚拟地址空间；`InstanceStore` 的物理 buffer 初始 32MiB，按 `onePastHighestUsedAddress` 倍增到 1023MiB。
+- 当前先使用单个物理 buffer；多 chunk 版本留到需要跨多个 1GiB 地址空间时再加入。
 
 当前实现（M2）：
 
@@ -161,33 +161,50 @@ public:
 - `GpuAllocation` 为 `[begin, end)`，长度/空闲统计一致；`validate()` 用于测试内部 bins、blocks、endpoints、free list 不变量。
 - 增加“release 区间与现有 free block 重叠则拒绝”的保护，避免 double release 破坏 heap；与 EG 的 debug assert 等价但生产路径也安全。
 - 最小对齐在构造时归一化到 2 的幂；分配大小先按最小对齐向上取整，再做最佳适配。
-- 目前仍是纯 CPU allocator；`InstanceStore` 的 chunk/bgfx buffer 映射尚未接入。
+- `InstanceStore` 已接入 `ResourceManager` 的持久 `StorageVertex` buffer；分配/释放、stride 对齐、物理增长与 CPU shadow 重传完成。
 
 ### 3.2 InstanceStore
 
 ```cpp
 class InstanceStore {
 public:
-    bool ensureCapacity(uint64_t bytes);
-    GpuAllocation allocate(uint64_t bytes, uint32_t alignment);
+    bool initialize(gfx::ResourceManager*, const gfx::VertexLayout&, InstanceStoreConfig = {});
+    void shutdown();
+
+    GpuAllocation allocate(uint64_t bytes, uint32_t alignment = 0);
     void release(GpuAllocation);
-    bgfx::DynamicVertexBufferHandle buffer() const;
+    bool ensureCapacity(uint64_t requiredBytes);
+    bool write(uint64_t offset, const void* data, uint64_t size);
+
+    gfx::BufferHandle buffer() const;
+    bgfx::BufferHandle nativeBuffer() const;
     uint32_t stride() const;
+    uint32_t startVertex(GpuAllocation) const;
 };
 ```
 
-- 使用 `BufferType::StorageVertex`（DynamicVertex + vertex layout）或 `DynamicVertex`；参考 `$HBG/src/gfx/buffer.cpp:176-183`。
-- 需要 `bgfx::update` 写入的 buffer 不能设置 `BGFX_BUFFER_COMPUTE_WRITE`（`buffer.cpp:227-230`）；compute 写入的 buffer 单独创建（`StorageVertex + COMPUTE_READ_WRITE`），参考 shadow path（`forward_renderer.cpp:1982-1994`）。
-- 多块：`std::vector<BufferHandle> chunks`；每个 chunk 64MB（可配置）；`GpuAllocation` 记录 chunk 索引 + offset。
+当前实现（M2）：
+
+- 使用 `BufferType::StorageVertex`（DynamicVertex + vertex layout）；参考 `$HBG/src/gfx/buffer.cpp:176-183`。
+- 需要 `bgfx::update` 写入的 buffer 不设置 `BGFX_BUFFER_COMPUTE_WRITE`（`buffer.cpp:227-230`）；当前默认 `StorageVertex` 的 compute-read flags 允许 CPU update，后续 compute 写入/压缩使用单独 buffer。
+- 每个 `InstanceStore` 对应一个固定 stride 的 vertex layout。当前要求 stride 为 **16 的倍数且是 2 的幂**，因此布局按 64/128/256 字节填充；这与每实例最多 16 个 vec4 的预算一致。
+- `allocate` 自动检查 `GpuAllocation.end`；超过物理容量时按 2 倍增长，默认从 32MiB 到 1023MiB 上限，虚拟 allocator 仍为 1GiB（参考 `EntitiesGraphicsSystem.cs:654-663, 838, 974-982, 2378-2414`）。
+- 写入必须按 stride 对齐；`write` 确保 shadow 容量后调用 `ResourceManager::updateBuffer`（`bgfx::update`），并同步写入 CPU shadow。
+- CPU shadow 用于物理 buffer 增长时重传旧内容；不在每帧全量上传。`cpuData()` 暴露 shadow 供测试和后续上传合并使用。
+- `gpuBacked() == false` 时仍维护 allocator/shadow，便于无设备单元测试。
+
+当前差异：
+
+- EG 使用单个 1GiB allocator + `SparseUploader.ReplaceBuffer` 的 compute copy；本项目先用单物理 buffer + CPU shadow 重传，避免在 M2 引入额外 compute shader。增长只发生在加载期或首次出现高地址 batch 时。
+- 多 chunk（`std::vector<BufferHandle> chunks`）尚未实现；当前单个物理 buffer 足够覆盖 1M × 64–256B 的 M2 数据。
+- 尚未接入 `BatchTable` 和 draw 端；`RenderBatch::firstInstance` 仍是逻辑索引，后续由批分配结果映射到 `GpuAllocation.begin / stride`。
 
 ### 3.3 增长/替换
 
-- 插入新 batch 前检查 `onePastHighestUsedAddress`；超过当前容量按 2 倍增长，上限 1GiB/块。
-- 新 buffer 创建后，复制旧数据：
-  - 首选 compute copy（参考 `SparseUploader.ReplaceBuffer`，`$EG/.../SparseUploader.cs:591-606`）。
-  - 或 CPU 重新上传（静态场景可在加载期完成）。
-- 替换后更新所有 batch 的 buffer handle；绘制端下一帧使用新 handle。
-- 记录警告：超过 1GiB 时提示用户减少场景数据。
+- 插入新 batch 前检查 `GpuAllocation.end` 是否超过物理容量；超过则按 2 倍增长，上限 1023MiB。
+- 新 buffer 创建后，从 CPU shadow 重传已写入的前缀；然后销毁旧 buffer，并继续使用新的 `BufferHandle`。
+- 替换后，所有持有旧 handle 的绘制状态需要在下一帧更新；当前尚未接入 draw 端，因此由后续 `EcsDrawSource`/`BatchTable` 负责。
+- 超过 1GiB 虚拟地址空间时返回分配失败；日志由上层统计/提示。
 
 ## 4. 上传
 

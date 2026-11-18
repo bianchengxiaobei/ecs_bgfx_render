@@ -60,7 +60,7 @@
   - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:63-219`（理解提取内容）
 - [x] 临时“ECS → RenderScene”桥：`src/ecs_asset/ecs_render_scene.*` 把 RenderWorld 写回 `RenderScene.objects`；按 `(mesh, material, submesh)` 生成单 submesh view，旧 ForwardRenderer 可直接渲染。
   - 参考：`$HBG/src/render/scene/render_object.h:11-21`、`forward_renderer.cpp:2808-2880`、`draw_list.cpp:59-150`
-- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（51 cases / 620 assertions，含 M2 batch/archetype/allocator 测试）。
+- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（57 cases / 677 assertions，含 M2 batch/archetype/allocator/instance-store 测试）。
 - [x] 1M 静态实例导入/提取基准：`tools/bench_static_scene.cpp`，RelWithDebInfo import **725–758 ms** / extraction **854–978 ms**；Debug 13.9 s / 21.1 s。
 - [x] 旧 ForwardRenderer 小场景渲染 smoke：`tools/ecs_render_smoke.cpp`，3 实例；D3D11/Vulkan 下 ECS 路径与直接 `RenderScene` 参考路径截图 **byte_diff=0**。
 
@@ -87,8 +87,10 @@
   - 参考：`$EG/.../HeapAllocator.cs:15-686`
   - 实现：SizeBin best-fit、16 字节对齐、release 两侧合并、free endpoint 表、`OnePastHighestUsedAddress`、只增 `resize`、`clear`、内部状态 `validate`。
   - 差异：C++ `std::vector/unordered_map` 替代 NativeList；增加重叠 free block 检查，避免 double-release 破坏 heap。
-- [ ] `src/ecs_render/instance_store.*`：持久 `StorageVertex` buffer、分块、stride、增长/替换。
-  - 参考：`$HBG/src/gfx/buffer.cpp:165-197, 217-252`；`$HBG/.../forward_renderer.cpp:1982-2000`
+- [x] `src/ecs_render/instance_store.*`：持久 `StorageVertex` buffer、stride、增长/替换。
+  - 参考：`$EG/.../EntitiesGraphicsSystem.cs:654-663, 838, 974-982, 2378-2414`；`$HBG/src/gfx/buffer.cpp:165-197, 217-252`；`$HBG/.../forward_renderer.cpp:1982-2000`
+  - 实现：单物理 buffer + 1GiB 虚拟 `GpuAllocator`；32MiB 初始、倍增到 1023MiB；`StorageVertex` + `ResourceManager::updateBuffer`；CPU shadow 在增长时重传旧前缀；stride 必须为 16 的倍数且为 2 的幂。测试覆盖对齐分配、复用、增长保数据、非法范围/配置；D3D11/Vulkan smoke 覆盖真实 buffer 创建与 64KiB→128KiB 增长。
+  - 差异：暂未实现多 chunk 和 compute `ReplaceBuffer`；`BatchTable`/draw 端尚未接入。
 - [ ] `src/ecs_render/upload.*`：脏区间、staging ring、3 帧在飞、`bgfx::update`。
   - 参考：`$EG/.../SparseUploader.cs:698-816`；`$HBG/src/gfx/buffer.cpp:217-252`
 - [ ] `src/ecs_render/dirty_tracker.*`：transform/bounds/property/structural 脏标记。
