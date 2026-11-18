@@ -112,7 +112,7 @@
   - `renderer/src/render/passes/forward_renderer.*`：`setDrawSource`
   - 参考：`docs/05` §5、`docs/11` §3.2–3.3
   - 实现：`EcsBatchDrawSource` 的 opaque batch 生成一个 persistent `DrawItem`；透明 batch 按 live RenderWorld slot 展开为单实例 `DrawItem`；`DrawList::buildFromSource` 做 pass/queue/frustum 过滤和排序；`ForwardRenderer` 用 `setInstanceDataBuffer(persistent, firstInstance, count)`。
-  - 差异：当前 source 接管 forward opaque、prepass、GBuffer/deferred、motion vectors、shadow caster 与透明；deferred 在 `m_gbufferDrawList` 非空时启用，否则回退 forward。ForwardOnly/Unlit 仍复用 forward lit shader；shadow 暂用 CPU culling，关闭 source 模式的 GPU shadow culling/indirect。
+  - 差异：当前 source 接管 forward opaque、prepass、GBuffer/deferred、motion vectors、shadow caster、透明与 ForwardOnly/Unlit；deferred 在 `m_gbufferDrawList` 非空时启用，否则回退 forward；shadow 暂用 CPU culling，关闭 source 模式的 GPU shadow culling/indirect。
 - [x] Forward instanced 使用持久实例 buffer + 每批 offset。
   - 参考：`$HBG/.../forward_renderer.cpp:4470-4511, 4573-4661`
 - [x] Shadow instanced 使用持久实例 buffer + 每批 offset。
@@ -142,22 +142,26 @@
   - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1740-1846`（新 chunk/旧 chunk/GC）
 - [ ] `RenderFilterSettings` → `BatchFilterSettings`；filter 表/索引。
   - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1154-1188`
-- [ ] 全 pass instanced VS：
-  - [x] prepass/gbuffer 复用 `forward_instanced.vs.sc`；`motion_vectors_instanced.vs.sc` 已新增并复用 `motion_vectors.fs.sc`；`forward_unlit_instanced.vs.sc` 仍待实现
+- [x] 全 pass instanced VS：
+  - [x] prepass/gbuffer 复用 `forward_instanced.vs.sc`；`motion_vectors_instanced.vs.sc` 已新增并复用 `motion_vectors.fs.sc`；新增 `forward_unlit.fs.sc`，ForwardUnlit 复用 `forward.vs.sc`/`forward_instanced.vs.sc`
   - 参考：`$HBG/shaders/passes/forward_instanced.vs.sc`、`varying_instanced.def.sc`；`$EG/.../MatrixPreviousSystem.cs:14-72`
 - [x] Prepass/GBuffer instanced + source deferred：
   - `PassId::PrepassInstanced`、`GBufferInstanced`；复用 `forward_instanced.vs.bin`，因为 prepass/gbuffer 片元输入与 forward 完全一致；manifest 只新增 pass 条目，不新增 VS 变体。
   - source 分支构建 `m_prepassDrawList`/`m_gbufferDrawList`，`renderPrepass`/`renderGBufferPass` 对 persistent item 绑定 `InstanceStore` range；`m_gbufferDrawList` 非空时允许 source deferred，否则回退 forward。
   - 验证：`ecs_render_smoke --deferred` 的 reference/ECS 在 D3D11/Vulkan 均逐字节一致；`--deferred --shadows` 亦一致。
-  - 差异：透明已按逐实例 source 接入；ForwardOnly/Unlit 仍复用 forward lit shader；decal 与 source 组合暂不支持。
-- [ ] `ForwardRenderer` 改造：pass-aware program 选择、实例 buffer range、透明排序。
-  - 已完成：persistent instance buffer range 与透明逐 item 排序；剩余 ForwardOnly/Unlit 的独立 program 选择。
+  - 差异：透明已按逐实例 source 接入；ForwardOnly/Unlit 已使用独立 unlit FS；decal 与 source 组合暂不支持。
+- [x] `ForwardRenderer` 改造：pass-aware program 选择、实例 buffer range、透明排序。
+  - 已完成：persistent instance buffer range、透明逐 item 排序，以及按 `material.type` 选择 `ForwardUnlit`/`ForwardUnlitInstanced`。
   - 参考：`$HBG/.../forward_renderer.cpp:5232-5562`
-- [ ] 修复 `drawForwardBatch` 对 ForwardOnly/Unlit 使用 `ForwardInstanced` 的问题。
+- [x] 修复 `drawForwardBatch` 对 ForwardOnly/Unlit 使用 `ForwardInstanced` 的问题。
   - 参考：`$HBG/.../forward_renderer.cpp:4573-4661, 5546-5561`
 - [x] 透明 pass：逐 item 排序保持；确保深度正确。
   - 实现：`EcsBatchDrawSource` 将透明 batch 展开成每实例 `DrawItem`，`DrawList::buildFromSource` 用 `kTransparentSortingCriteria` 按距离排序；`renderForwardPass` 对 persistent 透明项选择 `ForwardInstanced`、绑定单个 `InstanceStore` range，并使用 `transparentDepth` 作为 submit 深度。
   - 验证：`ecs_render_smoke --transparent`（3 个重叠 cube，Vulkan）reference/ECS 均 `draws=8`、`passes=8`、`ecs_transparent=3`，SHA256 均为 `677667...`。
+- [x] ForwardOnly/Unlit instanced source：
+  - 新增 `forward_unlit.fs.sc`（baseColor/alpha + alpha clip），`forwardUnlit`/`forwardUnlitInstanced` 复用 `forward.vs`/`forward_instanced.vs`。
+  - `forwardProgramPass` 按 `material.type` 选择 `ForwardUnlit`/`ForwardUnlitInstanced`；`drawForwardBatch` 与 `drawItem` 同时覆盖 reference/ECS、forward/deferred、透明 unlit。
+  - 验证：`--unlit` 在 D3D11/Vulkan 的 forward 与 deferred reference/ECS 均逐字节一致（SHA256 `220AC8...`）；`--unlit --transparent` 均为 `13223C...`。
 - [x] Motion vectors instanced source：
   - 128B 实例布局（`i_data0..3` 当前 world、`i_data4..7` 上一帧 world）+ `PassId::MotionVectorsInstanced`。
   - `renderObjectsMotionVectors` 对 persistent item 绑定 `InstanceStore` range，复用 `motion_vectors.fs`；source 分支按 `kMotionVectorsPassMask` 构建列表。
@@ -238,7 +242,7 @@
 
 - [ ] 阴影：方向光级联/punctual/alpha clip；确保 ECS 批次参与 shadow GPU culling（可选）。
   - 参考：`$HBG/.../forward_renderer.cpp:1941-2200, 4470-4571, 4663-4718`
-- [ ] 透明/ForwardOnly/Unlit 路径完善；pass mask/filter 完整。
+- [ ] 透明/ForwardOnly/Unlit 的过滤/pass mask/filter 完整；基础实例化路径已在 M3 完成。
 - [ ] `ecs_debug/stats.*` + DebugUI 面板。
   - 参考：`$EG/.../EntitiesGraphicsStats.cs`；`$HBG/src/app/debug_ui.*`
 - [ ] `ecs_debug/debug_settings.*`：ForceInstanceDataUpload 等等价开关。

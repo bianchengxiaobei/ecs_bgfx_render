@@ -91,12 +91,12 @@ struct RenderObject {
 1. 增加 `setDrawSource(EcsDrawSource*)`；`render()` 在 source 存在时从 source 构建命令，不遍历 `scene.objects`。
 2. `buildDrawLists` 保留旧路径；新增 `buildEcsDrawLists`（或直接由 source 提供 per-pass 命令）。
 3. 所有 pass 增加 instanced 变体：
-   - `PrepassInstanced`、`GBufferInstanced`、`MotionVectorsInstanced`、`ForwardInstancedUnlit`；
+   - `PrepassInstanced`、`GBufferInstanced`、`MotionVectorsInstanced`、`ForwardUnlitInstanced`；
    - `ShadowInstanced` 扩展属性布局；
    - `ForwardInstanced` 支持属性布局/prevWorld（按需）。
 4. per-batch 实例范围：`Encoder::setInstanceDataBuffer(buffer, start, count)`；当前 `drawForwardBatch` 从 transient `InstanceData` 改为持久 buffer range。
 
-当前状态（M2/M3）：`DrawList::buildFromSource`、`ForwardRenderer::setDrawSource`、Forward opaque、prepass、GBuffer/deferred、motion vectors、Shadow caster 与逐实例透明持久 range 已实现；`m_gbufferDrawList` 非空时允许 source deferred，否则回退 forward。ForwardOnly/Unlit 仍复用 forward lit shader；source 模式暂时禁用 GPU shadow culling/indirect，使用 CPU shadow 剔除。prepass/GBuffer 复用 `forward_instanced.vs`；motion 新增 `motion_vectors_instanced.vs`，复用 `motion_vectors.fs`。
+当前状态（M2/M3）：`DrawList::buildFromSource`、`ForwardRenderer::setDrawSource`、Forward opaque、prepass、GBuffer/deferred、motion vectors、Shadow caster、逐实例透明与 ForwardOnly/Unlit 已实现；`m_gbufferDrawList` 非空时允许 source deferred，否则回退 forward。source 模式暂时禁用 GPU shadow culling/indirect，使用 CPU shadow 剔除。prepass/GBuffer 复用 `forward_instanced.vs`；motion 新增 `motion_vectors_instanced.vs`，复用 `motion_vectors.fs`；unlit 新增 `forward_unlit.fs`，复用 `forward.vs`/`forward_instanced.vs`。
 5. `submitIndirect` 路径：可选（模式 B），复用 shadow GPU path（`:1941-2000, 4513-4571`）。
 6. `supportLightLayers` 不再阻止实例化：把 light layer 放入 batch key/实例属性（第一年按 layer 分批）。
 7. 修复 `drawForwardBatch` 对所有 pass 都用 `ForwardInstanced` 的问题：按 `ShaderPass`/material pass mask 选择程序。
@@ -119,7 +119,7 @@ struct RenderObject {
 
 改动：
 
-1. `PassId` 新增：`ForwardInstancedProps`、`ForwardInstancedUnlit`、`PrepassInstanced`、`GBufferInstanced`、`MotionVectorsInstanced`、`ShadowInstancedProps`、`Picking`、`OcclusionCull`。
+1. `PassId` 新增：`ForwardInstancedProps`、`ForwardUnlit`、`ForwardUnlitInstanced`、`PrepassInstanced`、`GBufferInstanced`、`MotionVectorsInstanced`、`ShadowInstancedProps`、`Picking`、`OcclusionCull`。
 2. `ProgramKey` 增加 `propertyLayoutId`（或编码进 `materialKey/pipelineKey` 的高位）。
 3. `ShaderLibrary::program` 支持新 pass/variant；`createProgram` 支持新 shader 文件。
 4. 保持旧 pass 映射不变；新 pass 缺失时回退逐 item。
@@ -193,7 +193,7 @@ struct RenderObject {
 | `shaders/passes/gbuffer_instanced.vs.sc` | 不新增；`gbufferInstanced` manifest 条目复用 `forward_instanced.vs.bin` |
 | `shaders/passes/motion_vectors_instanced.vs.sc` | 已新增；读取当前/上一帧 world，复用 `motion_vectors.fs.bin` |
 | `shaders/passes/shadowcaster_instanced.vs.sc` | 扩展属性（alpha clip 需要） |
-| `shaders/passes/forward_unlit_instanced.vs.sc` | 新增 |
+| `shaders/passes/forward_unlit.fs.sc` | 新增：直接输出 baseColor/alpha；`forwardUnlit`/`forwardUnlitInstanced` 复用 `forward.vs`/`forward_instanced.vs` |
 | `shaders/include/instance_properties.sc` | 生成/新增属性读取 |
 | `shaders/lighting/*.sc` | per-instance 属性优先/材质回退、lightmap/SH |
 | `shaders/passes/deformation.*.sc` | 变形顶点路径 |

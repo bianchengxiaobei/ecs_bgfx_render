@@ -163,7 +163,8 @@ struct ProgramKey {
 
 ```text
 ForwardInstancedProps
-ForwardInstancedUnlit
+ForwardUnlit
+ForwardUnlitInstanced
 PrepassInstanced
 GBufferInstanced
 MotionVectorsInstanced

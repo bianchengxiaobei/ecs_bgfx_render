@@ -41,6 +41,8 @@ class ShaderLibrary {
     struct BackendFiles {
         PassFiles forward;
         PassFiles forwardInstanced;
+        PassFiles forwardUnlit;
+        PassFiles forwardUnlitInstanced;
         PassFiles tonemap;
         PassFiles postProcessExposure;
         PassFiles postProcessExposurePrepass;

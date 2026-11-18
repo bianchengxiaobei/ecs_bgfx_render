@@ -130,6 +130,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
 
     const auto forward = backend->find("forward");
     const auto forwardInstanced = backend->find("forwardInstanced");
+    const auto forwardUnlit = backend->find("forwardUnlit");
+    const auto forwardUnlitInstanced = backend->find("forwardUnlitInstanced");
     const auto tonemap = backend->find("tonemap");
     const auto postProcessExposure = backend->find("postProcessExposure");
     const auto exposurePrepass = backend->find("postProcessExposurePrepass");
@@ -219,7 +221,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto debugShadowCascade = backend->find("debugShadowCascade");
     const auto debugShadowFilter = backend->find("debugShadowFilter");
     const auto ui = backend->find("ui");
-    if (forward == backend->end() || forwardInstanced == backend->end() || tonemap == backend->end() ||
+    if (forward == backend->end() || forwardInstanced == backend->end() ||
+        forwardUnlit == backend->end() || forwardUnlitInstanced == backend->end() || tonemap == backend->end() ||
         shadow == backend->end() || shadowInstanced == backend->end() || shadowCull == backend->end() ||
         prepass == backend->end() || prepassInstanced == backend->end() ||
         motionVectors == backend->end() || motionVectorsInstanced == backend->end() ||
@@ -255,6 +258,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
 
     m_files.forward = readFiles(*forward, true);
     m_files.forwardInstanced = readFiles(*forwardInstanced, true);
+    m_files.forwardUnlit = readFiles(*forwardUnlit, true);
+    m_files.forwardUnlitInstanced = readFiles(*forwardUnlitInstanced, true);
     m_files.tonemap = readFiles(*tonemap, false);
     if (postProcessExposure != backend->end()) {
         m_files.postProcessExposure = readCompute(*postProcessExposure);
@@ -408,6 +413,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.ui = readFiles(*ui, false);
     m_valid = !m_files.forward.vertex.empty() && !m_files.forward.fragments.empty() &&
               !m_files.forwardInstanced.vertex.empty() && !m_files.forwardInstanced.fragments.empty() &&
+              !m_files.forwardUnlit.vertex.empty() && !m_files.forwardUnlit.fragments.empty() &&
+              !m_files.forwardUnlitInstanced.vertex.empty() && !m_files.forwardUnlitInstanced.fragments.empty() &&
               !m_files.tonemap.vertex.empty() && !m_files.tonemap.fragments.empty() && !m_files.shadow.vertex.empty() &&
               !m_files.shadow.fragments.empty() && !m_files.shadowInstanced.vertex.empty() &&
               !m_files.shadowInstanced.fragments.empty() && !m_files.prepass.vertex.empty() &&
@@ -537,6 +544,12 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::ForwardInstanced:
         files = &m_files.forwardInstanced;
+        break;
+    case PassId::ForwardUnlit:
+        files = &m_files.forwardUnlit;
+        break;
+    case PassId::ForwardUnlitInstanced:
+        files = &m_files.forwardUnlitInstanced;
         break;
     case PassId::Tonemap:
         files = &m_files.tonemap;

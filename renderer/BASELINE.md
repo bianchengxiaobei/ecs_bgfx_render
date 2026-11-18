@@ -103,7 +103,7 @@ build/vs2022/renderer/tests/Debug/hbg_tests.exe
 build/vs2022/tests/Debug/ecs_graphics_tests.exe
 ```
 
-Shader note: the local preset sets `HBG_BUILD_SHADERS=OFF` and uses the copied `renderer/shaders/build` (518 binaries). DXBC `forward.fs -O 3` takes roughly 8 minutes per variant with the available shaderc; full shader compilation is intentionally not part of the normal C++ build. See `docs/11-hdrp-bgfx-changes.md` §1.1.
+Shader note: the local preset sets `HBG_BUILD_SHADERS=OFF` and uses the copied `renderer/shaders/build` (529 local binaries; manifest has 552 entries because the seed is missing D3D11 `forward.fs.0..11`/`forward_buffer.fs.0..10`). M3 adds `forward_unlit.fs.0..15` for both backends (32 binaries). DXBC `forward.fs -O 3` takes roughly 8 minutes per variant with the available shaderc; full shader compilation is intentionally not part of the normal C++ build. See `docs/11-hdrp-bgfx-changes.md` §1.1.
 
 
 

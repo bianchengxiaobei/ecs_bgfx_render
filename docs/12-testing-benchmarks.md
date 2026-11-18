@@ -14,10 +14,10 @@
 | D3D11 `--gfx-test` | exit 0，`draw=2 compute=1 textures=5 triangles=24` |
 | Vulkan `--gfx-test` | exit 0，同上 |
 | D3D11/Vulkan `--render-test`（BoxTextured） | 两张 1280×720 截图 **0 diff**（Debug + RelWithDebInfo） |
-| Shader seed | `518 variants, 0 compiled, 518 cached, 0 failed` |
+| Shader seed | `552 variants（manifest），529 个本地二进制；forward_unlit 32 个新增` |
 | 基线 diff | 55 modified / 7 untracked；`renderer/baseline/git-diff.patch` |
 
-已知限制：DXBC `forward.fs -O 3` 单变体约 8 分钟；M0 用 `renderer/shaders/build` 预生成二进制并关闭 `HBG_BUILD_SHADERS`。修复缺失变体属于 M11.0 / shader 工具任务，不在每次 C++ 构建里触发。
+已知限制：DXBC `forward.fs -O 3` 单变体约 8 分钟，且本机 seed 缺 `forward.fs.0..11`/`forward_buffer.fs.0..10`，D3D11 lit forward 截图不可用；M0 用 `renderer/shaders/build` 预生成二进制并关闭 `HBG_BUILD_SHADERS`。`forward_unlit.fs` 为轻量 shader，32 个变体可正常生成，因此 D3D11 unlit 路径可验证。缺失 lit forward 变体属于 M11.0 / shader 工具任务，不在每次 C++ 构建里触发。
 
 ## 0.1 M1 当前基准（2026-11-18）
 
@@ -63,6 +63,7 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 - M3 deferred + shadow smoke（3 cube + ground）：reference 50 draws / ECS 41 draws；D3D11 与 Vulkan 各自 reference/ECS 一致（两后端之间仍有正常后端差异）。
 - M3 motion smoke（3 cube，`--motion`，上一帧 world 左移 0.5m，debug 视图）：Vulkan forward reference 34/31、ECS 30/31；Vulkan forward + shadow 44/35、ECS 38/35；D3D11/Vulkan deferred reference 39/33、ECS 33/33；所有 reference/ECS 及后端间 SHA256 均为 `C007F2...`，debug 图像约 48.5k 非黑像素、2 种颜色，确认 `i_data4..7` 上一帧矩阵被实际使用。
 - M3 transparent smoke（3 个重叠 cube，`--transparent`，Vulkan）：reference/ECS 均 `draws=8`、`passes=8`、`ecs_transparent=3`，SHA256 均为 `677667A7F8DC90F369E63AE50DEB06A4FBB38C771F30F3BE275D1AC801733B71`；ECS 为每个透明实例单独绑定持久 range，reference/ECS 逐字节一致。D3D11 forward 受本机缺失 `forward.fs.0..11` DXBC 影响，当前只验证 Vulkan。
+- M3 ForwardOnly/Unlit smoke（3 个 cube，`--unlit`）：D3D11/Vulkan 的 forward 与 deferred、reference/ECS 均 `draws=34/30`、`passes=31`，SHA256 均为 `220AC8E54ECA9405F8116F44FDD06E1E2EF8F6BBB34D688C636130F8370EF215`；图像含约 48.5k 个非背景像素。`--unlit --transparent` 的 D3D11/Vulkan reference/ECS 均为 `draws=8`、`passes=8`、`ecs_transparent=3`，SHA256 均为 `13223CC7D675DFB7EFC58C4B46AF22EF0774671DDFC9A8BEDCF9A1E6A8E0CC73`。
 - 当前测试总量 **82 cases / 1034 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
 
 ## 1. 测试分层

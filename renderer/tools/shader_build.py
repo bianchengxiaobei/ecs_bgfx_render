@@ -282,6 +282,14 @@ def main() -> int:
                            args.force, newest_input)
             forward_buffer_fragments.append(buffer_fragment.relative_to(root / "shaders").as_posix())
 
+        forward_unlit_fragments = []
+        for mask in range(1 << len(VARIANT_BITS)):
+            fragment = backend_root / f"forward_unlit.fs.{mask}.bin"
+            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_unlit.fs.sc",
+                           fragment, "fragment", backend, variant_defines(mask), args.force,
+                           newest_input)
+            forward_unlit_fragments.append(fragment.relative_to(root / "shaders").as_posix())
+
         prepass_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
             fragment = backend_root / f"prepass.fs.{mask}.bin"
@@ -692,6 +700,16 @@ def main() -> int:
                 "vertex": forward_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": forward_fragments,
                 "bufferFragments": forward_buffer_fragments,
+            },
+            "forwardUnlit": {
+                "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": forward_unlit_fragments,
+                "bufferFragments": forward_unlit_fragments,
+            },
+            "forwardUnlitInstanced": {
+                "vertex": forward_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": forward_unlit_fragments,
+                "bufferFragments": forward_unlit_fragments,
             },
             "tonemap": {
                 "vertex": tonemap_vertex.relative_to(root / "shaders").as_posix(),

@@ -69,6 +69,13 @@ uint64_t transparentDepth(float distance) {
     return static_cast<uint64_t>(clamped * 100.0f);
 }
 
+shader::PassId forwardProgramPass(const asset::Material& material, bool instanced) {
+    if (material.type == asset::MaterialType::Unlit) {
+        return instanced ? shader::PassId::ForwardUnlitInstanced : shader::PassId::ForwardUnlit;
+    }
+    return instanced ? shader::PassId::ForwardInstanced : shader::PassId::Forward;
+}
+
 uint64_t forwardState(const asset::Material& material, bool transparent, bool depthPrepass) {
     if (transparent) {
         return material.doubleSided ? (BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL |
@@ -4679,7 +4686,7 @@ bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view,
     if (!mesh.vertexBuffer.valid() || !mesh.indexBuffer.valid()) {
         return false;
     }
-    const gfx::ProgramHandle program = lightListProgram(shader::PassId::ForwardInstanced, material.variantKey);
+    const gfx::ProgramHandle program = lightListProgram(forwardProgramPass(sourceMaterial, true), material.variantKey);
     if (!program.valid()) {
         return false;
     }
@@ -5621,8 +5628,7 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
         const GpuMaterial& gpuMaterial = m_materialSystem.materials()[item.materialIndex];
         const asset::Material& material = scene.materials[item.materialIndex];
 
-        const shader::PassId forwardPass =
-            item.persistentInstances ? shader::PassId::ForwardInstanced : shader::PassId::Forward;
+        const shader::PassId forwardPass = forwardProgramPass(material, item.persistentInstances);
         const gfx::ProgramHandle program = lightListProgram(forwardPass, gpuMaterial.variantKey);
         if (!program.valid()) {
             return;

@@ -8,6 +8,8 @@ namespace hbg::shader {
 enum class PassId : uint8_t {
     Forward,
     ForwardInstanced,
+    ForwardUnlit,
+    ForwardUnlitInstanced,
     Tonemap,
     PostProcessExposure,
     PostProcessExposurePrepass,

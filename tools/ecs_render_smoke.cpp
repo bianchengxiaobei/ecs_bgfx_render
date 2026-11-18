@@ -201,6 +201,7 @@ int main(int argc, char** argv) {
     bool deferred = false;
     bool motion = false;
     bool transparent = false;
+    bool unlit = false;
     bgfx::RendererType::Enum backend = bgfx::RendererType::Direct3D11;
 
     for (int index = 1; index < argc; ++index) {
@@ -221,6 +222,8 @@ int main(int argc, char** argv) {
             motion = true;
         } else if (argument == "--transparent") {
             transparent = true;
+        } else if (argument == "--unlit") {
+            unlit = true;
         } else if (argument.rfind("--backend=", 0) == 0) {
             const auto parsed = hbg::parseBackend(argument.substr(10));
             if (!parsed.has_value()) {
@@ -231,7 +234,7 @@ int main(int argc, char** argv) {
         } else {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
                                  "[--frames=N] [--screenshot=path] [--shadows] [--deferred] [--motion] "
-                                 "[--transparent]\n",
+                                 "[--transparent] [--unlit]\n",
                          argv[0]);
             return 2;
         }
@@ -247,6 +250,12 @@ int main(int argc, char** argv) {
         material.renderQueue = hbg::asset::kRenderQueueTransparent;
         material.baseColorFactor = hbg::Vec4(0.35f, 0.65f, 1.0f, 0.45f);
         materialName = "transparent";
+    }
+    if (unlit) {
+        material.name = "unlit";
+        material.type = hbg::asset::MaterialType::Unlit;
+        material.baseColorFactor = hbg::Vec4(0.85f, 0.2f, 0.1f, 1.0f);
+        materialName = "unlit";
     }
     const hbg::ecs_asset::MeshHandle meshHandle = assets.addMesh("cube", makeCubeMesh());
     const hbg::ecs_asset::MaterialHandle materialHandle =
@@ -447,12 +456,12 @@ int main(int argc, char** argv) {
     const std::uint32_t drawCalls = stats != nullptr ? stats->numDraw : 0;
     std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u ecs_source=%d "
                 "ecs_batches=%u ecs_transparent=%u shadows=%d deferred=%d deferred_active=%d motion=%d "
-                "transparent=%d\n",
+                "transparent=%d unlit=%d\n",
                 mode.c_str(), scene.objects.size(), scene.meshes.size(), scene.materials.size(),
                 drawCalls, diagnostics.passCount, diagnostics.ecsDrawSource ? 1 : 0,
                 diagnostics.ecsDrawBatches, diagnostics.ecsTransparentItems, shadows ? 1 : 0,
                 deferred ? 1 : 0, diagnostics.deferred ? 1 : 0, motion ? 1 : 0,
-                transparent ? 1 : 0);
+                transparent ? 1 : 0, unlit ? 1 : 0);
 
     renderer.setDrawSource(nullptr);
     ecsSource.reset();

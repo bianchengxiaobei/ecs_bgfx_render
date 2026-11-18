@@ -639,6 +639,84 @@
           "build/dxbc/gbuffer.fs.30.bin",
           "build/dxbc/gbuffer.fs.31.bin"
         ]
+      },
+      "forwardUnlit": {
+        "vertex": "build/dxbc/forward.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_unlit.fs.0.bin",
+          "build/dxbc/forward_unlit.fs.1.bin",
+          "build/dxbc/forward_unlit.fs.2.bin",
+          "build/dxbc/forward_unlit.fs.3.bin",
+          "build/dxbc/forward_unlit.fs.4.bin",
+          "build/dxbc/forward_unlit.fs.5.bin",
+          "build/dxbc/forward_unlit.fs.6.bin",
+          "build/dxbc/forward_unlit.fs.7.bin",
+          "build/dxbc/forward_unlit.fs.8.bin",
+          "build/dxbc/forward_unlit.fs.9.bin",
+          "build/dxbc/forward_unlit.fs.10.bin",
+          "build/dxbc/forward_unlit.fs.11.bin",
+          "build/dxbc/forward_unlit.fs.12.bin",
+          "build/dxbc/forward_unlit.fs.13.bin",
+          "build/dxbc/forward_unlit.fs.14.bin",
+          "build/dxbc/forward_unlit.fs.15.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_unlit.fs.0.bin",
+          "build/dxbc/forward_unlit.fs.1.bin",
+          "build/dxbc/forward_unlit.fs.2.bin",
+          "build/dxbc/forward_unlit.fs.3.bin",
+          "build/dxbc/forward_unlit.fs.4.bin",
+          "build/dxbc/forward_unlit.fs.5.bin",
+          "build/dxbc/forward_unlit.fs.6.bin",
+          "build/dxbc/forward_unlit.fs.7.bin",
+          "build/dxbc/forward_unlit.fs.8.bin",
+          "build/dxbc/forward_unlit.fs.9.bin",
+          "build/dxbc/forward_unlit.fs.10.bin",
+          "build/dxbc/forward_unlit.fs.11.bin",
+          "build/dxbc/forward_unlit.fs.12.bin",
+          "build/dxbc/forward_unlit.fs.13.bin",
+          "build/dxbc/forward_unlit.fs.14.bin",
+          "build/dxbc/forward_unlit.fs.15.bin"
+        ]
+      },
+      "forwardUnlitInstanced": {
+        "vertex": "build/dxbc/forward_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_unlit.fs.0.bin",
+          "build/dxbc/forward_unlit.fs.1.bin",
+          "build/dxbc/forward_unlit.fs.2.bin",
+          "build/dxbc/forward_unlit.fs.3.bin",
+          "build/dxbc/forward_unlit.fs.4.bin",
+          "build/dxbc/forward_unlit.fs.5.bin",
+          "build/dxbc/forward_unlit.fs.6.bin",
+          "build/dxbc/forward_unlit.fs.7.bin",
+          "build/dxbc/forward_unlit.fs.8.bin",
+          "build/dxbc/forward_unlit.fs.9.bin",
+          "build/dxbc/forward_unlit.fs.10.bin",
+          "build/dxbc/forward_unlit.fs.11.bin",
+          "build/dxbc/forward_unlit.fs.12.bin",
+          "build/dxbc/forward_unlit.fs.13.bin",
+          "build/dxbc/forward_unlit.fs.14.bin",
+          "build/dxbc/forward_unlit.fs.15.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_unlit.fs.0.bin",
+          "build/dxbc/forward_unlit.fs.1.bin",
+          "build/dxbc/forward_unlit.fs.2.bin",
+          "build/dxbc/forward_unlit.fs.3.bin",
+          "build/dxbc/forward_unlit.fs.4.bin",
+          "build/dxbc/forward_unlit.fs.5.bin",
+          "build/dxbc/forward_unlit.fs.6.bin",
+          "build/dxbc/forward_unlit.fs.7.bin",
+          "build/dxbc/forward_unlit.fs.8.bin",
+          "build/dxbc/forward_unlit.fs.9.bin",
+          "build/dxbc/forward_unlit.fs.10.bin",
+          "build/dxbc/forward_unlit.fs.11.bin",
+          "build/dxbc/forward_unlit.fs.12.bin",
+          "build/dxbc/forward_unlit.fs.13.bin",
+          "build/dxbc/forward_unlit.fs.14.bin",
+          "build/dxbc/forward_unlit.fs.15.bin"
+        ]
       }
     },
     "spirv": {
@@ -1276,6 +1354,84 @@
           "build/spirv/gbuffer.fs.29.bin",
           "build/spirv/gbuffer.fs.30.bin",
           "build/spirv/gbuffer.fs.31.bin"
+        ]
+      },
+      "forwardUnlit": {
+        "vertex": "build/spirv/forward.vs.bin",
+        "fragments": [
+          "build/spirv/forward_unlit.fs.0.bin",
+          "build/spirv/forward_unlit.fs.1.bin",
+          "build/spirv/forward_unlit.fs.2.bin",
+          "build/spirv/forward_unlit.fs.3.bin",
+          "build/spirv/forward_unlit.fs.4.bin",
+          "build/spirv/forward_unlit.fs.5.bin",
+          "build/spirv/forward_unlit.fs.6.bin",
+          "build/spirv/forward_unlit.fs.7.bin",
+          "build/spirv/forward_unlit.fs.8.bin",
+          "build/spirv/forward_unlit.fs.9.bin",
+          "build/spirv/forward_unlit.fs.10.bin",
+          "build/spirv/forward_unlit.fs.11.bin",
+          "build/spirv/forward_unlit.fs.12.bin",
+          "build/spirv/forward_unlit.fs.13.bin",
+          "build/spirv/forward_unlit.fs.14.bin",
+          "build/spirv/forward_unlit.fs.15.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_unlit.fs.0.bin",
+          "build/spirv/forward_unlit.fs.1.bin",
+          "build/spirv/forward_unlit.fs.2.bin",
+          "build/spirv/forward_unlit.fs.3.bin",
+          "build/spirv/forward_unlit.fs.4.bin",
+          "build/spirv/forward_unlit.fs.5.bin",
+          "build/spirv/forward_unlit.fs.6.bin",
+          "build/spirv/forward_unlit.fs.7.bin",
+          "build/spirv/forward_unlit.fs.8.bin",
+          "build/spirv/forward_unlit.fs.9.bin",
+          "build/spirv/forward_unlit.fs.10.bin",
+          "build/spirv/forward_unlit.fs.11.bin",
+          "build/spirv/forward_unlit.fs.12.bin",
+          "build/spirv/forward_unlit.fs.13.bin",
+          "build/spirv/forward_unlit.fs.14.bin",
+          "build/spirv/forward_unlit.fs.15.bin"
+        ]
+      },
+      "forwardUnlitInstanced": {
+        "vertex": "build/spirv/forward_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/forward_unlit.fs.0.bin",
+          "build/spirv/forward_unlit.fs.1.bin",
+          "build/spirv/forward_unlit.fs.2.bin",
+          "build/spirv/forward_unlit.fs.3.bin",
+          "build/spirv/forward_unlit.fs.4.bin",
+          "build/spirv/forward_unlit.fs.5.bin",
+          "build/spirv/forward_unlit.fs.6.bin",
+          "build/spirv/forward_unlit.fs.7.bin",
+          "build/spirv/forward_unlit.fs.8.bin",
+          "build/spirv/forward_unlit.fs.9.bin",
+          "build/spirv/forward_unlit.fs.10.bin",
+          "build/spirv/forward_unlit.fs.11.bin",
+          "build/spirv/forward_unlit.fs.12.bin",
+          "build/spirv/forward_unlit.fs.13.bin",
+          "build/spirv/forward_unlit.fs.14.bin",
+          "build/spirv/forward_unlit.fs.15.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_unlit.fs.0.bin",
+          "build/spirv/forward_unlit.fs.1.bin",
+          "build/spirv/forward_unlit.fs.2.bin",
+          "build/spirv/forward_unlit.fs.3.bin",
+          "build/spirv/forward_unlit.fs.4.bin",
+          "build/spirv/forward_unlit.fs.5.bin",
+          "build/spirv/forward_unlit.fs.6.bin",
+          "build/spirv/forward_unlit.fs.7.bin",
+          "build/spirv/forward_unlit.fs.8.bin",
+          "build/spirv/forward_unlit.fs.9.bin",
+          "build/spirv/forward_unlit.fs.10.bin",
+          "build/spirv/forward_unlit.fs.11.bin",
+          "build/spirv/forward_unlit.fs.12.bin",
+          "build/spirv/forward_unlit.fs.13.bin",
+          "build/spirv/forward_unlit.fs.14.bin",
+          "build/spirv/forward_unlit.fs.15.bin"
         ]
       }
     }

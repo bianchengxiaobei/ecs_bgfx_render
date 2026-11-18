@@ -263,7 +263,7 @@ public:
 | Pass | 当前 | 目标 |
 |---|---|---|
 | Forward | `ForwardInstanced`（仅 `!supportLightLayers`，`forward_renderer.cpp:4576`） | 属性布局 + 所有材质 |
-| ForwardOnly/Unlit | 逐 item（`drawForwardBatch` 误用 ForwardInstanced 的潜在问题） | 专用 `ForwardInstancedUnlit` |
+| ForwardOnly/Unlit | 已实现 `ForwardUnlit`/`ForwardUnlitInstanced`（专用 `forward_unlit.fs`，复用 forward VS） | 保持并完善 filter/pass mask |
 | Prepass | 逐 item（`:5232-5280`） | `PrepassInstanced` |
 | GBuffer | 逐 item（`:5390-5453`） | `GBufferInstanced` |
 | MotionVectors | 逐 item（`:5281-5389`） | `MotionVectorsInstanced`（prevWorld 属性） |
