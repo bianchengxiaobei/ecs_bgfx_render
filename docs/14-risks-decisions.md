@@ -23,6 +23,7 @@
 | D17 | 本机默认 `HBG_BUILD_SHADERS=OFF`，使用 `renderer/shaders/build` 预生成 shader；M11.0 再解决 O3 工具链 | M0 实施决策 |
 | D18 | M2 上传先用 CPU staging + `bgfx::update`，不移植 `ThreadedSparseUploader` compute 上传；60fps 不达标时再切 compute | M2 实施决策 |
 | D19 | entt 脏检测用 `on_update` + `registry.patch` 和显式 `DirtyTracker::markEntity`；不模拟 ECS chunk version | M2 实施决策 |
+| D20 | `BatchTable` 通过 `BatchAllocationPolicy` 解耦 GPU；`InstanceStoreBatchAllocator` 放在 `ecs_gpu`，保持 `ecs_core` 不依赖渲染资源 | M2 实施决策 |
 
 ## 2. 风险登记
 

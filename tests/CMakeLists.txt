@@ -9,6 +9,7 @@
     ecs_asset/test_gltf_import.cpp
     ecs_asset/test_scene_importer.cpp
     ecs_asset/test_sidecar.cpp
+    ecs_render/test_batch_gpu.cpp
     ecs_render/test_batch_table.cpp
     ecs_render/test_dirty_tracker.cpp
     ecs_render/test_gpu_allocator.cpp

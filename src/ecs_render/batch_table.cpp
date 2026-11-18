@@ -12,12 +12,17 @@ BatchTable::BatchTable(BatchTableConfig config) : m_config(config) {
     }
 }
 
+BatchTable::~BatchTable() {
+    releaseAllGpuAllocations();
+}
+
 void BatchTable::reserve(const std::size_t batchCapacity) {
     m_batches.reserve(batchCapacity);
     m_keyBatches.reserve(batchCapacity);
 }
 
 void BatchTable::clear() noexcept {
+    releaseAllGpuAllocations();
     m_batches.clear();
     m_keyBatches.clear();
     m_freeRanges.clear();
@@ -126,6 +131,19 @@ std::uint64_t BatchTable::instanceIndex(const BatchSlot slot) const noexcept {
     return batch.firstInstance + slot.slot;
 }
 
+std::uint64_t BatchTable::gpuInstanceIndex(const BatchSlot slot) const noexcept {
+    if (!slot.valid() || slot.batch >= m_batches.size()) {
+        return UINT64_MAX;
+    }
+
+    const RenderBatch& batch = m_batches[slot.batch];
+    if (!batch.alive || slot.slot >= batch.capacity || batch.gpuStride == 0 ||
+        batch.gpuAllocation.empty() || batch.gpuAllocation.begin % batch.gpuStride != 0) {
+        return UINT64_MAX;
+    }
+    return batch.gpuAllocation.begin / batch.gpuStride + slot.slot;
+}
+
 RenderBatch* BatchTable::batch(const BatchId id) noexcept {
     if (id >= m_batches.size() || !m_batches[id].alive) {
         return nullptr;
@@ -213,8 +231,15 @@ BatchTableStats BatchTable::stats() const noexcept {
     result.frame = m_frame;
 
     for (const RenderBatch& batch : m_batches) {
-        if (batch.alive && batch.liveCount == 0) {
+        if (!batch.alive) {
+            continue;
+        }
+        if (batch.liveCount == 0) {
             ++result.emptyBatches;
+        }
+        if (!batch.gpuAllocation.empty()) {
+            ++result.gpuBatches;
+            result.gpuBytes += batch.gpuAllocation.length();
         }
     }
     return result;
@@ -223,10 +248,24 @@ BatchTableStats BatchTable::stats() const noexcept {
 BatchId BatchTable::createBatch(const BatchKey& key,
                                 const std::uint32_t maxEntitiesPerBatch,
                                 const std::uint32_t graphicsArchetypeId) {
-    const std::uint32_t capacity =
+    std::uint32_t capacity =
         std::max<std::uint32_t>(1, maxEntitiesPerBatch != 0
                                        ? maxEntitiesPerBatch
                                        : m_config.defaultMaxEntitiesPerBatch);
+
+    BatchGpuAllocation gpu;
+    if (m_config.allocationPolicy != nullptr) {
+        const std::uint32_t maxCapacity =
+            m_config.allocationPolicy->maxEntitiesPerBatch(graphicsArchetypeId);
+        if (maxCapacity == 0) {
+            return kInvalidBatch;
+        }
+        capacity = std::min(capacity, maxCapacity);
+        gpu = m_config.allocationPolicy->allocate(graphicsArchetypeId, capacity);
+        if (!gpu.valid()) {
+            return kInvalidBatch;
+        }
+    }
 
     const BatchId id = static_cast<BatchId>(m_batches.size());
     m_batches.emplace_back();
@@ -235,6 +274,8 @@ BatchId BatchTable::createBatch(const BatchKey& key,
     batch.graphicsArchetypeId = graphicsArchetypeId;
     batch.firstInstance = allocateInstanceRange(capacity);
     batch.capacity = capacity;
+    batch.gpuAllocation = gpu.allocation;
+    batch.gpuStride = gpu.stride;
     batch.used.resize(capacity, 0);
     batch.freeSlots.reserve(std::min<std::uint32_t>(capacity, 4096));
 
@@ -300,6 +341,26 @@ void BatchTable::releaseInstanceRange(const std::uint64_t first, const std::uint
     m_freeRanges.swap(merged);
 }
 
+void BatchTable::releaseGpuAllocation(RenderBatch& batch) noexcept {
+    if (batch.gpuAllocation.empty()) {
+        batch.gpuStride = 0;
+        return;
+    }
+    if (m_config.allocationPolicy != nullptr) {
+        m_config.allocationPolicy->release(batch.gpuAllocation);
+    }
+    batch.gpuAllocation = {};
+    batch.gpuStride = 0;
+}
+
+void BatchTable::releaseAllGpuAllocations() noexcept {
+    for (RenderBatch& batch : m_batches) {
+        if (batch.alive) {
+            releaseGpuAllocation(batch);
+        }
+    }
+}
+
 void BatchTable::removeBatch(const BatchId id) {
     if (id >= m_batches.size()) {
         return;
@@ -310,6 +371,7 @@ void BatchTable::removeBatch(const BatchId id) {
         return;
     }
 
+    releaseGpuAllocation(batch);
     releaseInstanceRange(batch.firstInstance, batch.capacity);
     m_liveInstances -= batch.liveCount;
     m_totalCapacity -= batch.capacity;

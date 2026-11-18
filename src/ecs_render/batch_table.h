@@ -2,6 +2,7 @@
 
 #include "core/bounds.h"
 #include "ecs_render/batch_key.h"
+#include "ecs_render/gpu_allocator.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -11,9 +12,28 @@
 
 namespace hbg::ecs_render {
 
+struct BatchGpuAllocation {
+    GpuAllocation allocation;
+    std::uint32_t stride = 0;
+
+    bool valid() const noexcept { return !allocation.empty() && stride != 0; }
+};
+
+class BatchAllocationPolicy {
+public:
+    virtual ~BatchAllocationPolicy() = default;
+
+    virtual BatchGpuAllocation allocate(std::uint32_t graphicsArchetypeId,
+                                        std::uint32_t capacity) = 0;
+    virtual std::uint32_t maxEntitiesPerBatch(
+        std::uint32_t graphicsArchetypeId) const noexcept = 0;
+    virtual void release(GpuAllocation allocation) = 0;
+};
+
 struct BatchTableConfig {
     std::uint32_t defaultMaxEntitiesPerBatch = 65536;
     std::uint32_t emptyGraceFrames = 2;
+    BatchAllocationPolicy* allocationPolicy = nullptr;
 };
 
 struct BatchSlot {
@@ -37,6 +57,8 @@ struct RenderBatch {
     std::uint32_t version = 0;
     std::uint32_t emptyFrames = 0;
     Bounds bounds;
+    GpuAllocation gpuAllocation;
+    std::uint32_t gpuStride = 0;
     std::vector<std::uint32_t> freeSlots;
     std::vector<std::uint8_t> used;
     bool alive = true;
@@ -45,16 +67,24 @@ struct RenderBatch {
 struct BatchTableStats {
     std::uint32_t activeBatches = 0;
     std::uint32_t emptyBatches = 0;
+    std::uint32_t gpuBatches = 0;
     std::uint64_t liveInstances = 0;
     std::uint64_t totalCapacity = 0;
     std::uint64_t freeInstances = 0;
     std::uint64_t freeInstanceRanges = 0;
+    std::uint64_t gpuBytes = 0;
     std::uint64_t frame = 0;
 };
 
 class BatchTable {
 public:
     explicit BatchTable(BatchTableConfig config = {});
+    ~BatchTable();
+
+    BatchTable(const BatchTable&) = delete;
+    BatchTable& operator=(const BatchTable&) = delete;
+    BatchTable(BatchTable&&) = delete;
+    BatchTable& operator=(BatchTable&&) = delete;
 
     void reserve(std::size_t batchCapacity);
     void clear() noexcept;
@@ -67,10 +97,12 @@ public:
                       std::uint32_t graphicsArchetypeId = kInvalidBatch);
     bool release(BatchSlot slot);
     std::uint64_t instanceIndex(BatchSlot slot) const noexcept;
+    std::uint64_t gpuInstanceIndex(BatchSlot slot) const noexcept;
 
     RenderBatch* batch(BatchId id) noexcept;
     const RenderBatch* batch(BatchId id) const noexcept;
     bool valid(BatchId id) const noexcept;
+    bool gpuBacked() const noexcept { return m_config.allocationPolicy != nullptr; }
 
     std::span<const BatchId> batchesForKey(const BatchKey& key) const noexcept;
     void updateBounds(BatchId id, const Bounds& bounds);
@@ -93,6 +125,8 @@ private:
                         std::uint32_t graphicsArchetypeId);
     std::uint64_t allocateInstanceRange(std::uint32_t count);
     void releaseInstanceRange(std::uint64_t first, std::uint32_t count);
+    void releaseGpuAllocation(RenderBatch& batch) noexcept;
+    void releaseAllGpuAllocations() noexcept;
     void removeBatch(BatchId id);
 
     BatchTableConfig m_config;

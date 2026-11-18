@@ -39,3 +39,34 @@ TEST_CASE("RenderWorld reserves capacity and tracks entities") {
     CHECK(renderWorld.empty());
     CHECK(renderWorld.slotCount() == 0);
 }
+
+TEST_CASE("RenderWorld stores and clears batch mappings") {
+    ecs::World world;
+    RenderWorld renderWorld;
+
+    const entt::entity a = world.create();
+    const entt::entity b = world.create();
+    const std::uint32_t slotA = renderWorld.add(a);
+    const std::uint32_t slotB = renderWorld.add(b);
+
+    CHECK(renderWorld.batchId(slotA) == kInvalidBatch);
+    CHECK(renderWorld.slotInBatch(slotA) == kInvalidBatchSlot);
+    CHECK(!renderWorld.setBatch(slotA, kInvalidBatch, 0));
+    CHECK(!renderWorld.setBatch(slotA, 3, kInvalidBatchSlot));
+    REQUIRE(renderWorld.setBatch(slotA, 3, 7));
+    REQUIRE(renderWorld.setBatch(slotB, 4, 2));
+    CHECK(renderWorld.batchId(slotA) == 3);
+    CHECK(renderWorld.slotInBatch(slotA) == 7);
+    CHECK(renderWorld.slotToBatch()[slotB] == 4);
+    CHECK(renderWorld.slotInBatch()[slotB] == 2);
+
+    renderWorld.clearBatch(slotA);
+    CHECK(renderWorld.batchId(slotA) == kInvalidBatch);
+    CHECK(renderWorld.slotInBatch(slotA) == kInvalidBatchSlot);
+    CHECK(renderWorld.batchId(slotB) == 4);
+
+    CHECK(renderWorld.remove(b));
+    CHECK(renderWorld.batchId(slotB) == kInvalidBatch);
+    CHECK(renderWorld.add(b) == slotB);
+    CHECK(renderWorld.batchId(slotB) == kInvalidBatch);
+}

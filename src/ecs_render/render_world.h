@@ -3,6 +3,7 @@
 #include "core/bounds.h"
 #include "core/math.h"
 #include "ecs/components.h"
+#include "ecs_render/batch_key.h"
 
 #include <cstdint>
 #include <span>
@@ -31,6 +32,11 @@ public:
     bool remove(entt::entity entity);
     std::uint32_t find(entt::entity entity) const noexcept;
 
+    bool setBatch(std::uint32_t slot, BatchId batch, std::uint32_t slotInBatch);
+    void clearBatch(std::uint32_t slot);
+    BatchId batchId(std::uint32_t slot) const noexcept;
+    std::uint32_t slotInBatch(std::uint32_t slot) const noexcept;
+
     bool validSlot(std::uint32_t slot) const noexcept {
         return slot < m_entities.size() && m_entities[slot] != entt::null;
     }
@@ -58,6 +64,10 @@ public:
     std::span<const std::uint16_t> lodMasks() const noexcept { return m_lodMasks; }
     std::span<std::uint32_t> flags() noexcept { return m_flags; }
     std::span<const std::uint32_t> flags() const noexcept { return m_flags; }
+    std::span<BatchId> slotToBatch() noexcept { return m_slotToBatch; }
+    std::span<const BatchId> slotToBatch() const noexcept { return m_slotToBatch; }
+    std::span<std::uint32_t> slotInBatch() noexcept { return m_slotInBatch; }
+    std::span<const std::uint32_t> slotInBatch() const noexcept { return m_slotInBatch; }
 
 private:
     void pushSlot();
@@ -72,6 +82,8 @@ private:
     std::vector<ecs::LODRange> m_lodRanges;
     std::vector<std::uint16_t> m_lodMasks;
     std::vector<std::uint32_t> m_flags;
+    std::vector<BatchId> m_slotToBatch;
+    std::vector<std::uint32_t> m_slotInBatch;
     std::vector<std::uint32_t> m_freeSlots;
     entt::dense_map<entt::entity, std::uint32_t> m_slots;
     std::size_t m_liveCount = 0;

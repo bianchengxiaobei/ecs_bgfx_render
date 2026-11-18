@@ -84,7 +84,7 @@ Results (2026-11-18):
 - Debug `ctest --preset vs2022-local-debug`: **3/3 passed**
   - `hbg_tests`: 232 cases / 29,317 assertions
   - `hbg_idl_check`: pass
-  - `ecs_graphics_tests`: 67 cases / 790 assertions
+  - `ecs_graphics_tests`: 72 cases / 855 assertions
 - RelWithDebInfo `ctest --preset vs2022-local-relwithdebinfo`: **3/3 passed** (same counts)
 - `hbg.exe --backend=d3d11 --gfx-test`: exit 0
 - `hbg.exe --backend=vulkan --gfx-test`: exit 0

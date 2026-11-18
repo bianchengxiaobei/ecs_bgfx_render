@@ -280,7 +280,8 @@ public:
 new batch key
   -> GraphicsArchetype（属性布局）
   -> 计算 maxEntitiesPerBatch
-  -> GpuAllocator.allocate(instanceBytes)
+  -> BatchAllocationPolicy.allocate(capacity)
+  -> InstanceStore.allocate(capacity * stride)
   -> 初始化属性流/元数据
   -> 分配逻辑 slot 范围
   -> 初始上传
@@ -293,6 +294,15 @@ new batch key
 - `bindOffset`/`bindWindowSize` 用于常量缓冲模式；SSBO 模式为 0。
 - 每属性一个 `MetadataValue`（NameID + gpuAddress | perInstanceBit）。
 - `ThreadedBatchContext.AddBatch(...)` 等价于本项目 `BatchTable` 注册 + draw 端绑定。
+
+当前实现（M2）：
+
+- `BatchTableConfig::allocationPolicy` 是可选的 `BatchAllocationPolicy`；为 `nullptr` 时只维护逻辑 range，测试/旧路径不受影响。
+- `InstanceStoreBatchAllocator`（`ecs_gpu`）把 `graphicsArchetypeId + capacity` 转为 `capacity * InstanceStore::stride()` 字节的 GPU allocation；单批不超过 `kMaxBytesPerBatch`。
+- `RenderBatch` 保存 `gpuAllocation` 和 `gpuStride`；`BatchTable::gpuInstanceIndex(BatchSlot)` 返回持久 buffer 中的实例索引。
+- batch 创建失败（非法 archetype、stride 不兼容、分配失败）时 `acquire/findOrCreate` 返回无效 ID/空 slot。
+- GC、`clear()` 和 `BatchTable` 析构都会通过 policy 释放 GPU range；policy/allocator 必须比 `BatchTable` 活得久。
+- `RenderWorld::slotToBatch/slotInBatch` 已提供；下一步由 `EcsDrawSource` 在 extraction 后写入映射并绑定 draw range。
 
 ### 5.2 销毁/回收
 

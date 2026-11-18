@@ -240,8 +240,13 @@ struct RenderWorld {
     std::vector<Mat4> prevWorld;
     std::vector<AABB> worldBounds;
     std::vector<EntityRenderInfo> info;       // mesh/material/submesh/flags
-    std::vector<uint32_t> slotToBatch;
+    std::vector<BatchId> slotToBatch;
     std::vector<uint32_t> slotInBatch;
+
+    bool setBatch(uint32_t slot, BatchId batch, uint32_t slotInBatch);
+    void clearBatch(uint32_t slot);
+    BatchId batchId(uint32_t slot) const;
+    uint32_t slotInBatch(uint32_t slot) const;
     // ...
 };
 
@@ -298,14 +303,30 @@ struct BatchKey {
 
 struct RenderBatch {
     BatchKey key;
-    uint32_t graphicsArchetype;
-    uint32_t firstSlot;        // 持久实例 buffer 中的 range
+    uint32_t graphicsArchetypeId;
+    uint64_t firstInstance;    // 逻辑 slot range
     uint32_t capacity;
-    uint32_t instanceCount;
-    GpuAllocation allocation;
+    uint32_t liveCount;
+    GpuAllocation gpuAllocation;
+    uint32_t gpuStride;
+    Bounds bounds;
     VisibilityList visible;    // per-view
 };
+
+class BatchAllocationPolicy {
+public:
+    virtual BatchGpuAllocation allocate(uint32_t graphicsArchetypeId, uint32_t capacity) = 0;
+    virtual uint32_t maxEntitiesPerBatch(uint32_t graphicsArchetypeId) const noexcept = 0;
+    virtual void release(GpuAllocation) = 0;
+};
+
+class InstanceStoreBatchAllocator final : public BatchAllocationPolicy {
+public:
+    InstanceStoreBatchAllocator(InstanceStore&, const GraphicsArchetypeRegistry&);
+};
 ```
+
+`BatchTable` 只依赖 `BatchAllocationPolicy`；`InstanceStoreBatchAllocator` 在 `ecs_gpu` 中把 batch 映射到持久 buffer。`RenderWorld::slotToBatch/slotInBatch` 保存 slot 到 batch 的映射。
 
 ### 6.4 `ecs_render/instance_store.h`
 
