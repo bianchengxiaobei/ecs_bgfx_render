@@ -1,0 +1,141 @@
+#include "ecs_asset/ecs_render_scene.h"
+
+#include "ecs/components.h"
+#include "ecs/world.h"
+#include "ecs_asset/scene_importer.h"
+#include "ecs_render/extraction.h"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <vector>
+
+using namespace hbg;
+using namespace hbg::ecs;
+using namespace hbg::ecs_asset;
+using namespace hbg::ecs_render;
+
+namespace {
+
+Mat4 translation(float x, float y, float z) {
+    Mat4 matrix = Mat4::identity();
+    matrix.values[12] = x;
+    matrix.values[13] = y;
+    matrix.values[14] = z;
+    return matrix;
+}
+
+asset::Mesh makeBridgeMesh(std::size_t submeshCount) {
+    asset::Mesh mesh;
+    mesh.name = "bridge_mesh";
+    mesh.vertices.resize(3);
+    mesh.indices = {0, 1, 2};
+    mesh.bounds.min = Vec3(-1.0f, -1.0f, -1.0f);
+    mesh.bounds.max = Vec3(1.0f, 1.0f, 1.0f);
+
+    if (submeshCount == 0) {
+        return mesh;
+    }
+    for (std::size_t index = 0; index < submeshCount; ++index) {
+        asset::SubMesh submesh;
+        submesh.indexCount = 3;
+        submesh.materialIndex = static_cast<std::uint32_t>(index);
+        submesh.bounds = mesh.bounds;
+        mesh.submeshes.push_back(submesh);
+    }
+    return mesh;
+}
+
+} // namespace
+
+TEST_CASE("EcsRenderSceneBridge converts render entities to a RenderScene") {
+    ecs::World world;
+    AssetRegistry assets;
+    render::RenderScene source;
+    source.images.push_back(asset::ImageAsset{});
+    source.materials.resize(2);
+    source.materials[0].name = "m0";
+    source.materials[1].name = "m1";
+    source.meshes.push_back(makeBridgeMesh(2));
+
+    render::RenderObject object;
+    object.name = "object";
+    object.meshIndex = 0;
+    object.world = translation(2.0f, 0.0f, 0.0f);
+    object.prevWorld = translation(1.0f, 0.0f, 0.0f);
+    source.objects.push_back(object);
+
+    render::Camera camera;
+    camera.world = translation(0.0f, 1.0f, 6.0f);
+    source.cameras.push_back(camera);
+    render::Light light;
+    light.type = render::LightType::Directional;
+    source.lights.push_back(light);
+
+    std::string error;
+    REQUIRE(importRenderScene(world, assets, source, SceneImportOptions{true}, nullptr, &error));
+
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets, &source, &error));
+    CHECK(error.empty());
+    CHECK(bridge.scene().cameras.size() == 1);
+    CHECK(bridge.scene().lights.size() == 1);
+    CHECK(bridge.scene().materials.size() == 2);
+
+    REQUIRE(bridge.sync(assets, renderWorld, &error));
+    CHECK(error.empty());
+    CHECK(bridge.scene().objects.size() == 2);
+    CHECK(bridge.scene().meshes.size() == 2);
+    CHECK(bridge.scene().bounds.valid());
+
+    std::vector<std::uint32_t> materials;
+    for (const render::RenderObject& renderObject : bridge.scene().objects) {
+        REQUIRE(renderObject.meshIndex < bridge.scene().meshes.size());
+        const asset::Mesh& mesh = bridge.scene().meshes[renderObject.meshIndex];
+        REQUIRE(mesh.submeshes.size() == 1);
+        materials.push_back(mesh.submeshes[0].materialIndex);
+        CHECK(mesh.indices.size() == 3);
+        CHECK(renderObject.world.values[12] == doctest::Approx(2.0f));
+        CHECK(renderObject.worldBounds.valid());
+    }
+    std::sort(materials.begin(), materials.end());
+    CHECK(materials[0] == 0);
+    CHECK(materials[1] == 1);
+}
+
+TEST_CASE("EcsRenderSceneBridge handles meshes without submeshes") {
+    ecs::World world;
+    AssetRegistry assets;
+    assets.addMesh("mesh", makeBridgeMesh(0));
+    assets.addMaterial("material", asset::Material{});
+
+    InstanceGroup group;
+    group.mesh = "mesh";
+    group.material = "material";
+    group.count = 1;
+    group.isStatic = true;
+
+    InstanceBlob blob;
+    blob.count = 1;
+    blob.transforms.push_back(translation(1.0f, 2.0f, 3.0f));
+
+    std::string error;
+    REQUIRE(importInstanceGroup(world, assets, group, blob, &error));
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets, nullptr, &error));
+    REQUIRE(bridge.sync(assets, renderWorld, &error));
+    REQUIRE(bridge.scene().objects.size() == 1);
+    const render::RenderObject& object = bridge.scene().objects[0];
+    REQUIRE(object.meshIndex < bridge.scene().meshes.size());
+    REQUIRE(bridge.scene().meshes[object.meshIndex].submeshes.size() == 1);
+    CHECK(bridge.scene().meshes[object.meshIndex].submeshes[0].materialIndex == 0);
+    CHECK(object.world.values[12] == doctest::Approx(1.0f));
+    CHECK(object.world.values[13] == doctest::Approx(2.0f));
+    CHECK(object.world.values[14] == doctest::Approx(3.0f));
+}

@@ -1,0 +1,101 @@
+#include "ecs_render/render_world.h"
+
+namespace hbg::ecs_render {
+
+void RenderWorld::reserve(std::size_t capacity) {
+    m_entities.reserve(capacity);
+    m_localToWorld.reserve(capacity);
+    m_previousLocalToWorld.reserve(capacity);
+    m_worldBounds.reserve(capacity);
+    m_materialMeshInfo.reserve(capacity);
+    m_filterSettings.reserve(capacity);
+    m_lodRanges.reserve(capacity);
+    m_lodMasks.reserve(capacity);
+    m_flags.reserve(capacity);
+    m_freeSlots.reserve(capacity);
+    m_slots.reserve(capacity);
+}
+
+void RenderWorld::clear() noexcept {
+    m_entities.clear();
+    m_localToWorld.clear();
+    m_previousLocalToWorld.clear();
+    m_worldBounds.clear();
+    m_materialMeshInfo.clear();
+    m_filterSettings.clear();
+    m_lodRanges.clear();
+    m_lodMasks.clear();
+    m_flags.clear();
+    m_freeSlots.clear();
+    m_slots.clear();
+    m_liveCount = 0;
+}
+
+void RenderWorld::pushSlot() {
+    m_entities.push_back(entt::null);
+    m_localToWorld.push_back(Mat4::identity());
+    m_previousLocalToWorld.push_back(Mat4::identity());
+    m_worldBounds.emplace_back();
+    m_materialMeshInfo.emplace_back();
+    m_filterSettings.emplace_back();
+    m_lodRanges.emplace_back();
+    m_lodMasks.push_back(0);
+    m_flags.push_back(0);
+}
+
+void RenderWorld::reserveSlot(std::uint32_t slot) {
+    if (slot >= m_entities.size()) {
+        const std::size_t newSize = static_cast<std::size_t>(slot) + 1;
+        m_entities.resize(newSize, entt::null);
+        m_localToWorld.resize(newSize, Mat4::identity());
+        m_previousLocalToWorld.resize(newSize, Mat4::identity());
+        m_worldBounds.resize(newSize);
+        m_materialMeshInfo.resize(newSize);
+        m_filterSettings.resize(newSize);
+        m_lodRanges.resize(newSize);
+        m_lodMasks.resize(newSize, 0);
+        m_flags.resize(newSize, 0);
+    }
+}
+
+std::uint32_t RenderWorld::add(entt::entity entity) {
+    if (const auto it = m_slots.find(entity); it != m_slots.end()) {
+        return it->second;
+    }
+
+    std::uint32_t slot = kInvalidSlot;
+    if (!m_freeSlots.empty()) {
+        slot = m_freeSlots.back();
+        m_freeSlots.pop_back();
+    } else {
+        slot = static_cast<std::uint32_t>(m_entities.size());
+        pushSlot();
+    }
+
+    reserveSlot(slot);
+    m_entities[slot] = entity;
+    m_slots.emplace(entity, slot);
+    ++m_liveCount;
+    return slot;
+}
+
+bool RenderWorld::remove(entt::entity entity) {
+    const auto it = m_slots.find(entity);
+    if (it == m_slots.end()) {
+        return false;
+    }
+
+    const std::uint32_t slot = it->second;
+    m_entities[slot] = entt::null;
+    m_slots.erase(it);
+    m_freeSlots.push_back(slot);
+    --m_liveCount;
+    return true;
+}
+
+std::uint32_t RenderWorld::find(entt::entity entity) const noexcept {
+    const auto it = m_slots.find(entity);
+    return it == m_slots.end() ? kInvalidSlot : it->second;
+}
+
+} // namespace hbg::ecs_render

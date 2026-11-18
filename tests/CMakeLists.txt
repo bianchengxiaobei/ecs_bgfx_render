@@ -1,0 +1,31 @@
+﻿add_executable(ecs_graphics_tests
+    test_main.cpp
+    ecs/test_world.cpp
+    ecs/test_components.cpp
+    ecs/test_systems.cpp
+    ecs_asset/test_asset_registry.cpp
+    ecs_asset/test_instance_blob.cpp
+    ecs_asset/test_ecs_render_scene.cpp
+    ecs_asset/test_gltf_import.cpp
+    ecs_asset/test_scene_importer.cpp
+    ecs_asset/test_sidecar.cpp
+    ecs_render/test_batch_table.cpp
+    ecs_render/test_gpu_allocator.cpp
+    ecs_render/test_render_world.cpp
+    ecs_render/test_extraction.cpp
+)
+
+target_link_libraries(ecs_graphics_tests PRIVATE ecs_core ecs_assets doctest::doctest)
+target_compile_definitions(ecs_graphics_tests PRIVATE ECS_GRAPHICS_PROJECT_ROOT="${CMAKE_SOURCE_DIR}")
+target_compile_features(ecs_graphics_tests PRIVATE cxx_std_20)
+
+if(MSVC)
+    target_compile_options(ecs_graphics_tests PRIVATE /W4 /permissive- /Zc:preprocessor)
+else()
+    target_compile_options(ecs_graphics_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_test(NAME ecs_graphics_tests COMMAND ecs_graphics_tests)
+
+
+

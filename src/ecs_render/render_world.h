@@ -1,0 +1,80 @@
+#pragma once
+
+#include "core/bounds.h"
+#include "core/math.h"
+#include "ecs/components.h"
+
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include <entt/entt.hpp>
+
+namespace hbg::ecs_render {
+
+enum class RenderEntityFlag : std::uint32_t {
+    None = 0,
+    Static = 1u << 0,
+    Motion = 1u << 1,
+    DepthSorted = 1u << 2,
+    Disabled = 1u << 3,
+};
+
+class RenderWorld {
+public:
+    static constexpr std::uint32_t kInvalidSlot = UINT32_MAX;
+
+    void reserve(std::size_t capacity);
+    void clear() noexcept;
+
+    std::uint32_t add(entt::entity entity);
+    bool remove(entt::entity entity);
+    std::uint32_t find(entt::entity entity) const noexcept;
+
+    bool validSlot(std::uint32_t slot) const noexcept {
+        return slot < m_entities.size() && m_entities[slot] != entt::null;
+    }
+
+    entt::entity entity(std::uint32_t slot) const { return m_entities[slot]; }
+
+    std::size_t slotCount() const noexcept { return m_entities.size(); }
+    std::size_t liveCount() const noexcept { return m_liveCount; }
+    bool empty() const noexcept { return m_liveCount == 0; }
+
+    std::span<const entt::entity> entities() const noexcept { return m_entities; }
+    std::span<Mat4> localToWorld() noexcept { return m_localToWorld; }
+    std::span<const Mat4> localToWorld() const noexcept { return m_localToWorld; }
+    std::span<Mat4> previousLocalToWorld() noexcept { return m_previousLocalToWorld; }
+    std::span<const Mat4> previousLocalToWorld() const noexcept { return m_previousLocalToWorld; }
+    std::span<Bounds> worldBounds() noexcept { return m_worldBounds; }
+    std::span<const Bounds> worldBounds() const noexcept { return m_worldBounds; }
+    std::span<ecs::MaterialMeshInfo> materialMeshInfo() noexcept { return m_materialMeshInfo; }
+    std::span<const ecs::MaterialMeshInfo> materialMeshInfo() const noexcept { return m_materialMeshInfo; }
+    std::span<ecs::RenderFilterSettings> filterSettings() noexcept { return m_filterSettings; }
+    std::span<const ecs::RenderFilterSettings> filterSettings() const noexcept { return m_filterSettings; }
+    std::span<ecs::LODRange> lodRanges() noexcept { return m_lodRanges; }
+    std::span<const ecs::LODRange> lodRanges() const noexcept { return m_lodRanges; }
+    std::span<std::uint16_t> lodMasks() noexcept { return m_lodMasks; }
+    std::span<const std::uint16_t> lodMasks() const noexcept { return m_lodMasks; }
+    std::span<std::uint32_t> flags() noexcept { return m_flags; }
+    std::span<const std::uint32_t> flags() const noexcept { return m_flags; }
+
+private:
+    void pushSlot();
+    void reserveSlot(std::uint32_t slot);
+
+    std::vector<entt::entity> m_entities;
+    std::vector<Mat4> m_localToWorld;
+    std::vector<Mat4> m_previousLocalToWorld;
+    std::vector<Bounds> m_worldBounds;
+    std::vector<ecs::MaterialMeshInfo> m_materialMeshInfo;
+    std::vector<ecs::RenderFilterSettings> m_filterSettings;
+    std::vector<ecs::LODRange> m_lodRanges;
+    std::vector<std::uint16_t> m_lodMasks;
+    std::vector<std::uint32_t> m_flags;
+    std::vector<std::uint32_t> m_freeSlots;
+    entt::dense_map<entt::entity, std::uint32_t> m_slots;
+    std::size_t m_liveCount = 0;
+};
+
+} // namespace hbg::ecs_render

@@ -1,0 +1,200 @@
+﻿# 12 测试与性能基准
+
+## 0. M0 基线（已完成）
+
+来源：`renderer/`（hdrp-bgfx `5e74621` + 工作区未提交改动），新项目 `vs2022-local` Debug。
+
+| 项 | 结果 |
+|---|---|
+| Debug `ctest --preset vs2022-local-debug` | **3/3 passed** |
+| RelWithDebInfo `ctest --preset vs2022-local-relwithdebinfo` | **3/3 passed** |
+| `hbg_tests` | **232 cases / 29,317 assertions** |
+| `hbg_idl_check` | pass |
+| `ecs_graphics_tests` | **51 cases / 620 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、GpuAllocator） |
+| D3D11 `--gfx-test` | exit 0，`draw=2 compute=1 textures=5 triangles=24` |
+| Vulkan `--gfx-test` | exit 0，同上 |
+| D3D11/Vulkan `--render-test`（BoxTextured） | 两张 1280×720 截图 **0 diff**（Debug + RelWithDebInfo） |
+| Shader seed | `518 variants, 0 compiled, 518 cached, 0 failed` |
+| 基线 diff | 55 modified / 7 untracked；`renderer/baseline/git-diff.patch` |
+
+已知限制：DXBC `forward.fs -O 3` 单变体约 8 分钟；M0 用 `renderer/shaders/build` 预生成二进制并关闭 `HBG_BUILD_SHADERS`。修复缺失变体属于 M11.0 / shader 工具任务，不在每次 C++ 构建里触发。
+
+## 0.1 M1 当前基准（2026-11-18）
+
+`tools/bench_static_scene.cpp`，1,000,000 个静态实例，1M slot 无泄漏：
+
+| 项 | Debug | RelWithDebInfo |
+|---|---|---|
+| 实体导入（entt + 5 组件 + StaticTag） | 13,863 ms | **725–758 ms** |
+| 全量提取到 RenderWorld | 21,141 ms | **854–978 ms** |
+| 结果 | 1,000,000 entities / slots / live | 1,000,000 entities / slots / live |
+
+说明：当前基准只覆盖 CPU 侧实体创建与提取，不包含 DrawList/DrawCommand/GPU 上传；后者在 M2 之后接入。
+
+M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，1280×720）：
+
+| 项 | D3D11 | Vulkan |
+|---|---|---|
+| ECS→RenderScene 路径 | exit 0，`draws=34`，`opaque=3` | exit 0，`draws=34`，`opaque=3` |
+| 与直接 `RenderScene` 参考路径截图 | **byte_diff=0** | **byte_diff=0** |
+
+说明：这是 bridge 正确性验证，不是 1M 渲染验证；1M 绘制进入 M2 的批处理/实例化路径。
+
+## 0.2 M2 批处理基础（2026-11-18）
+
+`src/ecs_render/batch_key.h`、`batch_table.*`、`graphics_archetype.*` 已实现并通过单元测试：
+
+- 同 key 超过 `maxEntitiesPerBatch` 自动拆批；释放的 slot 复用；空批按 grace frames 延迟 GC。
+- 逻辑 instance range 使用 best-fit 分配，GC 后相邻区间合并复用。
+- `GraphicsArchetype` 按属性排序生成稳定 `layoutId`，registry 去重；容量由 fixed/property 字节计算。
+- `GpuAllocator` 已移植 `HeapAllocator` 的 SizeBin best-fit/coalesce/endpoint 逻辑；10 个 allocator 测试（含 200 次随机分配/释放 fuzz）通过。
+
+## 1. 测试分层
+
+### 1.1 单元测试（doctest）
+
+| 测试 | 内容 | 参考 |
+|---|---|---|
+| `test_render_world` | slot 分配/回收/迁移；1M 预分配；无泄漏 | `docs/03` |
+| `test_dirty_tracker` | 位图、区间合并、静态实体零提取 | `docs/03` |
+| `test_batch_table` | BatchKey 去重、容量拆分、slot 复用、GC、instance range 合并、bounds | `docs/04` |
+| `test_gpu_allocator` | best-fit、对齐、释放/coalesce、Resize/增长、sub-block、double release、随机 fuzz、validate | `$EG/.../HeapAllocator.cs` |
+| `test_upload` | 脏区间合并、帧在飞、buffer 增长 | `docs/04` |
+| `test_instance_layout` | 属性 offset、attribute 顺序、纹理 fallback | `docs/06` |
+| `test_culling` | 视锥、LOD、split、receiver planes、可见位图 | `$EG/.../EntitiesGraphicsCulling.cs` |
+| `test_frustum_planes` | Intersect2/NoPartial 与参考实现一致 | `$EG/.../FrustumPlanes.cs` |
+| `test_draw_command` | bin/排序/命令/range 生成、4096/512 限制 | `$EG/.../DrawCommandGeneration.cs` |
+| `test_asset_pipeline` | glTF/sidecar/ecsinst 解析、错误处理 | `docs/07` |
+| `test_deformation` | buffer 分配/索引/双缓冲/权重 | `docs/08` |
+| `test_lightmap_probe` | 索引/ST/SH 插值 | `docs/09` |
+| `test_picking` | entity ID 编码/读回 | `docs/09` |
+
+### 1.2 黄金截图（golden）
+
+场景：
+
+| 场景 | 内容 |
+|---|---|
+| `m_ecs_static_1m` | 1M 静态实例、同材质/多材质、主相机 + 4 级联 |
+| `m_ecs_dynamic_10k` | 10k 动态 + 990k 静态；运动矢量、prevWorld |
+| `m_ecs_lod` | LOD 组、距离切换、grace、force low LOD |
+| `m_ecs_props` | 逐实例颜色/自发光/裁剪/金属度/光滑度 |
+| `m_ecs_shadow` | 方向光 + point/spot、alpha clip、cascade |
+| `m_ecs_skin` | glTF skin、dense 4 bone |
+| `m_ecs_morph` | BlendShape 目标/权重 |
+| `m_ecs_lightmap` | 预烘焙 lightmap + shadowmask |
+| `m_ecs_probe` | SH 探针（custom/blend） |
+| `m_ecs_occlusion` | 大量遮挡/被遮挡实例 |
+| `m_ecs_picking` | 选中/轮廓/Inspector |
+
+验收：
+
+- D3D11/Vulkan 截图 PSNR/像素 diff 在阈值内；
+- 同一后端重复渲染一致（确定性）；
+- 与 hdrp-bgfx 旧 `RenderScene` 路径对比（同几何/材质）差异可解释。
+
+### 1.3 性能基准（必测）
+
+| 指标 | 目标 |
+|---|---|
+| 1M 总量 / 100k 可见 / 主相机 + 4 级联 | 1080p60 |
+| CPU 阶段 | extraction/culling/sort/upload/drawSubmit 分解 |
+| GPU | frame time、pass 时间（若 timer 可用） |
+| 内存 | CPU RSS、VRAM、GPU buffer 使用 |
+| Draw | draw call、DrawCommand、DrawRange、实例数 |
+| 上传 | 每帧字节、区间数 |
+| 缓存 | 静态场景每帧上传≈0、LOD 未变时重算≈0 |
+
+命令（计划）：
+
+```powershell
+.\build\vs2022\RelWithDebInfo\ecs_graphics.exe `
+  --backend=d3d11 `
+  --ecs-scene=assets\m_ecs_static_1m.ecs.json `
+  --ecs-bench --frames=300 --width=1920 --height=1080
+```
+
+输出 CSV/JSON：`--ecs-stats=out.csv`。
+
+### 1.4 压力/稳定性
+
+- 1M 实体生成/销毁 10 次：无泄漏、无崩溃。
+- GPU buffer 增长到 1GiB：正确复制/更新 handle。
+- 结构性变更每帧（生成/销毁 10k）：不崩溃、最终一致。
+- 多相机/多 view（主相机 + 4 级联 + 4 probe）：性能可接受。
+- 设备丢失/最小化：不要求（第一年）。
+
+## 2. 测试工具
+
+- 复用 hdrp-bgfx：
+  - `ctest` / doctest
+  - `tools/idl_gen.py --check`
+  - `tools/shader_build.py`
+  - `--render-test`、`--screenshot`、`--gfx-test`
+- 新增：
+  - `--ecs-bench`：固定相机轨迹/固定帧数，输出统计。
+  - `--ecs-stats`：CSV。
+  - `tests/golden` 脚本：调用 exe 截图 + 比较。
+- 截图比较：
+  - 优先像素 diff + PSNR；允许阈值按 pass 配置。
+  - 基线图片存入 `tests/golden/baseline/<backend>/`。
+
+## 3. CI 流程（本地/远程）
+
+```text
+1. configure + build (Debug / RelWithDebInfo)
+2. ctest（单元）
+3. idl check
+4. shader build（D3D11 + Vulkan）
+5. gfx-test
+6. 旧 RenderScene 回归截图
+7. ECS 黄金截图（子集）
+8. 1M 性能基准（至少一个后端）
+9. 输出报告（失败用例、diff、性能）
+```
+
+第一年单人可在本地脚本执行；CI 可选。
+
+## 4. Gate 对应的测试
+
+| Gate | 必测 |
+|---|---|
+| A | 1M 静态/100k 可见/1080p60；持久 buffer；无全量拷贝 |
+| A2 | 10k 动态 + 990k 静态；全 pass 实例化 |
+| B | 1M + 4 级联；共享可见列表；CPU 预算 |
+| B2 | 逐实例属性全 pass 正确 |
+| C | T0 功能矩阵；统计/调试 |
+| D | 蒙皮/BlendShape |
+| E | Lightmap/SH |
+| F | Hi-Z/拾取/Inspector |
+| G | 功能矩阵 ≥90%；1M 稳定；CI 回归 |
+
+## 5. 参考测试
+
+- hdrp-bgfx 现有 `tests/`（doctest，231+ cases；`hbg_tests`）。
+- hdrp-bgfx 的截图/PSNR 对比流程（`--render-test`/`--screenshot`）。
+- Entities Graphics 的测试思路（但 C# 测试不能直接复用）：
+  - `$EG/Unity.Entities.Graphics.Tests/FrustumPlanesTests.cs`
+  - `HeapAllocatorTests.cs`
+  - `SparseUploaderTests.cs`
+
+## 6. 验收
+
+- 所有单元测试通过；新增测试覆盖核心模块。
+- 黄金截图在阈值内；旧 renderer 场景无回归。
+- 1M 场景性能达到 Gate 目标；统计可复现。
+- 失败时有明确日志/截图/diff，便于定位。
+
+
+
+
+
+
+
+
+
+
+
+
+
+

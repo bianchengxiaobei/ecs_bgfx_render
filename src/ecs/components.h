@@ -1,0 +1,190 @@
+#pragma once
+
+#include "core/bounds.h"
+#include "core/math.h"
+
+#include <cstdint>
+
+#include <entt/entt.hpp>
+
+namespace hbg::ecs {
+
+struct LocalToWorld {
+    Mat4 value = Mat4::identity();
+};
+
+struct PreviousLocalToWorld {
+    Mat4 value = Mat4::identity();
+};
+
+struct RenderBounds {
+    Bounds value{};
+};
+
+struct WorldRenderBounds {
+    Bounds value{};
+};
+
+struct MaterialMeshInfo {
+    std::int32_t material = -1;
+    std::int32_t mesh = -1;
+    std::int8_t submesh = 0;
+
+    static constexpr std::int32_t arrayIndexToStaticIndex(std::int32_t index) {
+        return index < 0 ? index : -index - 1;
+    }
+
+    static constexpr std::int32_t staticIndexToArrayIndex(std::int32_t staticIndex) {
+        return staticIndex < 0 ? -staticIndex - 1 : -1;
+    }
+
+    static constexpr MaterialMeshInfo fromArrayIndices(std::int32_t materialIndex,
+                                                       std::int32_t meshIndex,
+                                                       std::int8_t submeshIndex = 0) {
+        return MaterialMeshInfo{arrayIndexToStaticIndex(materialIndex),
+                                arrayIndexToStaticIndex(meshIndex),
+                                submeshIndex};
+    }
+
+    std::int32_t materialArrayIndex() const { return staticIndexToArrayIndex(material); }
+    std::int32_t meshArrayIndex() const { return staticIndexToArrayIndex(mesh); }
+};
+
+enum class MotionVectorGenerationMode : std::int32_t {
+    Camera = 0,
+    Object = 1,
+    ForceNoMotion = 2,
+};
+
+enum class ShadowCastingMode : std::int32_t {
+    Off = 0,
+    On = 1,
+    TwoSided = 2,
+    ShadowsOnly = 3,
+};
+
+struct RenderFilterSettings {
+    std::int32_t layer = 0;
+    std::uint32_t renderingLayerMask = 0xffffffffu;
+    MotionVectorGenerationMode motionMode = MotionVectorGenerationMode::Object;
+    ShadowCastingMode shadowCastingMode = ShadowCastingMode::On;
+    bool receiveShadows = true;
+    bool staticShadowCaster = false;
+
+    bool isInMotionPass() const { return motionMode != MotionVectorGenerationMode::Camera; }
+};
+
+struct MeshLODGroupComponent {
+    entt::entity parentGroup = entt::null;
+    std::int32_t parentMask = 0;
+    Vec4 lodDistances0{};
+    Vec4 lodDistances1{};
+    Vec3 localReferencePoint{};
+};
+
+struct LODGroupWorldReferencePoint {
+    Vec3 value{};
+};
+
+struct MeshLODComponent {
+    entt::entity group = entt::null;
+    entt::entity parentGroup = entt::null;
+    std::int32_t lodMask = 0;
+};
+
+struct LODRange {
+    float minDist = 0.0f;
+    float maxDist = 0.0f;
+};
+
+struct RootLODRange {
+    LODRange lod{};
+};
+
+struct LODWorldReferencePoint {
+    Vec3 value{};
+};
+
+struct RootLODWorldReferencePoint {
+    Vec3 value{};
+};
+
+struct EntitiesGraphicsBatchPartition {
+    std::uint64_t partitionValue = 0;
+};
+
+struct Hash128 {
+    std::uint64_t high = 0;
+    std::uint64_t low = 0;
+};
+
+struct FrozenRenderSceneTag {
+    Hash128 sceneGuid{};
+    std::int32_t sectionIndex = 0;
+    std::int32_t hasStreamedLOD = 0;
+};
+
+struct BuiltinMaterialPropertyUnity_MatrixPreviousM {
+    Mat4 value = Mat4::identity();
+};
+
+struct DeformedEntity {
+    entt::entity value = entt::null;
+};
+
+struct DeformedMeshIndex {
+    std::uint32_t value = 0;
+};
+
+struct SkinMatrixBufferIndex {
+    std::int32_t value = 0;
+};
+
+struct BlendWeightBufferIndex {
+    std::int32_t value = 0;
+};
+
+struct BoneWeight {
+    float weight = 0.0f;
+    std::uint32_t index = 0;
+};
+
+struct MaterialColor {
+    Vec4 value{};
+};
+
+struct HDRPMaterialPropertyBaseColor {
+    Vec4 value{};
+};
+
+struct HDRPMaterialPropertyEmissiveColor {
+    Vec3 value{};
+};
+
+struct HDRPMaterialPropertyAlphaCutoff {
+    float value = 0.0f;
+};
+
+struct HDRPMaterialPropertyMetallic {
+    float value = 0.0f;
+};
+
+struct HDRPMaterialPropertySmoothness {
+    float value = 0.0f;
+};
+
+struct DisableRendering {};
+struct DepthSortedTag {};
+struct MotionVectorsTag {};
+struct WorldToLocalTag {};
+struct PerInstanceCullingTag {};
+struct StaticTag {};
+
+struct DontUpdateWorldRenderBoundsTag {};
+struct DontUpdateLODRangeTag {};
+struct DontUpdateLODWorldReferencePointTag {};
+struct DontUpdateLODGroupWorldReferencePointTag {};
+struct DontUpdateRootLODWorldReferencePointTag {};
+struct DontUpdateBuiltinMaterialPropertyUnity_MatrixPreviousMTag {};
+
+} // namespace hbg::ecs

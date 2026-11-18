@@ -1,0 +1,245 @@
+﻿#include "app/backend.h"
+#include "app/window.h"
+#include "core/log.h"
+#include "core/math.h"
+#include "ecs/world.h"
+#include "ecs_asset/asset_registry.h"
+#include "ecs_asset/ecs_render_scene.h"
+#include "ecs_asset/instance_blob.h"
+#include "ecs_asset/scene_importer.h"
+#include "ecs_render/extraction.h"
+#include "gfx/device.h"
+#include "render/passes/forward_renderer.h"
+
+#include <bgfx/bgfx.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+namespace {
+
+hbg::asset::Mesh makeCubeMesh() {
+    hbg::asset::Mesh mesh;
+    mesh.name = "cube";
+    mesh.vertices.resize(8);
+    mesh.vertices[0].position = hbg::Vec3(-0.5f, -0.5f, -0.5f);
+    mesh.vertices[1].position = hbg::Vec3(0.5f, -0.5f, -0.5f);
+    mesh.vertices[2].position = hbg::Vec3(0.5f, 0.5f, -0.5f);
+    mesh.vertices[3].position = hbg::Vec3(-0.5f, 0.5f, -0.5f);
+    mesh.vertices[4].position = hbg::Vec3(-0.5f, -0.5f, 0.5f);
+    mesh.vertices[5].position = hbg::Vec3(0.5f, -0.5f, 0.5f);
+    mesh.vertices[6].position = hbg::Vec3(0.5f, 0.5f, 0.5f);
+    mesh.vertices[7].position = hbg::Vec3(-0.5f, 0.5f, 0.5f);
+    mesh.indices = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1,
+                    3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2};
+    mesh.bounds.min = hbg::Vec3(-0.5f, -0.5f, -0.5f);
+    mesh.bounds.max = hbg::Vec3(0.5f, 0.5f, 0.5f);
+
+    hbg::asset::SubMesh submesh;
+    submesh.indexCount = static_cast<std::uint32_t>(mesh.indices.size());
+    submesh.bounds = mesh.bounds;
+    mesh.submeshes.push_back(submesh);
+    return mesh;
+}
+
+hbg::Mat4 translation(float x, float y, float z) {
+    hbg::Mat4 matrix = hbg::Mat4::identity();
+    matrix.values[12] = x;
+    matrix.values[13] = y;
+    matrix.values[14] = z;
+    return matrix;
+}
+
+hbg::render::Camera makeCamera(std::uint16_t width, std::uint16_t height) {
+    hbg::render::Camera camera;
+    camera.world = hbg::inverse(hbg::lookAtRH(hbg::Vec3(0.0f, 1.5f, 6.0f), hbg::Vec3(0.0f, 0.0f, 0.0f),
+                                             hbg::Vec3(0.0f, 1.0f, 0.0f)));
+    camera.yfov = 1.0f;
+    camera.aspect = static_cast<float>(width) / static_cast<float>(height);
+    camera.nearClip = 0.1f;
+    camera.farClip = 100.0f;
+    return camera;
+}
+
+hbg::render::Light makeLight() {
+    hbg::render::Light light;
+    light.name = "sun";
+    light.type = hbg::render::LightType::Directional;
+    light.color = hbg::Vec3(1.0f, 0.95f, 0.9f);
+    light.intensity = 4.0f;
+    light.world = hbg::Mat4::identity();
+    return light;
+}
+
+hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry& assets,
+                                           const std::vector<hbg::Mat4>& transforms,
+                                           const hbg::render::RenderScene& templateScene) {
+    hbg::render::RenderScene scene;
+    scene.sourcePath = "reference";
+    scene.cameras = templateScene.cameras;
+    scene.lights = templateScene.lights;
+
+    for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(assets.imageCount()); ++index) {
+        scene.images.push_back(assets.image(hbg::ecs_asset::TextureHandle{index}));
+    }
+    for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(assets.materialCount()); ++index) {
+        scene.materials.push_back(assets.material(hbg::ecs_asset::MaterialHandle{index}));
+    }
+    for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(assets.meshCount()); ++index) {
+        scene.meshes.push_back(assets.mesh(hbg::ecs_asset::MeshHandle{index}));
+    }
+
+    const hbg::asset::Mesh& mesh = scene.meshes.front();
+    for (const hbg::Mat4& transform : transforms) {
+        hbg::render::RenderObject object;
+        object.meshIndex = 0;
+        object.world = transform;
+        object.prevWorld = transform;
+        object.worldBounds = hbg::transformBounds(transform, mesh.bounds);
+        scene.objects.push_back(object);
+    }
+    scene.recomputeBounds();
+    return scene;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    hbg::log::init();
+
+    std::uint16_t width = 1280;
+    std::uint16_t height = 720;
+    std::uint32_t frames = 3;
+    std::string mode = "ecs";
+    std::string screenshot;
+    bgfx::RendererType::Enum backend = bgfx::RendererType::Direct3D11;
+
+    for (int index = 1; index < argc; ++index) {
+        const std::string argument = argv[index];
+        if (argument == "--mode=reference") {
+            mode = "reference";
+        } else if (argument == "--mode=ecs") {
+            mode = "ecs";
+        } else if (argument.rfind("--frames=", 0) == 0) {
+            frames = static_cast<std::uint32_t>(std::strtoul(argument.c_str() + 9, nullptr, 10));
+        } else if (argument.rfind("--screenshot=", 0) == 0) {
+            screenshot = argument.substr(13);
+        } else if (argument.rfind("--backend=", 0) == 0) {
+            const auto parsed = hbg::parseBackend(argument.substr(10));
+            if (!parsed.has_value()) {
+                std::fprintf(stderr, "unknown backend: %s\n", argument.c_str() + 10);
+                return 2;
+            }
+            backend = *parsed;
+        } else {
+            std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
+                                 "[--frames=N] [--screenshot=path]\n",
+                         argv[0]);
+            return 2;
+        }
+    }
+
+    hbg::ecs::World world;
+    hbg::ecs_asset::AssetRegistry assets;
+    const hbg::ecs_asset::MeshHandle meshHandle = assets.addMesh("cube", makeCubeMesh());
+    const hbg::ecs_asset::MaterialHandle materialHandle =
+        assets.addMaterial("default", hbg::asset::Material{});
+
+    hbg::ecs_asset::InstanceGroup group;
+    group.mesh = assets.meshName(meshHandle);
+    group.material = assets.materialName(materialHandle);
+    group.count = 3;
+    group.isStatic = true;
+
+    hbg::ecs_asset::InstanceBlob blob;
+    blob.count = 3;
+    blob.transforms = {translation(-1.5f, 0.0f, 0.0f), translation(0.0f, 0.0f, 0.0f),
+                       translation(1.5f, 0.0f, 0.0f)};
+
+    std::string error;
+    if (!hbg::ecs_asset::importInstanceGroup(world, assets, group, blob, &error)) {
+        std::fprintf(stderr, "ecs import failed: %s\n", error.c_str());
+        return 1;
+    }
+
+    hbg::ecs_render::RenderWorld renderWorld;
+    hbg::ecs_render::extractAll(world.registry(), renderWorld);
+
+    hbg::render::RenderScene templateScene;
+    templateScene.cameras.push_back(makeCamera(width, height));
+    templateScene.lights.push_back(makeLight());
+
+    hbg::ecs_asset::EcsRenderSceneBridge bridge;
+    if (!bridge.init(assets, &templateScene, &error) || !bridge.sync(assets, renderWorld, &error)) {
+        std::fprintf(stderr, "ecs bridge failed: %s\n", error.c_str());
+        return 1;
+    }
+
+    hbg::render::RenderScene reference;
+    if (mode == "reference") {
+        reference = makeReferenceScene(assets, blob.transforms, templateScene);
+    }
+    hbg::render::RenderScene& scene = mode == "reference" ? reference : bridge.scene();
+
+    hbg::Window window;
+    hbg::WindowDesc windowDesc;
+    windowDesc.width = width;
+    windowDesc.height = height;
+    windowDesc.title = "ecs render smoke";
+    windowDesc.resizable = false;
+    if (!window.init(windowDesc)) {
+        std::fprintf(stderr, "window initialization failed\n");
+        return 1;
+    }
+
+    hbg::gfx::Device device;
+    hbg::gfx::DeviceDesc deviceDesc;
+    deviceDesc.backend = backend;
+    deviceDesc.nativeWindow = window.nativeHandle();
+    deviceDesc.width = width;
+    deviceDesc.height = height;
+    deviceDesc.vsync = false;
+    if (!device.init(deviceDesc)) {
+        std::fprintf(stderr, "device initialization failed\n");
+        window.shutdown();
+        return 1;
+    }
+
+    hbg::render::ForwardRenderer renderer;
+    if (!renderer.init(device.resources(), scene, width, height)) {
+        std::fprintf(stderr, "forward renderer initialization failed\n");
+        renderer.shutdown(device.resources());
+        device.shutdown();
+        window.shutdown();
+        return 1;
+    }
+    renderer.setSettings(hbg::render::PipelineSettings::defaults(),
+                         hbg::render::FrameSettings::defaults(hbg::render::FrameSettingsRenderType::Camera));
+    renderer.setShadowsEnabled(false);
+    renderer.setDebugDisplayMode(hbg::render::DebugDisplayMode::None);
+
+    for (std::uint32_t frame = 0; frame < frames; ++frame) {
+        renderer.render(scene, width, height, static_cast<float>(frame) / 60.0f);
+        if (frame + 1 == frames && !screenshot.empty()) {
+            bgfx::requestScreenShot(BGFX_INVALID_HANDLE, screenshot.c_str());
+        }
+        bgfx::frame();
+        device.resources().endFrame();
+    }
+
+    const hbg::render::ForwardRenderer::FrameDiagnostics diagnostics = renderer.frameDiagnostics();
+    const bgfx::Stats* stats = bgfx::getStats();
+    const std::uint32_t drawCalls = stats != nullptr ? stats->numDraw : 0;
+    std::printf("mode=%s objects=%zu meshes=%zu materials=%zu draws=%u passes=%u\n", mode.c_str(),
+                scene.objects.size(), scene.meshes.size(), scene.materials.size(), drawCalls,
+                diagnostics.passCount);
+
+    renderer.shutdown(device.resources());
+    device.shutdown();
+    window.shutdown();
+    return 0;
+}
+
+

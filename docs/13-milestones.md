@@ -1,0 +1,377 @@
+﻿# 13 里程碑与任务清单
+
+> 使用方法：按月份顺序执行；每完成一项勾选。每项都带代码引用；未引用代码的任务视为未准备好。
+> Gate 未通过不得进入下个月（可并行准备下一月的纯设计/测试，但不得合入主路径）。
+
+---
+
+## M0：项目建立与基线（3–5 天）
+
+**目标**：新项目能构建、能运行 hdrp-bgfx 原场景、能跑原测试；记录基线。
+
+- [x] 创建 `E:\Learn\ecs-graphics` 项目目录（文档 + 代码骨架）。
+- [x] 将 `E:\Learn\hdrp-bgfx` 复制为 `renderer/`；写入 `renderer/BASELINE.md`：
+  - commit `5e74621fb6bbfa5ad56fd1785569a192a85dfad6`
+  - 工作区 55 modified / 7 untracked；完整 patch 在 `renderer/baseline/git-diff.patch`
+  - 参考：`docs/11-hdrp-bgfx-changes.md` §1
+- [x] 顶层 `CMakeLists.txt`：`add_subdirectory(renderer)` + `src/` + `tests/`；`hbg` 可构建。
+- [x] `cmake/Dependencies.cmake` 增加 entt：`ECS_GRAPHICS_ENTT_DIR=E:\Learn\entt`，否则 FetchContent 3.13.0。
+- [x] Debug 构建：`cmake --preset vs2022-local`、`cmake --build --preset vs2022-local-debug`。
+- [x] 运行 `ctest --preset vs2022-local-debug`：3/3 通过（`hbg_tests` 232 cases / 29,317 assertions、`hbg_idl_check`、`ecs_graphics_tests`）。
+- [x] D3D11/Vulkan `--gfx-test` 通过；BoxTextured `--render-test` 通过且两后端截图 0 diff。
+- [x] 建立 `src/ecs/world.*`、`src/ecs_render/render_world.*` + `ecs_graphics_tests` target。
+- [x] 写 `docs/11-hdrp-bgfx-changes.md` §1.1（`HBG_ROOT_DIR`、`HBG_BUILD_SHADERS`、tests root）。
+
+**验收结果**：原 hdrp-bgfx 测试/渲染在新项目内可复现；entt 可用；目录结构确定。
+**M0 备注**：
+- 本机不使用 `HBG_BUILD_SHADERS=ON` 作为默认构建：DXBC `forward.fs -O 3` 单变体约 8 分钟，使用基线 `renderer/shaders/build`。
+- `renderer/BASELINE.md` 记录基线 232/29,317（上游 README 写 231/29,299，以实际工作区为准）。
+- `vs2022` 为联网 FetchContent 路径；`vs2022-local` 为本机缓存依赖路径。
+
+---
+
+## M1：ECS 数据模型 + 场景导入 + 1M 静态（第 1 个月）
+
+**目标**：1M 实例可从 sidecar 加载成 entt 实体，生成 RenderWorld；先走旧渲染路径验证数据。
+
+> 当前进度（2026-11-18）：数据模型第一片已完成——核心组件、World、SoA RenderWorld、bounds/LOD/motion 系统、全量 extraction、AssetRegistry、sidecar、ecsinst、对应测试。剩余：glTF importer、旧 RenderScene 桥、1M 静态场景。
+
+### 任务
+
+- [x] `src/ecs/world.h/.cpp`：entt registry 封装、create/destroy/clear/size（系统调度/dirty helper 留到 M2）。
+  - 参考：`$EG/Unity.Entities.Graphics/EntitiesGraphicsSystem.cs:614-1016`（系统生命周期/查询）
+  - 参考：`docs/03-ecs-data-model.md` §1–4
+- [x] `src/ecs/components.h`：核心 POD 组件（LocalToWorld/RenderBounds/WorldRenderBounds/MaterialMeshInfo/RenderFilterSettings/LOD/变形/光照/tag）已落；材质属性组件在 M5 补全。
+  - 参考：`$EG/.../RenderMeshArray.cs:22-135`、`RenderFilterSettings.cs:14-141`、`MeshLODComponent.cs`、`Deformations/Components/*`
+- [x] `src/ecs_asset/asset_registry.*`：mesh/material/texture 句柄与名称查找；glTF 资产表导入与 texture 索引重映射已接入。
+  - 参考：`$EG/.../RenderMeshArray.cs:137-465`；`$HBG/src/render/material/material_system.cpp:82-188`
+- [x] `src/ecs_asset/sidecar.*` + `instance_blob.*`：解析 `ecs` 节点（instanceGroups/lodGroups/filter）与 `ECSI` 二进制（count/stride/flags/prev）。
+  - 参考：`$HBG/src/asset/scene_loader.cpp:1124-1290`；`docs/07-asset-pipeline.md` §3
+- [x] `src/ecs_asset/scene_importer.*`：glTF `RenderScene`/sidecar instanceGroup + `.ecsinst` → entt 实体/资产；按 submesh 创建实体并设置 bounds/filter/motion/tag。
+  - 参考：`$HBG/src/asset/gltf_loader.cpp:459-526`
+  - 参考：`$EG/.../MeshRendererBaking.cs:20-155`、`RenderMeshUtility.cs:136-241`
+- [x] `src/ecs_render/render_world.*`：SoA 数组、slot 分配/free-list、预分配、与 `entt::entity` 的 O(1) 映射。
+  - 参考：`docs/03` §3
+- [x] `src/ecs/systems/bounds.*`：WorldRenderBounds/RenderBounds 更新（`transformBounds`）。
+  - 参考：`$EG/.../RenderBoundsUpdateSystem.cs:17-215`
+- [x] `src/ecs/systems/lod.*`：LODRange/GroupWorldReferencePoint（LOD 选择/grace 在 M4）。
+  - 参考：`$EG/.../LODRequirementsUpdateSystem.cs:16-102, 184-410`
+- [x] `src/ecs_render/extraction.*`：全量提取到 RenderWorld（脏增量在 M2）；stale slot 清理。
+  - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:63-219`（理解提取内容）
+- [x] 临时“ECS → RenderScene”桥：`src/ecs_asset/ecs_render_scene.*` 把 RenderWorld 写回 `RenderScene.objects`；按 `(mesh, material, submesh)` 生成单 submesh view，旧 ForwardRenderer 可直接渲染。
+  - 参考：`$HBG/src/render/scene/render_object.h:11-21`、`forward_renderer.cpp:2808-2880`、`draw_list.cpp:59-150`
+- [x] 单元测试：World、组件大小/index、LODRange、bounds/motion、RenderWorld slot、extraction、AssetRegistry、sidecar、ecsinst、glTF 资产/实体导入、ECS→RenderScene 桥（51 cases / 620 assertions，含 M2 batch/archetype/allocator 测试）。
+- [x] 1M 静态实例导入/提取基准：`tools/bench_static_scene.cpp`，RelWithDebInfo import **725–758 ms** / extraction **854–978 ms**；Debug 13.9 s / 21.1 s。
+- [x] 旧 ForwardRenderer 小场景渲染 smoke：`tools/ecs_render_smoke.cpp`，3 实例；D3D11/Vulkan 下 ECS 路径与直接 `RenderScene` 参考路径截图 **byte_diff=0**。
+
+**验收**：
+- [x] 1M 实例加载成功；实体数/内存符合预算；无 slot 泄漏。
+- [ ] 旧路径渲染 1M 静态场景正确（可先不追求 60fps）——bridge 已完成，但 1M 仍留给 M2 的批处理/实例化路径；M1 只验证小场景等价。
+- [x] `ctest` 通过。
+
+---
+
+## M2：批处理 + 持久 GPU 实例 + Forward/Shadow 实例化（第 2 个月）
+
+**目标**：脱离旧 RenderScene 路径，1M 静态/100k 可见 1080p60。
+
+### 任务
+
+- [x] `src/ecs_render/batch_key.h` + `batch_table.*`：BatchKey、BatchTable、容量拆分/GC。
+  - 参考：`$EG/.../EntitiesGraphicsSystem.cs:107-136, 2028-2132, 2151-2253`
+  - 实现：按 BatchKey 分组；同 key 超过 `maxEntitiesPerBatch` 自动拆批；slot 释放复用；空批按 grace frames 延迟 GC；逻辑 instance range 用 best-fit 合并复用。测试覆盖去重、拆分、复用、不同 key、GC、bounds、clear。
+- [x] `src/ecs_render/graphics_archetype.*`：属性集合、布局、maxEntitiesPerBatch。
+  - 参考：`$EG/.../GraphicsArchetype.cs:13-115, 117-212`
+  - 实现：属性按 `nameId/typeId` 排序；`fixedBytes + propertyBytes` 计算容量；`layoutId` 稳定哈希；registry 去重。测试覆盖排序、布局等价、容量、registry。
+- [x] `src/ecs_render/gpu_allocator.*`：移植 HeapAllocator。
+  - 参考：`$EG/.../HeapAllocator.cs:15-686`
+  - 实现：SizeBin best-fit、16 字节对齐、release 两侧合并、free endpoint 表、`OnePastHighestUsedAddress`、只增 `resize`、`clear`、内部状态 `validate`。
+  - 差异：C++ `std::vector/unordered_map` 替代 NativeList；增加重叠 free block 检查，避免 double-release 破坏 heap。
+- [ ] `src/ecs_render/instance_store.*`：持久 `StorageVertex` buffer、分块、stride、增长/替换。
+  - 参考：`$HBG/src/gfx/buffer.cpp:165-197, 217-252`；`$HBG/.../forward_renderer.cpp:1982-2000`
+- [ ] `src/ecs_render/upload.*`：脏区间、staging ring、3 帧在飞、`bgfx::update`。
+  - 参考：`$EG/.../SparseUploader.cs:698-816`；`$HBG/src/gfx/buffer.cpp:217-252`
+- [ ] `src/ecs_render/dirty_tracker.*`：transform/bounds/property/structural 脏标记。
+  - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:79-153`
+- [ ] `EcsDrawSource` + ForwardRenderer 接入：
+  - `renderer/src/render/culling/draw_list.*`：`buildFromSource`
+  - `renderer/src/render/passes/forward_renderer.*`：`setDrawSource`
+  - 参考：`docs/05` §5、`docs/11` §3.2–3.3
+- [ ] Forward/Shadow instanced 使用持久实例 buffer + 每批 offset。
+  - 参考：`$HBG/.../forward_renderer.cpp:4470-4511, 4573-4661`
+- [ ] 1M 基准场景/脚本；`--ecs-bench` 初版。
+- [ ] 测试：batch/allocator/upload/slot；截图 static。
+
+**Gate A**：
+- 1M 总量/≤100k 可见，1080p60，D3D11+Vulkan。
+- 静态场景每帧上传≈0；无每帧全量拷贝。
+- batch/GPU 内存统计可复现。
+
+---
+
+## M3：动态实体 + 全 pass 实例化 + 过滤状态（第 3 个月）
+
+**目标**：动态 10k + 静态 990k 稳定；prepass/GBuffer/MV/透明/ForwardOnly 全部实例化。
+
+### 任务
+
+- [ ] `src/ecs/systems/motion.*`：prevWorld/MatrixPrevious 更新。
+  - 参考：`$EG/.../MatrixPreviousSystem.cs:14-72`
+- [ ] `src/ecs_render/dirty_tracker.*`：结构性变更队列（新增/删除/迁移）。
+  - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1740-1846`（新 chunk/旧 chunk/GC）
+- [ ] `RenderFilterSettings` → `BatchFilterSettings`；filter 表/索引。
+  - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1154-1188`
+- [ ] 全 pass instanced VS：
+  - `prepass_instanced.vs.sc`、`gbuffer_instanced.vs.sc`、`motion_vectors_instanced.vs.sc`、`forward_unlit_instanced.vs.sc`
+  - 参考：`$HBG/shaders/passes/forward_instanced.vs.sc`、`varying_instanced.def.sc`
+- [ ] `ForwardRenderer` 改造：pass-aware program 选择、实例 buffer range、透明排序。
+  - 参考：`$HBG/.../forward_renderer.cpp:5232-5562`
+- [ ] 修复 `drawForwardBatch` 对 ForwardOnly/Unlit 使用 `ForwardInstanced` 的问题。
+  - 参考：`$HBG/.../forward_renderer.cpp:4573-4661, 5546-5561`
+- [ ] 透明 pass：逐 item 排序保持；确保深度正确。
+- [ ] 测试：动态场景截图、过滤/阴影开关、MV。
+
+**Gate A2**：
+- 10k 动态 + 990k 静态稳定。
+- Prepass/GBuffer/MV/Shadow 的 draw call 从 O(对象) 降到 O(batch)。
+- 透明排序/阴影过滤正确。
+
+---
+
+## M4：剔除、LOD、排序、DrawCommand（第 4 个月）
+
+**目标**：1M + 4 级联；共享可见列表；CPU 预算达标。
+
+### 任务
+
+- [ ] `src/ecs_render/frustum_planes.*`：AVX2 Intersect2/NoPartial。
+  - 参考：`$EG/.../FrustumPlanes.cs:101-238`
+- [ ] `src/ecs_render/culling_splits.*`：view/split/receiver planes。
+  - 参考：`$EG/.../EntitiesGraphicsCulling.cs:267-514`
+- [ ] `src/ecs_render/lod.*`：LODParams/选择/grace/force low LOD。
+  - 参考：`$EG/.../EntitiesGraphicsCulling.cs:63-234`；`LODGroupExtensions.cs:66-129`
+- [ ] `src/ecs_render/visibility.*` + `culling.*`：batch/chunk AABB + 实例级；输出位图/splitMasks。
+  - 参考：`$EG/.../EntitiesGraphicsCulling.cs:621-925`
+- [ ] 并行化：Job 系统（enkiTS/taskflow）+ 线程本地可见列表 + 合并。
+  - 参考：`$EG/.../DrawCommandGeneration.cs:119-204`（线程本地 allocator 思路）
+- [ ] `src/ecs_render/sort.*`：64-bit key 排序；先 std::sort，再并行基数排序。
+  - 参考：`$EG/.../DrawCommandGeneration.cs:1217-1389`
+- [ ] `src/ecs_render/draw_command.*`：bin/命令/range、4096/512 限制、可见实例展开。
+  - 参考：`$EG/.../DrawCommandGeneration.cs:206-234, 1011-1199, 1493-1955`
+- [ ] `ForwardRenderer`：从 ECS DrawCommand 构建 per-pass 命令；移除每 pass 的 DrawItem 复制。
+  - 参考：`$HBG/.../forward_renderer.cpp:2808-2880`
+- [ ] 统计：culling/排序/命令耗时、可见/剔除数。
+- [ ] 测试：视锥/LOD/split/排序/命令生成；1M + 4 级联基准。
+
+**Gate B**：
+- 1M + 4 级联；共享可见列表；CPU 预算达标。
+- 无每 pass DrawItem 复制；内存/耗时统计可复现。
+
+---
+
+## M5：逐实例材质属性 + Shader（第 5 个月）
+
+**目标**：颜色/自发光/裁剪/金属度/光滑度等逐实例属性在全 pass 正确。
+
+### 任务
+
+- [ ] `src/ecs_render/material_property_registry.*`：注册/布局/内置属性。
+  - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1037-1115`；`MaterialPropertyAttribute.cs`
+- [ ] 属性组件（HDRP 常用）+ `MaterialOverride` 资产。
+  - 参考：`$EG/.../HDRPMaterialProperties/**`、`MaterialOverride.cs`、`MaterialOverrideAsset.cs`
+- [ ] `InstanceLayout` 生成 + C++/Shader offset 表（IDL/代码生成）。
+  - 参考：`$EG/.../GraphicsArchetype.cs`；`$HBG/config/uniforms/material.idl`
+- [ ] Shader：
+  - `instance_properties.sc` 生成/读取；
+  - `forward_instanced.vs.sc` + `varying_instanced.def.sc` 扩展；
+  - `forward.fs.sc`/`lighting/*.sc` 属性优先/材质回退；
+  - prepass/GBuffer/shadow 的 alpha clip 属性。
+- [ ] 属性脏更新/上传；属性流与实例 stride 整合。
+  - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:96-153`
+- [ ] 材质覆盖 JSON 导入/生成。
+- [ ] 测试：逐实例属性截图、offset 单元测试、属性更新。
+
+**Gate B2**：
+- 逐实例颜色/自发光/裁剪在 forward/deferred/prepass/shadow 正确。
+- 属性更新只上传脏区间；shader offset 与 C++ 一致。
+
+---
+
+## M6：T0 收口（第 6 个月）
+
+**目标**：T0 功能完整；1M/100k 可见 1080p60；统计/调试可用。
+
+### 任务
+
+- [ ] 阴影：方向光级联/punctual/alpha clip；确保 ECS 批次参与 shadow GPU culling（可选）。
+  - 参考：`$HBG/.../forward_renderer.cpp:1941-2200, 4470-4571, 4663-4718`
+- [ ] 透明/ForwardOnly/Unlit 路径完善；pass mask/filter 完整。
+- [ ] `ecs_debug/stats.*` + DebugUI 面板。
+  - 参考：`$EG/.../EntitiesGraphicsStats.cs`；`$HBG/src/app/debug_ui.*`
+- [ ] `ecs_debug/debug_settings.*`：ForceInstanceDataUpload 等等价开关。
+  - 参考：`$EG/.../EntitiesGraphicsEditorTools.cs`
+- [ ] 1M 性能调优：extraction/culling/sort/upload/draw。
+- [ ] 回归：旧 hdrp-bgfx 场景 + 新 ECS 场景。
+- [ ] 测试：T0 功能矩阵截图。
+
+**Gate C**：T0 完整；1M/100k 可见 1080p60；统计/调试可用。
+
+---
+
+## M7：GPU 蒙皮（第 7 个月）
+
+**目标**：glTF skin + dense 4-bone，Forward/Deferred/Prepass/Shadow/MV 正确。
+
+### 任务
+
+- [ ] `asset::Mesh` 扩展 skin 数据；glTF skin 导入。
+  - 参考：`$EG/.../SkinnedMeshRendererBaking.cs:16-98`
+- [ ] `src/ecs/components.h` 变形组件；`ecs/systems/deformation_push.*`。
+  - 参考：`$EG/.../Deformations/Components/*`、`PushMeshDataSystem.cs`
+- [ ] `src/ecs_deform/buffers.*`：deformed mesh/skin matrix/blend weight buffer（双缓冲）。
+  - 参考：`$EG/.../BufferManagers/ComputeBufferWrapper.cs:8-109`
+- [ ] `src/ecs_deform/skinning.*`：compute dispatch（Dense1/2/4）。
+  - 参考：`$EG/.../SkinningDeformationSystem.cs:10-121`
+- [ ] Shader：变形顶点读取；prepass/GBuffer/shadow/MV 支持。
+- [ ] Bounds：第一年沿用静态 bounds；记录限制。
+  - 参考：`$EG/Documentation~/mesh_deformations.md:60-69`
+- [ ] 测试：skin 场景截图；buffer 分配/回收。
+
+---
+
+## M8：BlendShape + 变形收口（第 8 个月）
+
+**目标**：BlendShape 目标/权重正确；变形性能达标。
+
+### 任务
+
+- [ ] glTF morph target 导入；数据上限检查。
+- [ ] `src/ecs_deform/blendshape.*`：compute morph（限制 ≤8 target）。
+  - 参考：`$EG/.../BlendShapeDeformationSystem.cs:11-105`
+- [ ] `InstantiateDeformationSystem` 等价：bind pose → 变形缓冲。
+  - 参考：`$EG/.../InstantiateDeformationSystem.cs:9-64`
+- [ ] 顺序：Instantiate → BlendShape → Skinning（按 EG 组顺序）。
+  - 参考：`$EG/.../DeformationSystemGroup.cs:9-53`
+- [ ] 变形 + 运动矢量（至少相机 MV）。
+- [ ] 性能：1000 变形实例基准。
+- [ ] 测试：skin + morph 组合截图。
+
+**Gate D**：蒙皮 + BlendShape 正确；性能达标。
+
+---
+
+## M9：Lightmap + SH 探针（第 9 个月）
+
+**目标**：预烘焙 lightmap + per-instance SH 正确。
+
+### 任务
+
+- [ ] `src/ecs_lighting/lightmap.*`：Texture2DArray、索引/ST、shadowmask。
+  - 参考：`$EG/.../LightMaps.cs:13-114`；`BuiltinMaterialPropertyUnity_Lightmap*.cs`
+- [ ] sidecar `lightmaps` 导入/资产；每实例 ST/index。
+- [ ] Shader：lit pass 采样 lightmap；无 lightmap 回退。
+- [ ] `src/ecs_lighting/probes.*`：SH 数据/最近邻或四面体插值、custom/blend/ambient。
+  - 参考：`$EG/.../Probes/LightProbeUpdateSystem.cs:16-142`、`ManageSHPropertiesSystem.cs:14-96`
+- [ ] Shader：SH 环境项与 hdrp-bgfx 现有 ambient/IBL 合并。
+- [ ] 测试：lightmap/probe 场景截图。
+
+**Gate E**：Lightmap/SH 视觉正确；sidecar/材质路径可用。
+
+---
+
+## M10：Hi-Z 遮挡 + 拾取/选中/Inspector（第 10 个月）
+
+**目标**：遮挡剔除与拾取/编辑器可用。
+
+### 任务
+
+- [ ] `src/ecs_occlusion/hi_z.*`：Hi-Z compute、AABB 投影、保守测试。
+  - 参考：`$EG/.../Occlusion/UnityOcclusion.cs:21-481`（行为）、`$HBG` depth pyramid
+- [ ] 遮挡组件/标记（occluder/occludee）；与视锥可见位图合并。
+- [ ] 调试视图：遮挡结果/Hi-Z mip。
+- [ ] `src/ecs_debug/picking.*`：entity ID pass、readback、选中。
+  - 参考：`$EG/.../EntitiesGraphicsSystem.cs:1343-1392`（拾取过滤语义）
+- [ ] 选中轮廓（wireframe/描边）。
+  - 参考：`$HBG/.../forward_renderer.cpp:5564-5603`
+- [ ] `src/ecs_debug/inspector.*` + DebugUI。
+- [ ] 测试：遮挡/拾取/Inspector。
+
+**Gate F**：Hi-Z + 拾取/轮廓/Inspector 可用。
+
+---
+
+## M11：冻结静态、材质覆盖编辑、多视图与性能（第 11 个月）
+
+**目标**：T1 剩余功能收口；多 view/性能。
+
+### 任务
+
+- [ ] 冻结静态：`StaticTag`/`FrozenRenderSceneTag`，跳过 LOD 重算/MV/bounds。
+  - 参考：`$EG/.../FrozenStaticRendererSystem.cs:8-36`、`FrozenRenderSceneTagProxy.cs`
+- [ ] 材质覆盖编辑：JSON + DebugUI；重建材质变体/属性布局。
+- [ ] 多视图：主相机 + 4 级联 + point/spot + probe；可见列表复用。
+- [ ] Shadow GPU path 接入 ECS 批次（可选但推荐）。
+  - 参考：`$HBG/.../forward_renderer.cpp:1941-2000, 4513-4571`
+- [ ] 性能：可见压缩（模式 B）/indirect；CPU/GPU 优化。
+- [ ] 统计/调试完善。
+- [ ] 测试：冻结/材质覆盖/多视图/性能。
+
+---
+
+## M12：硬化、CI、文档（第 12 个月）
+
+**目标**：功能矩阵 ≥90%；1M 稳定；CI 回归；release candidate。
+
+### 任务
+
+- [ ] CI：ctest + idl check + shader build + 截图回归 + 1M 基准。
+- [ ] 稳定性：1M 生成/销毁、buffer 增长、结构变更压力。
+- [ ] 内存/VRAM 预算检查；泄漏检查（ResourceManager）。
+- [ ] 文档：架构/任务/API/已知限制；更新 `docs/`。
+- [ ] 性能报告：D3D11/Vulkan、1M/100k。
+- [ ] 修复 Gate/回归问题。
+- [ ] T2 backlog 清单。
+
+**Gate G**：功能矩阵 ≥90%；1M 稳定；CI 通过；文档完整。
+
+---
+
+## 依赖关系
+
+```text
+M0 → M1 → M2 → M3 → M4 → M5 → M6
+                 ├→ M7 → M8
+                 ├→ M9
+                 └→ M10 → M11 → M12
+```
+
+- M7/M8（变形）依赖 M5（属性/shader 接口）与 M2（instance store）。
+- M9（lightmap/SH）依赖 M5。
+- M10（遮挡/拾取）依赖 M4（可见列表）与 M6（DebugUI/stats）。
+- M11/M12 依赖所有前序。
+
+## 延期策略
+
+如果进度落后：
+
+1. 先保 Gate A/B/C（T0 核心 + 1M/1080p60）。
+2. M7/M8 可压缩：dense 4-bone + ≤4 BlendShape target；sparse/8-bone 延后。
+3. M9 可压缩：只做 color lightmap + ambient SH；directional/shadowmask/网格插值延后。
+4. M10 可压缩：Hi-Z 只做主相机；拾取只做单选 + 简单轮廓；Inspector 只读。
+5. 不允许压缩：M2/M3/M4 的数据布局/剔除/实例化基础，否则后期返工。
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

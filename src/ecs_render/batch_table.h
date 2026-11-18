@@ -1,0 +1,109 @@
+#pragma once
+
+#include "core/bounds.h"
+#include "ecs_render/batch_key.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+namespace hbg::ecs_render {
+
+struct BatchTableConfig {
+    std::uint32_t defaultMaxEntitiesPerBatch = 65536;
+    std::uint32_t emptyGraceFrames = 2;
+};
+
+struct BatchSlot {
+    BatchId batch = kInvalidBatch;
+    std::uint32_t slot = kInvalidBatchSlot;
+
+    bool valid() const noexcept {
+        return batch != kInvalidBatch && slot != kInvalidBatchSlot;
+    }
+
+    bool operator==(const BatchSlot&) const = default;
+};
+
+struct RenderBatch {
+    BatchKey key;
+    std::uint32_t graphicsArchetypeId = kInvalidBatch;
+    std::uint64_t firstInstance = 0;
+    std::uint32_t capacity = 0;
+    std::uint32_t highWater = 0;
+    std::uint32_t liveCount = 0;
+    std::uint32_t version = 0;
+    std::uint32_t emptyFrames = 0;
+    Bounds bounds;
+    std::vector<std::uint32_t> freeSlots;
+    std::vector<std::uint8_t> used;
+    bool alive = true;
+};
+
+struct BatchTableStats {
+    std::uint32_t activeBatches = 0;
+    std::uint32_t emptyBatches = 0;
+    std::uint64_t liveInstances = 0;
+    std::uint64_t totalCapacity = 0;
+    std::uint64_t freeInstances = 0;
+    std::uint64_t freeInstanceRanges = 0;
+    std::uint64_t frame = 0;
+};
+
+class BatchTable {
+public:
+    explicit BatchTable(BatchTableConfig config = {});
+
+    void reserve(std::size_t batchCapacity);
+    void clear() noexcept;
+
+    BatchId findOrCreate(const BatchKey& key, std::uint32_t maxEntitiesPerBatch = 0,
+                         std::uint32_t graphicsArchetypeId = kInvalidBatch);
+    BatchId find(const BatchKey& key) const noexcept;
+
+    BatchSlot acquire(const BatchKey& key, std::uint32_t maxEntitiesPerBatch = 0,
+                      std::uint32_t graphicsArchetypeId = kInvalidBatch);
+    bool release(BatchSlot slot);
+    std::uint64_t instanceIndex(BatchSlot slot) const noexcept;
+
+    RenderBatch* batch(BatchId id) noexcept;
+    const RenderBatch* batch(BatchId id) const noexcept;
+    bool valid(BatchId id) const noexcept;
+
+    std::span<const BatchId> batchesForKey(const BatchKey& key) const noexcept;
+    void updateBounds(BatchId id, const Bounds& bounds);
+    void resetBounds(BatchId id);
+
+    void endFrame() noexcept;
+    std::uint32_t collectGarbage();
+    BatchTableStats stats() const noexcept;
+
+    const BatchTableConfig& config() const noexcept { return m_config; }
+    std::uint64_t frame() const noexcept { return m_frame; }
+
+private:
+    struct InstanceRange {
+        std::uint64_t first = 0;
+        std::uint64_t count = 0;
+    };
+
+    BatchId createBatch(const BatchKey& key, std::uint32_t maxEntitiesPerBatch,
+                        std::uint32_t graphicsArchetypeId);
+    std::uint64_t allocateInstanceRange(std::uint32_t count);
+    void releaseInstanceRange(std::uint64_t first, std::uint32_t count);
+    void removeBatch(BatchId id);
+
+    BatchTableConfig m_config;
+    std::vector<RenderBatch> m_batches;
+    std::unordered_map<BatchKey, std::vector<BatchId>, BatchKeyHash> m_keyBatches;
+    std::vector<InstanceRange> m_freeRanges;
+    std::uint64_t m_nextInstance = 0;
+    std::uint64_t m_frame = 0;
+    std::uint32_t m_activeBatches = 0;
+    std::uint64_t m_liveInstances = 0;
+    std::uint64_t m_totalCapacity = 0;
+};
+
+} // namespace hbg::ecs_render

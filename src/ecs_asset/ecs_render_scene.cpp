@@ -1,0 +1,145 @@
+﻿#include "ecs_asset/ecs_render_scene.h"
+
+#include "ecs/components.h"
+
+#include <utility>
+
+namespace hbg::ecs_asset {
+namespace {
+
+bool setError(std::string* error, std::string message) {
+    if (error != nullptr) {
+        *error = std::move(message);
+    }
+    return false;
+}
+
+} // namespace
+
+bool EcsRenderSceneBridge::init(const AssetRegistry& assets, const render::RenderScene* templateScene,
+                                std::string* error) {
+    if (error != nullptr) {
+        error->clear();
+    }
+
+    m_scene = {};
+    m_meshViews.clear();
+    m_scene.sourcePath = templateScene != nullptr ? templateScene->sourcePath : "ecs";
+
+    m_scene.images.reserve(assets.imageCount());
+    for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(assets.imageCount()); ++index) {
+        m_scene.images.push_back(assets.image(TextureHandle{index}));
+    }
+
+    m_scene.materials.reserve(assets.materialCount());
+    for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(assets.materialCount());
+         ++index) {
+        m_scene.materials.push_back(assets.material(MaterialHandle{index}));
+    }
+
+    if (templateScene != nullptr) {
+        m_scene.cameras = templateScene->cameras;
+        m_scene.lights = templateScene->lights;
+    }
+
+    return true;
+}
+
+std::uint32_t EcsRenderSceneBridge::ensureMeshView(const AssetRegistry& assets,
+                                                    std::uint32_t meshIndex,
+                                                    std::uint32_t materialIndex,
+                                                    std::int32_t submesh, std::string* error) {
+    const MeshViewKey key{meshIndex, materialIndex, submesh};
+    const auto existing = m_meshViews.find(key);
+    if (existing != m_meshViews.end()) {
+        return existing->second;
+    }
+
+    if (meshIndex >= assets.meshCount()) {
+        setError(error, "render entity references an unknown mesh");
+        return UINT32_MAX;
+    }
+    if (materialIndex >= assets.materialCount()) {
+        setError(error, "render entity references an unknown material");
+        return UINT32_MAX;
+    }
+
+    const asset::Mesh& source = assets.mesh(MeshHandle{meshIndex});
+    if (source.indices.empty()) {
+        setError(error, "render entity references a mesh without indices");
+        return UINT32_MAX;
+    }
+
+    asset::Mesh view = source;
+    view.name = source.name + ".ecs";
+    view.submeshes.clear();
+    if (source.submeshes.empty()) {
+        if (submesh != 0) {
+            setError(error, "render entity references an unknown submesh");
+            return UINT32_MAX;
+        }
+        asset::SubMesh defaultSubmesh;
+        defaultSubmesh.indexCount = static_cast<std::uint32_t>(source.indices.size());
+        defaultSubmesh.materialIndex = materialIndex;
+        defaultSubmesh.bounds = source.bounds;
+        view.submeshes.push_back(defaultSubmesh);
+    } else {
+        if (submesh < 0 || static_cast<std::size_t>(submesh) >= source.submeshes.size()) {
+            setError(error, "render entity references an unknown submesh");
+            return UINT32_MAX;
+        }
+        asset::SubMesh selected = source.submeshes[static_cast<std::size_t>(submesh)];
+        selected.materialIndex = materialIndex;
+        view.submeshes.push_back(selected);
+    }
+
+    const std::uint32_t viewIndex = static_cast<std::uint32_t>(m_scene.meshes.size());
+    m_scene.meshes.push_back(std::move(view));
+    m_meshViews.emplace(key, viewIndex);
+    return viewIndex;
+}
+
+bool EcsRenderSceneBridge::sync(const AssetRegistry& assets,
+                                const ecs_render::RenderWorld& renderWorld, std::string* error) {
+    if (error != nullptr) {
+        error->clear();
+    }
+
+    m_scene.objects.clear();
+    m_scene.objects.reserve(renderWorld.liveCount());
+
+    for (std::uint32_t slot = 0; slot < renderWorld.slotCount(); ++slot) {
+        if (!renderWorld.validSlot(slot)) {
+            continue;
+        }
+
+        const ecs::MaterialMeshInfo& info = renderWorld.materialMeshInfo()[slot];
+        const std::int32_t meshIndex = info.meshArrayIndex();
+        const std::int32_t materialIndex = info.materialArrayIndex();
+        if (meshIndex < 0 || materialIndex < 0) {
+            return setError(error, "render entity has invalid mesh or material indices");
+        }
+
+        const std::uint32_t meshView = ensureMeshView(
+            assets, static_cast<std::uint32_t>(meshIndex), static_cast<std::uint32_t>(materialIndex),
+            static_cast<std::int32_t>(info.submesh), error);
+        if (meshView == UINT32_MAX) {
+            return false;
+        }
+
+        render::RenderObject object;
+        object.meshIndex = meshView;
+        object.world = renderWorld.localToWorld()[slot];
+        object.prevWorld = renderWorld.previousLocalToWorld()[slot];
+        object.worldBounds = renderWorld.worldBounds()[slot];
+        object.lightLayerMask = static_cast<std::uint16_t>(
+            renderWorld.filterSettings()[slot].renderingLayerMask & 0xffffu);
+        m_scene.objects.push_back(std::move(object));
+    }
+
+    m_scene.recomputeBounds();
+    return true;
+}
+
+} // namespace hbg::ecs_asset
+
