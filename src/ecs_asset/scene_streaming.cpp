@@ -283,6 +283,9 @@ bool SceneStreamer::poll(std::string* error) {
             entry.state = SceneChunkState::Failed;
             entry.refCount = 0;
             entry.error = "scene chunk load failed: " + std::string(exception.what());
+            if (error != nullptr) {
+                *error = entry.error;
+            }
             success = false;
             ++it;
             continue;
@@ -296,6 +299,9 @@ bool SceneStreamer::poll(std::string* error) {
             entry.state = SceneChunkState::Failed;
             entry.refCount = 0;
             entry.error = prepared.error;
+            if (error != nullptr) {
+                *error = entry.error;
+            }
             success = false;
             ++it;
             continue;
@@ -304,6 +310,9 @@ bool SceneStreamer::poll(std::string* error) {
             entry.state = SceneChunkState::Failed;
             entry.refCount = 0;
             entry.error = error != nullptr ? *error : "scene chunk import failed";
+            if (error != nullptr) {
+                *error = entry.error;
+            }
             success = false;
             ++it;
             continue;

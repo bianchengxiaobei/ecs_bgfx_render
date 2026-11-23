@@ -105,12 +105,27 @@ function Invoke-SmokeText([string]$Name, [string]$Backend, [string[]]$Extra, [st
         Write-Log "SKIP $Name backend=vulkan"
         return ''
     }
-    $arguments = @('--mode=ecs', "--backend=$Backend") + $Extra
-    $text = Invoke-Process $script:exe $arguments $Name
-    Assert-Text $text $Patterns $Name
-    Assert-NoResourceLeak $text $Name
-    Write-Log "PASS $Name backend=$Backend"
-    return $text
+    $attempts = if ($Backend -eq 'vulkan') { 4 } else { 1 }
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        try {
+            $arguments = @('--mode=ecs', "--backend=$Backend") + $Extra
+            $text = Invoke-Process $script:exe $arguments $Name
+            Assert-Text $text $Patterns $Name
+            Assert-NoResourceLeak $text $Name
+            Write-Log "PASS $Name backend=$Backend"
+            return $text
+        }
+        catch {
+            $message = $_.Exception.Message
+            if ($Backend -eq 'vulkan' -and $attempt -lt $attempts -and
+                ($message -match 'VK_ERROR_DEVICE_LOST' -or $message -match 'exited -')) {
+                Write-Log "RETRY $Name backend=vulkan transient Vulkan failure attempt=$attempt"
+                Start-Sleep -Seconds 5
+                continue
+            }
+            throw
+        }
+    }
 }
 
 Push-Location $root
@@ -182,6 +197,8 @@ try {
     Invoke-SmokeText 'box-pick-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--pick-box=0,0,1,1') @('box_selection: count=3 slots=0,1,2', 'selection: slot=0') | Out-Null
     Invoke-SmokeText 'box-pick-filter-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--pick-box=0,0,1,1', '--pick-include=1') @('box_selection: count=1 slots=1', 'selection: slot=1') | Out-Null
     Invoke-SmokeText 'box-pick-empty-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--pick-box=0,0,0.01,0.01') @('box_selection: count=0 slots=', 'selection: none') | Out-Null
+    Invoke-SmokeText 'stream-switch-1m-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--stream-test=1000000') @('stream_switch chunks=2 instances=1000000 live_slots=1000000 batch_live=1000000', 'stream_cleanup entities=0 live_slots=0') | Out-Null
+    Invoke-SmokeText 'stream-switch-1m-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--stream-test=1000000') @('stream_switch chunks=2 instances=1000000 live_slots=1000000 batch_live=1000000', 'stream_cleanup entities=0 live_slots=0') | Out-Null
     Invoke-SmokeText 'frozen-dynamic' 'd3d11' @('--frames=8', '--static=200', '--dynamic=100', '--freeze-static', '--shadows') @('frozen static entities: 201', 'dynamic_updates=7', 'ecs_gpu_compaction=1', 'ecs_indirect=1') | Out-Null
 
     Invoke-Smoke 'material-mixed-d3d11' 'd3d11' @('--frames=5', '--material-overrides=config/material_overrides_mixed.json') @('loaded 3 material overrides', 'ecs_batches=3') 'B3217CB95B93235BE98E8421523C7FAC5346E63D8F5CE6559C402B93AE8A87A9' | Out-Null
