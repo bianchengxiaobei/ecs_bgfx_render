@@ -691,7 +691,12 @@ int main(int argc, char** argv) {
     bool freezeStatic = false;
     float pickX = 0.5f;
     float pickY = 0.5f;
+    float pickBoxX0 = 0.0f;
+    float pickBoxY0 = 0.0f;
+    float pickBoxX1 = 1.0f;
+    float pickBoxY1 = 1.0f;
     bool pickArgPending = false;
+    bool pickBoxArgPending = false;
     std::uint32_t selectSlot = UINT32_MAX;
     std::uint32_t pickIncludeSlot = UINT32_MAX;
     std::uint32_t pickExcludeSlot = UINT32_MAX;
@@ -908,6 +913,26 @@ int main(int argc, char** argv) {
                 return 2;
             }
             pickArgPending = true;
+        } else if (argument.rfind("--pick-box=", 0) == 0) {
+            const char* value = argument.c_str() + 11;
+            char* end0 = nullptr;
+            char* end1 = nullptr;
+            char* end2 = nullptr;
+            char* end3 = nullptr;
+            pickBoxX0 = std::strtof(value, &end0);
+            pickBoxY0 = end0 != nullptr && *end0 == ',' ? std::strtof(end0 + 1, &end1) : 0.0f;
+            pickBoxX1 = end1 != nullptr && *end1 == ',' ? std::strtof(end1 + 1, &end2) : 0.0f;
+            pickBoxY1 = end2 != nullptr && *end2 == ',' ? std::strtof(end2 + 1, &end3) : 0.0f;
+            if (end0 == value || end0 == nullptr || *end0 != ',' || end1 == nullptr ||
+                end1 == end0 + 1 || *end1 != ',' || end2 == nullptr ||
+                end2 == end1 + 1 || *end2 != ',' || end3 == nullptr ||
+                end3 == end2 + 1 || *end3 != '\0' || !std::isfinite(pickBoxX0) ||
+                !std::isfinite(pickBoxY0) || !std::isfinite(pickBoxX1) ||
+                !std::isfinite(pickBoxY1)) {
+                std::fprintf(stderr, "--pick-box requires normalized x0,y0,x1,y1 coordinates\n");
+                return 2;
+            }
+            pickBoxArgPending = true;
         } else if (argument.rfind("--select=", 0) == 0) {
             selectSlot = static_cast<std::uint32_t>(
                 std::strtoul(argument.c_str() + 9, nullptr, 10));
@@ -969,7 +994,7 @@ int main(int argc, char** argv) {
         } else {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
                                  "[--frames=N] [--width=N] [--height=N] [--dynamic[=N]] "
-                                 "[--ecs-bench] [--cull-bench] [--no-command-path] [--hi-z] [--hi-z-scene] [--hi-z-view] [--freeze-static] [--pick=x,y] [--select=slot] [--pick-include=slot] [--pick-exclude=slot] [--pick-include-entity=ID] [--pick-exclude-entity=ID] [--cull-threads=N] [--static=N] [--visible=N] [--screenshot=path] "
+                                 "[--ecs-bench] [--cull-bench] [--no-command-path] [--hi-z] [--hi-z-scene] [--hi-z-view] [--freeze-static] [--pick=x,y] [--pick-box=x0,y0,x1,y1] [--select=slot] [--pick-include=slot] [--pick-exclude=slot] [--pick-include-entity=ID] [--pick-exclude-entity=ID] [--cull-threads=N] [--static=N] [--visible=N] [--screenshot=path] "
                                  "[--shadows] [--punctual-shadow] [--gpu-shadow] [--toggle-shadows] [--toggle-filter] [--deferred] "
                                  "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend] "
                                  "[--ecs-stats[=N]] [--stats-ui] [--force-instance-upload] "
@@ -992,11 +1017,12 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--cull-bench supports only --mode=ecs\n");
         return 2;
     }
-    if ((pickArgPending || selectSlot != UINT32_MAX || pickIncludeSlot != UINT32_MAX ||
+    if ((pickArgPending || pickBoxArgPending || selectSlot != UINT32_MAX ||
+         pickIncludeSlot != UINT32_MAX ||
          pickExcludeSlot != UINT32_MAX || pickIncludeEntity != UINT32_MAX ||
          pickExcludeEntity != UINT32_MAX) &&
         mode != "ecs") {
-        std::fprintf(stderr, "--pick/--select/--pick-include/--pick-exclude support only --mode=ecs\n");
+        std::fprintf(stderr, "--pick/--pick-box/--select/--pick-include/--pick-exclude support only --mode=ecs\n");
         return 2;
     }
     if (freezeStatic && mode != "ecs") {
@@ -2246,6 +2272,11 @@ int main(int argc, char** argv) {
             pickArgSent = true;
             pickArgPending = false;
         }
+        if (pickBoxArgPending && !pickArgSent && frame >= 1) {
+            renderer.requestBoxPick(pickBoxX0, pickBoxY0, pickBoxX1, pickBoxY1);
+            pickArgSent = true;
+            pickBoxArgPending = false;
+        }
         const bool uiCapturesMouse = debugUi && debugUi->wantsMouseCapture();
         if (!uiCapturesMouse && windowInput.mouseDown[0] && !pickMouseDown &&
             !renderer.pickPending()) {
@@ -2526,6 +2557,14 @@ int main(int argc, char** argv) {
         const hbg::render::ForwardRenderer::PickResult pickResult = renderer.pickResult();
         if (pickResult.ready && pickResult.sequence != lastPickSequence) {
             lastPickSequence = pickResult.sequence;
+            if (pickResult.box) {
+                std::printf("box_selection: count=%zu slots=", pickResult.slots.size());
+                for (std::size_t index = 0; index < pickResult.slots.size(); ++index) {
+                    std::printf("%s%u", index == 0 ? "" : ",",
+                                pickResult.slots[index]);
+                }
+                std::printf("\n");
+            }
             applySelection(pickResult.slot);
             renderer.clearPickResult();
         }

@@ -178,6 +178,10 @@ try {
     Invoke-Smoke 'skin-outline-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--skin-bounds-test', '--skin-bounds', '--select=1') @('selection: slot=1', 'skin_bounds=3') '701160A805E41E4D59F998D74300DE03B03BD9199F864D79D37D7F0C8EBA5CFA' | Out-Null
     Invoke-Smoke 'skin-outline-cpu-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--skin-bounds-test', '--skin-bounds', '--skin-cpu', '--select=1') @('selection: slot=1', 'skin_dispatches=0') '701160A805E41E4D59F998D74300DE03B03BD9199F864D79D37D7F0C8EBA5CFA' | Out-Null
     Invoke-Smoke 'skin-outline-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--skin-bounds-test', '--skin-bounds', '--select=1') @('selection: slot=1', 'skin_bounds=3') 'C1135581A30B30F972ED7C15D88EAF05D0AF1E1844D2CF53740DEB425F0D42A0' | Out-Null
+    Invoke-SmokeText 'box-pick-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--pick-box=0,0,1,1') @('box_selection: count=3 slots=0,1,2', 'selection: slot=0') | Out-Null
+    Invoke-SmokeText 'box-pick-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--pick-box=0,0,1,1') @('box_selection: count=3 slots=0,1,2', 'selection: slot=0') | Out-Null
+    Invoke-SmokeText 'box-pick-filter-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--pick-box=0,0,1,1', '--pick-include=1') @('box_selection: count=1 slots=1', 'selection: slot=1') | Out-Null
+    Invoke-SmokeText 'box-pick-empty-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--pick-box=0,0,0.01,0.01') @('box_selection: count=0 slots=', 'selection: none') | Out-Null
     Invoke-SmokeText 'frozen-dynamic' 'd3d11' @('--frames=8', '--static=200', '--dynamic=100', '--freeze-static', '--shadows') @('frozen static entities: 201', 'dynamic_updates=7', 'ecs_gpu_compaction=1', 'ecs_indirect=1') | Out-Null
 
     Invoke-Smoke 'material-mixed-d3d11' 'd3d11' @('--frames=5', '--material-overrides=config/material_overrides_mixed.json') @('loaded 3 material overrides', 'ecs_batches=3') 'B3217CB95B93235BE98E8421523C7FAC5346E63D8F5CE6559C402B93AE8A87A9' | Out-Null
