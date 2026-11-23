@@ -82,11 +82,12 @@ InstancePropertyTexture& InstancePropertyTexture::operator=(
 }
 
 bool InstancePropertyTexture::initialize(gfx::ResourceManager* resources,
-                                         const std::uint16_t texelsPerInstance,
+                                         const std::uint32_t texelsPerInstance,
                                          const std::uint32_t capacity,
                                          std::string name) {
     release();
-    if (texelsPerInstance == 0 || texelsPerInstance > kMaxTexelsPerInstance || capacity == 0) {
+    if (texelsPerInstance == 0 || texelsPerInstance > kMaxTexelsPerInstance || capacity == 0 ||
+        capacity > maxCapacityFor(texelsPerInstance)) {
         return false;
     }
 
@@ -196,7 +197,7 @@ bool InstancePropertyTexture::setSlot(const std::uint32_t slot,
     return true;
 }
 
-bool InstancePropertyTexture::setTexel(const std::uint32_t slot, const std::uint16_t texel,
+bool InstancePropertyTexture::setTexel(const std::uint32_t slot, const std::uint32_t texel,
                                        const Vec4 value) {
     if (!m_initialized || slot >= m_capacity || texel >= m_texelsPerInstance) {
         return false;

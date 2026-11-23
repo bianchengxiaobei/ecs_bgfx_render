@@ -676,7 +676,7 @@ TEST_CASE("EcsBatchBuilder packs 9 or more vec4 properties into an instance text
         "_TestPropertyD", "_TestPropertyE", "_TestPropertyF"};
     for (const std::string_view name : customNames) {
         const std::uint32_t nameId = materialPropertyNameId(name);
-        const std::optional<std::uint16_t> layoutIndex = textureLayout.textureTexelIndex(nameId);
+        const std::optional<std::uint32_t> layoutIndex = textureLayout.textureTexelIndex(nameId);
         REQUIRE(layoutIndex.has_value());
         CHECK(*layoutIndex >= 15);
         CHECK(*layoutIndex < batch->instancePropertyTextureTexels);

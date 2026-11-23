@@ -114,13 +114,42 @@ TEST_CASE("InstancePropertyTexture uploads dirty rows only") {
     CHECK(texture.lastUploadBytes() == 2048u * sizeof(Vec4));
 }
 
-TEST_CASE("InstancePropertyTexture enforces the texture budget") {
+TEST_CASE("InstancePropertyTexture supports property sets beyond the old vec4 cap") {
+    InstancePropertyTexture texture;
+    REQUIRE(texture.initialize(nullptr, 20'000, 2, "test.properties20000"));
+    CHECK(texture.texelsPerInstance() == 20'000);
+    CHECK(texture.width() == 2048);
+    CHECK(texture.height() == 20);
+    REQUIRE(texture.data().size() == 40'960);
+
+    std::vector<Vec4> values(20'000);
+    values.front() = Vec4(1.0f, 2.0f, 3.0f, 4.0f);
+    values.back() = Vec4(5.0f, 6.0f, 7.0f, 8.0f);
+    REQUIRE(texture.setSlot(1, values));
+    CHECK(texture.data()[20'000] == values.front());
+    CHECK(texture.data()[39'999] == values.back());
+}
+
+TEST_CASE("InstancePropertyTexture enforces the expanded texture budget") {
     InstancePropertyTexture invalidTexels;
-    CHECK_FALSE(invalidTexels.initialize(nullptr, 513, 1));
+    CHECK_FALSE(invalidTexels.initialize(nullptr, 1'048'592, 1));
     CHECK_FALSE(invalidTexels.initialize(nullptr, 0, 1));
 
     InstancePropertyTexture invalidCapacity;
-    CHECK_FALSE(invalidCapacity.initialize(nullptr, 512, 0));
+    CHECK_FALSE(invalidCapacity.initialize(nullptr, 4110, 0));
+
+    InstancePropertyTexture validMaxTexels;
+    REQUIRE(validMaxTexels.initialize(nullptr, 1'048'591, 1, "test.propertiesMax"));
+    CHECK(validMaxTexels.texelsPerInstance() == 1'048'591);
+    CHECK(validMaxTexels.height() == 513);
+
+    CHECK(InstancePropertyTexture::maxCapacityFor(1'048'591) == 31);
+    InstancePropertyTexture tooManyInstances;
+    CHECK_FALSE(tooManyInstances.initialize(nullptr, 1'048'591, 32));
+
+    CHECK(InstancePropertyTexture::maxCapacityFor(4110) == 8164);
+    InstancePropertyTexture tooManySmallTexels;
+    CHECK_FALSE(tooManySmallTexels.initialize(nullptr, 4110, 8165));
 
     InstancePropertyTexture tooTall;
     CHECK_FALSE(tooTall.initialize(nullptr, 512, 1'048'577));

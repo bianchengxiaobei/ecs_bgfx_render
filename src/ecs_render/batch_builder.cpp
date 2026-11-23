@@ -22,6 +22,25 @@
 namespace hbg::ecs_render {
 namespace {
 
+static_assert(InstancePropertyTexture::kMaxTexelsPerInstance ==
+                  InstancePropertyLayout::kMaxTextureVec4 +
+                      generated::kBuiltinTexelCount,
+              "instance property texture budget must match layout plus builtins");
+
+std::uint32_t propertyTextureTexelCount(const InstancePropertyLayout& layout) {
+    std::uint32_t texels = 0;
+    for (const AttributeProperty& property : layout.properties()) {
+        const std::optional<std::uint32_t> index = layout.textureTexelIndex(property.nameId);
+        if (!index.has_value()) {
+            continue;
+        }
+        texels = std::max(
+            texels, static_cast<std::uint32_t>(*index) +
+                        static_cast<std::uint32_t>((property.gpuSize + 15u) / 16u));
+    }
+    return texels;
+}
+
 std::uint16_t halfFromFloat(const float value) {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
@@ -193,6 +212,24 @@ bool EcsBatchBuilder::usesInstancePropertyTexture(const GraphicsArchetype& arche
                nullptr;
 }
 
+std::uint32_t EcsBatchBuilder::maxEntitiesForBatch(
+    const GraphicsArchetype* archetype) const noexcept {
+    std::uint32_t limit = m_maxEntitiesPerBatch;
+    if (archetype == nullptr || !usesInstancePropertyTexture(*archetype)) {
+        return limit;
+    }
+    const InstancePropertyLayout layout = InstancePropertyLayout::fromArchetype(*archetype);
+    const std::uint32_t texels = propertyTextureTexelCount(layout);
+    if (texels == 0) {
+        return limit;
+    }
+    const std::uint32_t textureCapacity = InstancePropertyTexture::maxCapacityFor(texels);
+    if (textureCapacity == 0) {
+        return 1;
+    }
+    return limit == 0 ? textureCapacity : std::min(limit, textureCapacity);
+}
+
 InstancePropertyTexture* EcsBatchBuilder::findInstancePropertyTexture(
     const BatchId batchId) noexcept {
     const auto it = m_instancePropertyTextures.find(batchId);
@@ -233,7 +270,7 @@ Vec4 EcsBatchBuilder::instancePropertyTextureParams(const BatchId batchId) const
                 static_cast<float>(batch->instancePropertyMask));
 }
 
-std::optional<std::uint16_t> EcsBatchBuilder::instancePropertyTexel(
+std::optional<std::uint32_t> EcsBatchBuilder::instancePropertyTexel(
     const BatchId batchId, const std::uint32_t nameId) const noexcept {
     const RenderBatch* batch = m_table != nullptr ? m_table->batch(batchId) : nullptr;
     if (batch == nullptr || !batch->instancePropertyTexture || m_archetypes == nullptr ||
@@ -258,20 +295,11 @@ bool EcsBatchBuilder::ensureInstancePropertyTexture(
     const InstancePropertyLayout layout = InstancePropertyLayout::fromArchetype(archetype);
     if (!layout.valid()) {
         return fail(error, "instance property layout exceeds the " +
-                            std::to_string(InstancePropertyLayout::kMaxTextureVec4) +
-                            " vec4 texture budget");
+                            std::to_string(InstancePropertyLayout::kMaxTextureBytes) +
+                            " byte texture budget");
     }
 
-    std::uint32_t texels = 0;
-    for (const AttributeProperty& property : layout.properties()) {
-        const std::optional<std::uint16_t> index = layout.textureTexelIndex(property.nameId);
-        if (!index.has_value()) {
-            continue;
-        }
-        texels = std::max(
-            texels, static_cast<std::uint32_t>(*index) +
-                        static_cast<std::uint32_t>((property.gpuSize + 15u) / 16u));
-    }
+    const std::uint32_t texels = propertyTextureTexelCount(layout);
     if (texels > InstancePropertyTexture::kMaxTexelsPerInstance) {
         return fail(error, "instance property texture exceeds " +
                             std::to_string(InstancePropertyTexture::kMaxTexelsPerInstance) +
@@ -375,8 +403,12 @@ bool EcsBatchBuilder::rebuild(RenderWorld& renderWorld, std::string* error) {
                 ? m_archetypes->at(archetypeId).layoutId()
                 : 0;
         const BatchKey key = keyFor(renderWorld, slot, *m_table, layoutId);
+        const GraphicsArchetype* archetype =
+            m_archetypes != nullptr && archetypeId < m_archetypes->count()
+                ? &m_archetypes->at(archetypeId)
+                : nullptr;
         const BatchSlot batchSlot =
-            m_table->acquire(key, m_maxEntitiesPerBatch, archetypeId);
+            m_table->acquire(key, maxEntitiesForBatch(archetype), archetypeId);
         if (!batchSlot.valid()) {
             return fail(error, "failed to allocate a batch or GPU range");
         }
@@ -390,10 +422,6 @@ bool EcsBatchBuilder::rebuild(RenderWorld& renderWorld, std::string* error) {
         }
         addBatchSlot(batchSlot.batch, slot);
 
-        const GraphicsArchetype* archetype =
-            m_archetypes != nullptr && archetypeId < m_archetypes->count()
-                ? &m_archetypes->at(archetypeId)
-                : nullptr;
         if (archetype != nullptr) {
             batch->instancePropertyMask =
                 m_store->stride() >=
@@ -502,11 +530,15 @@ bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
                 ? m_archetypes->at(archetypeId).layoutId()
                 : 0;
         const BatchKey key = keyFor(renderWorld, slot, *m_table, layoutId);
+        const GraphicsArchetype* archetype =
+            m_archetypes != nullptr && archetypeId < m_archetypes->count()
+                ? &m_archetypes->at(archetypeId)
+                : nullptr;
         const bool keepBatch = hasOldSlot && oldBatch->key == key;
 
         if (!keepBatch) {
             const BatchSlot newSlot =
-                m_table->acquire(key, m_maxEntitiesPerBatch, archetypeId);
+                m_table->acquire(key, maxEntitiesForBatch(archetype), archetypeId);
             if (!newSlot.valid()) {
                 return fail(error, "failed to allocate a batch or GPU range");
             }
@@ -525,10 +557,6 @@ bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
             addBatchSlot(newSlot.batch, slot);
             affectedBatches.push_back(newSlot.batch);
 
-            const GraphicsArchetype* archetype =
-                m_archetypes != nullptr && archetypeId < m_archetypes->count()
-                    ? &m_archetypes->at(archetypeId)
-                    : nullptr;
             RenderBatch* newBatch = m_table->batch(newSlot.batch);
             if (newBatch != nullptr && archetype != nullptr) {
                 newBatch->instancePropertyMask =
@@ -551,10 +579,6 @@ bool EcsBatchBuilder::update(RenderWorld& renderWorld, DirtyTracker& dirty,
         }
 
         m_slotArchetypes[slot] = archetypeId;
-        const GraphicsArchetype* archetype =
-            m_archetypes != nullptr && archetypeId < m_archetypes->count()
-                ? &m_archetypes->at(archetypeId)
-                : nullptr;
         if (hasFlag(flags, DirtyFlags::Transform)) {
             if (!enqueueTransform(renderWorld, slot, oldBatchId, oldSlotInBatch, archetype,
                                   error)) {
@@ -747,7 +771,7 @@ bool EcsBatchBuilder::writeInstancePropertyTexture(
         if (isHdrpInstanceProperty(property.nameId)) {
             continue;
         }
-        const std::optional<std::uint16_t> texelIndex =
+        const std::optional<std::uint32_t> texelIndex =
             layout.textureTexelIndex(property.nameId);
         if (!texelIndex.has_value() || *texelIndex >= texels.size()) {
             continue;

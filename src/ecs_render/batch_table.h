@@ -66,7 +66,7 @@ struct RenderBatch {
     bool instancePropertyTexture = false;
     std::uint16_t instancePropertyTextureWidth = 0;
     std::uint16_t instancePropertyTextureHeight = 0;
-    std::uint16_t instancePropertyTextureTexels = 0;
+    std::uint32_t instancePropertyTextureTexels = 0;
     std::uint64_t propertyOffset = 0;
     std::uint64_t propertyBytes = 0;
     std::vector<std::uint32_t> freeSlots;

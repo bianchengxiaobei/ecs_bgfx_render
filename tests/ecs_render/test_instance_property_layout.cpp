@@ -132,26 +132,26 @@ TEST_CASE("InstancePropertyLayout supports the vec4 attribute and texture budget
     CHECK(textureLayout.vec4Count() == 9);
     CHECK_FALSE(textureLayout.fitsAttributeBudget());
 
-    std::vector<InstanceProperty> maxTextureProperties;
-    for (std::uint32_t i = 0; i < InstancePropertyLayout::kMaxTextureVec4; ++i) {
-        maxTextureProperties.push_back(InstanceProperty{i + 1, 16, 16, i + 1});
+    CHECK(InstancePropertyLayout::kMaxTextureVec4 == 1'048'576u);
+    std::vector<InstanceProperty> expandedTextureProperties;
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        expandedTextureProperties.push_back(InstanceProperty{i + 1, 65'520, 65'520, i + 1});
     }
-    const InstancePropertyLayout maxTexture(maxTextureProperties);
-    CHECK(maxTexture.valid());
-    CHECK(maxTexture.byteSize() == InstancePropertyLayout::kMaxTextureBytes);
-    CHECK(maxTexture.vec4Count() == InstancePropertyLayout::kMaxTextureVec4);
-    CHECK_FALSE(maxTexture.fitsAttributeBudget());
+    const InstancePropertyLayout expandedTexture(expandedTextureProperties);
+    CHECK(expandedTexture.valid());
+    CHECK(expandedTexture.byteSize() == 196'560u);
+    CHECK(expandedTexture.vec4Count() == 12'285u);
+    CHECK(expandedTexture.properties()[2].byteOffset == 131'040u);
+    CHECK_FALSE(expandedTexture.fitsAttributeBudget());
 
-    std::vector<InstanceProperty> tooManyProperties = maxTextureProperties;
-    tooManyProperties.push_back(InstanceProperty{
-        InstancePropertyLayout::kMaxTextureVec4 + 1,
-        16,
-        16,
-        InstancePropertyLayout::kMaxTextureVec4 + 1});
-    const InstancePropertyLayout tooMany(tooManyProperties);
-    CHECK_FALSE(tooMany.valid());
-    CHECK(tooMany.properties().empty());
-    CHECK(tooMany.layoutId() == 0);
+    std::vector<InstanceProperty> tooManyTextureProperties;
+    for (std::uint32_t i = 0; i < 257; ++i) {
+        tooManyTextureProperties.push_back(InstanceProperty{i + 1, 65'520, 65'520, i + 1});
+    }
+    const InstancePropertyLayout tooManyTexture(tooManyTextureProperties);
+    CHECK_FALSE(tooManyTexture.valid());
+    CHECK(tooManyTexture.properties().empty());
+    CHECK(tooManyTexture.layoutId() == 0);
 
     const InstancePropertyLayout largeProperty(
         std::vector<InstanceProperty>{InstanceProperty{1, 132, 132, 1}});
@@ -159,18 +159,16 @@ TEST_CASE("InstancePropertyLayout supports the vec4 attribute and texture budget
     CHECK_FALSE(largeProperty.fitsAttributeBudget());
 
     const InstancePropertyLayout maxSingleProperty(
-        std::vector<InstanceProperty>{InstanceProperty{
-            1, InstancePropertyLayout::kMaxTextureBytes,
-            InstancePropertyLayout::kMaxTextureBytes, 1}});
+        std::vector<InstanceProperty>{InstanceProperty{1, 65'520, 65'520, 1}});
     CHECK(maxSingleProperty.valid());
-    CHECK(maxSingleProperty.byteSize() == InstancePropertyLayout::kMaxTextureBytes);
+    CHECK(maxSingleProperty.byteSize() == 65'520u);
     CHECK_FALSE(maxSingleProperty.fitsAttributeBudget());
 
-    const InstancePropertyLayout singleTooLarge(
-        std::vector<InstanceProperty>{InstanceProperty{
-            1, InstancePropertyLayout::kMaxTextureBytes + 4,
-            InstancePropertyLayout::kMaxTextureBytes + 4, 1}});
-    CHECK_FALSE(singleTooLarge.valid());
+    const InstancePropertyLayout wholeByteProperty(
+        std::vector<InstanceProperty>{InstanceProperty{1, 65'535, 65'535, 1}});
+    CHECK(wholeByteProperty.valid());
+    CHECK(wholeByteProperty.byteSize() == 65'535u);
+    CHECK_FALSE(wholeByteProperty.fitsAttributeBudget());
 
     const InstancePropertyLayout zeroSize(
         std::vector<InstanceProperty>{InstanceProperty{1, 0, 4, 1}});

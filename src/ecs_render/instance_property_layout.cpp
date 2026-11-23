@@ -24,8 +24,8 @@ bool isBuiltinTextureProperty(const std::uint32_t nameId) noexcept {
            nameId == materialPropertyNameId(generated::kUnitySHCoefficientsName);
 }
 
-std::uint16_t texelCountForBytes(const std::uint16_t bytes) noexcept {
-    return static_cast<std::uint16_t>((bytes + 15u) / 16u);
+std::uint32_t texelCountForBytes(const std::uint16_t bytes) noexcept {
+    return (static_cast<std::uint32_t>(bytes) + 15u) / 16u;
 }
 
 } // namespace
@@ -62,7 +62,7 @@ InstancePropertyLayout::InstancePropertyLayout(
             break;
         }
 
-        property.byteOffset = static_cast<std::uint16_t>(start);
+        property.byteOffset = start;
         offset = start + property.gpuSize;
     }
 
@@ -74,8 +74,8 @@ InstancePropertyLayout::InstancePropertyLayout(
         return;
     }
 
-    m_byteSize = static_cast<std::uint16_t>(offset);
-    m_vec4Count = static_cast<std::uint16_t>((offset + 15) / 16);
+    m_byteSize = offset;
+    m_vec4Count = (offset + 15u) / 16u;
     computeLayoutId();
 }
 
@@ -123,7 +123,7 @@ std::uint32_t InstancePropertyLayout::customTexelCount() const noexcept {
     return count;
 }
 
-std::optional<std::uint16_t> InstancePropertyLayout::textureTexelIndex(
+std::optional<std::uint32_t> InstancePropertyLayout::textureTexelIndex(
     const std::uint32_t nameId) const noexcept {
     if (nameId == materialPropertyNameId(generated::kBaseColorName)) {
         return generated::kBaseColorTexel;
@@ -150,7 +150,7 @@ std::optional<std::uint16_t> InstancePropertyLayout::textureTexelIndex(
         return generated::kUnitySHCoefficientsTexel;
     }
 
-    std::uint16_t customIndex = generated::kBuiltinTexelCount;
+    std::uint32_t customIndex = generated::kBuiltinTexelCount;
     for (const AttributeProperty& property : m_properties) {
         if (isBuiltinTextureProperty(property.nameId)) {
             continue;
@@ -158,8 +158,7 @@ std::optional<std::uint16_t> InstancePropertyLayout::textureTexelIndex(
         if (property.nameId == nameId) {
             return customIndex;
         }
-        customIndex = static_cast<std::uint16_t>(
-            customIndex + texelCountForBytes(property.gpuSize));
+        customIndex += texelCountForBytes(property.gpuSize);
     }
     return std::nullopt;
 }

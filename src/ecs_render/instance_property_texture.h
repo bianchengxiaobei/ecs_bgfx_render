@@ -18,8 +18,16 @@ class InstancePropertyTexture {
 public:
     static constexpr std::uint16_t kDefaultWidth = 2048;
     static constexpr std::uint16_t kMaxHeight = 16384;
-    static constexpr std::uint16_t kMaxTexelsPerInstance = 512;
+    static constexpr std::uint32_t kMaxTexelsPerInstance = 1'048'591u;
     static_assert(kDefaultWidth == 2048, "shader texture width uses a fixed 2048 texel stride");
+
+    static constexpr std::uint32_t maxCapacityFor(const std::uint32_t texelsPerInstance) noexcept {
+        return texelsPerInstance == 0
+                   ? 0u
+                   : static_cast<std::uint32_t>(
+                         (static_cast<std::uint64_t>(kDefaultWidth) * kMaxHeight) /
+                         texelsPerInstance);
+    }
 
     InstancePropertyTexture() = default;
     ~InstancePropertyTexture();
@@ -29,12 +37,12 @@ public:
     InstancePropertyTexture(InstancePropertyTexture&& other) noexcept;
     InstancePropertyTexture& operator=(InstancePropertyTexture&& other) noexcept;
 
-    bool initialize(gfx::ResourceManager* resources, std::uint16_t texelsPerInstance,
+    bool initialize(gfx::ResourceManager* resources, std::uint32_t texelsPerInstance,
                     std::uint32_t capacity, std::string name = {});
     void release();
 
     bool setSlot(std::uint32_t slot, std::span<const Vec4> texels);
-    bool setTexel(std::uint32_t slot, std::uint16_t texel, Vec4 value);
+    bool setTexel(std::uint32_t slot, std::uint32_t texel, Vec4 value);
     bool flush();
 
     bool initialized() const noexcept { return m_initialized; }
@@ -49,7 +57,7 @@ public:
     gfx::TextureHandle handle() const noexcept { return m_texture; }
     std::uint16_t width() const noexcept { return m_width; }
     std::uint16_t height() const noexcept { return m_height; }
-    std::uint16_t texelsPerInstance() const noexcept { return m_texelsPerInstance; }
+    std::uint32_t texelsPerInstance() const noexcept { return m_texelsPerInstance; }
     std::uint32_t capacity() const noexcept { return m_capacity; }
     std::span<const Vec4> data() const noexcept { return m_data; }
 
@@ -61,7 +69,7 @@ private:
     std::uint32_t m_capacity = 0;
     std::uint16_t m_width = 0;
     std::uint16_t m_height = 0;
-    std::uint16_t m_texelsPerInstance = 0;
+    std::uint32_t m_texelsPerInstance = 0;
     std::uint32_t m_dirtyFirstRow = 0;
     std::uint32_t m_dirtyLastRow = 0;
     std::uint32_t m_lastUploadFirstRow = 0;

@@ -43,7 +43,7 @@ public:
     gfx::TextureHandle instancePropertyTexture(BatchId batchId) const noexcept;
     std::span<const Vec4> instancePropertyTextureData(BatchId batchId) const noexcept;
     Vec4 instancePropertyTextureParams(BatchId batchId) const noexcept;
-    std::optional<std::uint16_t> instancePropertyTexel(BatchId batchId,
+    std::optional<std::uint32_t> instancePropertyTexel(BatchId batchId,
                                                        std::uint32_t nameId) const noexcept;
 
     const UploadQueue& uploads() const noexcept { return m_uploads; }
@@ -79,6 +79,7 @@ private:
     InstancePropertyTexture* findInstancePropertyTexture(BatchId batchId) noexcept;
     const InstancePropertyTexture* findInstancePropertyTexture(BatchId batchId) const noexcept;
     static bool usesInstancePropertyTexture(const GraphicsArchetype& archetype);
+    std::uint32_t maxEntitiesForBatch(const GraphicsArchetype* archetype) const noexcept;
     bool enqueueProperties(const RenderWorld& renderWorld, std::uint32_t slot,
                            BatchId batchId, std::uint32_t slotInBatch,
                            const GraphicsArchetype& archetype, std::string* error);
