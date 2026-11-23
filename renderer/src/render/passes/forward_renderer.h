@@ -147,7 +147,9 @@ class ForwardRenderer {
 
     struct PickResult {
         bool ready = false;
+        bool box = false;
         uint32_t slot = UINT32_MAX;
+        std::vector<uint32_t> slots;
         uint64_t sequence = 0;
     };
 
@@ -182,6 +184,8 @@ class ForwardRenderer {
     void setEcsOcclusionEnabled(bool enabled);
     bool ecsOcclusionEnabled() const { return m_ecsOcclusionEnabled; }
     void requestPick(float normalizedX, float normalizedY);
+    void requestBoxPick(float normalizedX0, float normalizedY0, float normalizedX1,
+                        float normalizedY1);
     void clearPickResult();
     const PickResult& pickResult() const { return m_pickResult; }
     bool pickPending() const { return m_pickRequested || m_pickPassRecorded || m_pickReadbackPending; }
@@ -341,9 +345,10 @@ class ForwardRenderer {
     void releaseHiZReadbackTexture();
     void addHiZPasses(RenderGraph& graph, RenderGraphTextureHandle depth, uint16_t width,
                       uint16_t height);
+    enum class PickMode : uint8_t { None, Point, Box };
     void pollPickReadback();
     void submitPickReadback();
-    bool ensurePickReadbackTexture();
+    bool ensurePickReadbackTexture(uint16_t width, uint16_t height);
     void releasePickReadbackTexture();
     void addPickingPass(RenderGraph& graph, RenderGraphTextureHandle depth, uint16_t width,
                         uint16_t height);
@@ -713,14 +718,22 @@ class ForwardRenderer {
     gfx::UniformHandle m_pickModelUniform;
     gfx::UniformHandle m_pickIdUniform;
     gfx::TextureHandle m_pickReadbackTexture;
-    std::array<uint8_t, 4> m_pickReadbackData{};
+    std::vector<uint8_t> m_pickReadbackData;
     std::vector<EcsPickInstance> m_pickInstances;
     EcsPickInstance m_selectedPick;
     PickResult m_pickResult;
     float m_pickX = 0.0f;
     float m_pickY = 0.0f;
+    float m_pickBoxX0 = 0.0f;
+    float m_pickBoxY0 = 0.0f;
+    float m_pickBoxX1 = 1.0f;
+    float m_pickBoxY1 = 1.0f;
     uint16_t m_pickPixelX = 0;
     uint16_t m_pickPixelY = 0;
+    uint16_t m_pickRegionX = 0;
+    uint16_t m_pickRegionY = 0;
+    uint16_t m_pickRegionWidth = 0;
+    uint16_t m_pickRegionHeight = 0;
     uint32_t m_pickReadbackFrame = 0;
     uint32_t m_selectedPickSlot = UINT32_MAX;
     uint64_t m_pickSequence = 0;
@@ -728,6 +741,9 @@ class ForwardRenderer {
     bool m_pickQueued = false;
     bool m_pickPassRecorded = false;
     bool m_pickReadbackPending = false;
+    bool m_pickReadbackBox = false;
+    PickMode m_pickMode = PickMode::None;
+    PickMode m_queuedPickMode = PickMode::None;
     bool m_selectedPickValid = false;
     ViewState m_viewState;
     Camera m_camera;

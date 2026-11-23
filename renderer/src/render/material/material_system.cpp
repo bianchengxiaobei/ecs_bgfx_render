@@ -85,6 +85,39 @@ void MaterialSamplers::shutdown(gfx::ResourceManager& resources) {
     emissiveMap = {};
 }
 
+WireframeIndexData buildWireframeIndexData(const asset::Mesh& mesh) {
+    WireframeIndexData data;
+    data.indices.reserve(mesh.indices.size() * 2);
+    auto appendRange = [&](const uint32_t first, const uint32_t count) {
+        GpuMesh::WireframeRange range;
+        range.indexOffset = static_cast<uint32_t>(data.indices.size());
+        const std::size_t end =
+            std::min<std::size_t>(static_cast<std::size_t>(first) + count,
+                                  mesh.indices.size());
+        for (std::size_t index = first; index + 2 < end; index += 3) {
+            const uint32_t a = mesh.indices[index + 0];
+            const uint32_t b = mesh.indices[index + 1];
+            const uint32_t c = mesh.indices[index + 2];
+            data.indices.push_back(a);
+            data.indices.push_back(b);
+            data.indices.push_back(b);
+            data.indices.push_back(c);
+            data.indices.push_back(c);
+            data.indices.push_back(a);
+        }
+        range.indexCount = static_cast<uint32_t>(data.indices.size()) - range.indexOffset;
+        data.ranges.push_back(range);
+    };
+    if (mesh.submeshes.empty()) {
+        appendRange(0, static_cast<uint32_t>(mesh.indices.size()));
+    } else {
+        for (const asset::SubMesh& submesh : mesh.submeshes) {
+            appendRange(submesh.indexOffset, submesh.indexCount);
+        }
+    }
+    return data;
+}
+
 bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& scene) {
     m_resources = &resources;
     if (!m_samplers.init(resources)) {
@@ -205,32 +238,21 @@ bool MaterialSystem::ensureWireframeBuffers(gfx::ResourceManager& resources, con
             continue;
         }
 
-        std::vector<uint32_t> wireframeIndices;
-        wireframeIndices.reserve(mesh.indices.size() * 2);
-        for (std::size_t index = 0; index + 2 < mesh.indices.size(); index += 3) {
-            const uint32_t a = mesh.indices[index + 0];
-            const uint32_t b = mesh.indices[index + 1];
-            const uint32_t c = mesh.indices[index + 2];
-            wireframeIndices.push_back(a);
-            wireframeIndices.push_back(b);
-            wireframeIndices.push_back(b);
-            wireframeIndices.push_back(c);
-            wireframeIndices.push_back(c);
-            wireframeIndices.push_back(a);
-        }
-        if (wireframeIndices.empty()) {
+        WireframeIndexData wireframe = buildWireframeIndexData(mesh);
+        if (wireframe.indices.empty()) {
             continue;
         }
 
         gfx::BufferDesc desc;
         desc.type = gfx::BufferType::Index;
-        desc.data = wireframeIndices.data();
-        desc.size = static_cast<uint32_t>(wireframeIndices.size() * sizeof(uint32_t));
-        desc.count = static_cast<uint32_t>(wireframeIndices.size());
+        desc.data = wireframe.indices.data();
+        desc.size = static_cast<uint32_t>(wireframe.indices.size() * sizeof(uint32_t));
+        desc.count = static_cast<uint32_t>(wireframe.indices.size());
         desc.flags = BGFX_BUFFER_INDEX32;
         desc.name = mesh.name + ".wire.ib";
         gpuMesh.wireframeIndexBuffer = resources.createBuffer(desc);
-        gpuMesh.wireframeIndexCount = static_cast<uint32_t>(wireframeIndices.size());
+        gpuMesh.wireframeIndexCount = static_cast<uint32_t>(wireframe.indices.size());
+        gpuMesh.wireframeRanges = std::move(wireframe.ranges);
         if (!gpuMesh.wireframeIndexBuffer.valid()) {
             HBG_LOGE("material system: failed to create wireframe index buffer for '{}'", mesh.name);
             return false;

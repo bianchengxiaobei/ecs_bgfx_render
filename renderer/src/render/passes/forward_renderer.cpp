@@ -496,6 +496,9 @@ void ForwardRenderer::setDrawSource(const EcsDrawSource* source) {
     m_pickRequested = false;
     m_pickQueued = false;
     m_pickPassRecorded = false;
+    m_pickMode = PickMode::None;
+    m_queuedPickMode = PickMode::None;
+    m_pickReadbackBox = false;
     m_selectedPickSlot = UINT32_MAX;
     m_selectedPickValid = false;
     m_selectedPick = {};
@@ -519,9 +522,31 @@ void ForwardRenderer::setEcsOcclusionEnabled(bool enabled) {
 void ForwardRenderer::requestPick(const float normalizedX, const float normalizedY) {
     m_pickX = std::clamp(normalizedX, 0.0f, 1.0f);
     m_pickY = std::clamp(normalizedY, 0.0f, 1.0f);
+    m_pickMode = PickMode::Point;
     m_pickResult = {};
     if (m_pickRequested || m_pickPassRecorded || m_pickReadbackPending) {
         m_pickQueued = true;
+        m_queuedPickMode = PickMode::Point;
+        return;
+    }
+    m_pickRequested = true;
+}
+
+void ForwardRenderer::requestBoxPick(const float normalizedX0, const float normalizedY0,
+                                     const float normalizedX1, const float normalizedY1) {
+    const float x0 = std::clamp(normalizedX0, 0.0f, 1.0f);
+    const float y0 = std::clamp(normalizedY0, 0.0f, 1.0f);
+    const float x1 = std::clamp(normalizedX1, 0.0f, 1.0f);
+    const float y1 = std::clamp(normalizedY1, 0.0f, 1.0f);
+    m_pickBoxX0 = std::min(x0, x1);
+    m_pickBoxY0 = std::min(y0, y1);
+    m_pickBoxX1 = std::max(x0, x1);
+    m_pickBoxY1 = std::max(y0, y1);
+    m_pickMode = PickMode::Box;
+    m_pickResult = {};
+    if (m_pickRequested || m_pickPassRecorded || m_pickReadbackPending) {
+        m_pickQueued = true;
+        m_queuedPickMode = PickMode::Box;
         return;
     }
     m_pickRequested = true;
@@ -3559,12 +3584,14 @@ void ForwardRenderer::addHiZPasses(RenderGraph& graph, const RenderGraphTextureH
     m_hiZMaxRecorded = true;
 }
 
-bool ForwardRenderer::ensurePickReadbackTexture() {
-    if (m_resources == nullptr) {
+bool ForwardRenderer::ensurePickReadbackTexture(const uint16_t width,
+                                                const uint16_t height) {
+    if (m_resources == nullptr || width == 0 || height == 0) {
         return false;
     }
     const gfx::Texture* current = m_resources->texture(m_pickReadbackTexture);
-    if (current != nullptr && current->desc().width == 1 && current->desc().height == 1 &&
+    if (current != nullptr && current->desc().width == width &&
+        current->desc().height == height &&
         current->desc().format == gfx::TextureFormat::RGBA8) {
         return true;
     }
@@ -3573,15 +3600,15 @@ bool ForwardRenderer::ensurePickReadbackTexture() {
     }
 
     gfx::TextureDesc desc;
-    desc.width = 1;
-    desc.height = 1;
+    desc.width = width;
+    desc.height = height;
     desc.format = gfx::TextureFormat::RGBA8;
     desc.flags = BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK |
                  BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
     desc.name = "ecs.pickReadback";
     m_pickReadbackTexture = m_resources->createTexture(desc);
     if (!m_pickReadbackTexture.valid()) {
-        HBG_LOGW("picking: failed to create 1x1 readback texture");
+        HBG_LOGW("picking: failed to create {}x{} readback texture", width, height);
         return false;
     }
     return true;
@@ -3592,12 +3619,17 @@ void ForwardRenderer::releasePickReadbackTexture() {
         m_resources->destroyTexture(m_pickReadbackTexture);
     }
     m_pickReadbackTexture = {};
-    m_pickReadbackData.fill(0);
+    m_pickReadbackData.clear();
     m_pickReadbackPending = false;
     m_pickReadbackFrame = 0;
     m_pickPassRecorded = false;
     m_pickQueued = false;
     m_pickRequested = false;
+    m_pickMode = PickMode::None;
+    m_queuedPickMode = PickMode::None;
+    m_pickReadbackBox = false;
+    m_pickRegionWidth = 0;
+    m_pickRegionHeight = 0;
 }
 
 void ForwardRenderer::pollPickReadback() {
@@ -3607,15 +3639,44 @@ void ForwardRenderer::pollPickReadback() {
     m_pickReadbackPending = false;
     m_pickReadbackFrame = 0;
 
-    const uint32_t id = static_cast<uint32_t>(m_pickReadbackData[0]) |
-                        (static_cast<uint32_t>(m_pickReadbackData[1]) << 8u) |
-                        (static_cast<uint32_t>(m_pickReadbackData[2]) << 16u);
+    m_pickResult = {};
     m_pickResult.ready = true;
-    m_pickResult.slot = id == 0 ? UINT32_MAX : id - 1u;
+    m_pickResult.box = m_pickReadbackBox;
+    const std::size_t pixelCount = m_pickReadbackData.size() / 4u;
+    auto idAt = [&](const std::size_t pixel) {
+        const std::size_t offset = pixel * 4u;
+        return static_cast<std::uint32_t>(m_pickReadbackData[offset]) |
+               (static_cast<std::uint32_t>(m_pickReadbackData[offset + 1u]) << 8u) |
+               (static_cast<std::uint32_t>(m_pickReadbackData[offset + 2u]) << 16u);
+    };
+    if (m_pickReadbackBox) {
+        m_pickResult.slots.reserve(pixelCount);
+        for (std::size_t pixel = 0; pixel < pixelCount; ++pixel) {
+            const std::uint32_t id = idAt(pixel);
+            if (id != 0 && id <= 0x00ffffffu) {
+                m_pickResult.slots.push_back(id - 1u);
+            }
+        }
+        std::sort(m_pickResult.slots.begin(), m_pickResult.slots.end());
+        m_pickResult.slots.erase(
+            std::unique(m_pickResult.slots.begin(), m_pickResult.slots.end()),
+            m_pickResult.slots.end());
+        if (!m_pickResult.slots.empty()) {
+            m_pickResult.slot = m_pickResult.slots.front();
+        }
+    } else if (pixelCount != 0) {
+        const std::uint32_t id = idAt(0);
+        m_pickResult.slot = id == 0 ? UINT32_MAX : id - 1u;
+        if (m_pickResult.slot != UINT32_MAX) {
+            m_pickResult.slots.push_back(m_pickResult.slot);
+        }
+    }
     m_pickResult.sequence = ++m_pickSequence;
     if (m_pickQueued) {
         m_pickQueued = false;
         m_pickRequested = true;
+        m_pickMode = m_queuedPickMode;
+        m_queuedPickMode = PickMode::None;
     }
 }
 
@@ -3625,9 +3686,13 @@ void ForwardRenderer::submitPickReadback() {
         return;
     }
     m_pickPassRecorded = false;
-    m_pickReadbackData.fill(0);
+    const uint32_t bytes =
+        static_cast<uint32_t>(m_pickRegionWidth) * m_pickRegionHeight * 4u;
+    m_pickReadbackData.assign(bytes, 0);
     m_pickReadbackFrame =
-        bgfx::read({.handle = m_resources->native(m_pickReadbackTexture), .width = 1, .height = 1},
+        bgfx::read({.handle = m_resources->native(m_pickReadbackTexture),
+                    .width = m_pickRegionWidth,
+                    .height = m_pickRegionHeight},
                    m_pickReadbackData.data());
     m_pickReadbackPending = true;
     if (m_pickReadbackFrame == 0) {
@@ -3638,7 +3703,7 @@ void ForwardRenderer::submitPickReadback() {
 void ForwardRenderer::addPickingPass(RenderGraph& graph, const RenderGraphTextureHandle depth,
                                      const uint16_t width, const uint16_t height) {
     if (!m_pickRequested || m_ecsDrawSource == nullptr || !depth.valid() || width == 0 ||
-        height == 0 || m_pickReadbackPending || m_pickPassRecorded || !ensurePickReadbackTexture()) {
+        height == 0 || m_pickReadbackPending || m_pickPassRecorded) {
         return;
     }
     const gfx::ProgramHandle program =
@@ -3648,10 +3713,35 @@ void ForwardRenderer::addPickingPass(RenderGraph& graph, const RenderGraphTextur
         return;
     }
 
-    m_pickPixelX = static_cast<uint16_t>(
-        std::min(static_cast<uint32_t>(m_pickX * static_cast<float>(width)), width - 1u));
-    m_pickPixelY = static_cast<uint16_t>(
-        std::min(static_cast<uint32_t>(m_pickY * static_cast<float>(height)), height - 1u));
+    auto toPixel = [](const float normalized, const uint16_t extent) {
+        return static_cast<std::uint32_t>(normalized * static_cast<float>(extent));
+    };
+    if (m_pickMode == PickMode::Box) {
+        const std::uint32_t x0 = std::min(toPixel(m_pickBoxX0, width), width - 1u);
+        const std::uint32_t y0 = std::min(toPixel(m_pickBoxY0, height), height - 1u);
+        const std::uint32_t x1 = std::min(toPixel(m_pickBoxX1, width), width - 1u);
+        const std::uint32_t y1 = std::min(toPixel(m_pickBoxY1, height), height - 1u);
+        m_pickRegionX = static_cast<std::uint16_t>(std::min(x0, x1));
+        m_pickRegionY = static_cast<std::uint16_t>(std::min(y0, y1));
+        m_pickRegionWidth =
+            static_cast<std::uint16_t>(std::max(x0, x1) - m_pickRegionX + 1u);
+        m_pickRegionHeight =
+            static_cast<std::uint16_t>(std::max(y0, y1) - m_pickRegionY + 1u);
+    } else {
+        m_pickPixelX = static_cast<std::uint16_t>(
+            std::min(toPixel(m_pickX, width), width - 1u));
+        m_pickPixelY = static_cast<std::uint16_t>(
+            std::min(toPixel(m_pickY, height), height - 1u));
+        m_pickRegionX = m_pickPixelX;
+        m_pickRegionY = m_pickPixelY;
+        m_pickRegionWidth = 1;
+        m_pickRegionHeight = 1;
+    }
+    if (!ensurePickReadbackTexture(m_pickRegionWidth, m_pickRegionHeight)) {
+        m_pickRequested = false;
+        return;
+    }
+    m_pickReadbackBox = m_pickMode == PickMode::Box;
 
     gfx::TextureDesc desc;
     desc.width = width;
@@ -3674,7 +3764,7 @@ void ForwardRenderer::addPickingPass(RenderGraph& graph, const RenderGraphTextur
 
     RenderGraphBuilder copyPass = graph.addRasterPass("Picking Readback Copy");
     copyPass.readTexture(target);
-    copyPass.setViewSize(1, 1);
+    copyPass.setViewSize(m_pickRegionWidth, m_pickRegionHeight);
     copyPass.allowCulling(false);
     copyPass.setRenderFunc([this, target](RenderGraphContext& context) {
         if (m_resources == nullptr || !m_pickReadbackTexture.valid()) {
@@ -3686,9 +3776,10 @@ void ForwardRenderer::addPickingPass(RenderGraph& graph, const RenderGraphTextur
             return;
         }
         bgfx::blit(context.viewId(),
-                   {.handle = destination, .width = 1, .height = 1},
-                   {.handle = source, .x = m_pickPixelX, .y = m_pickPixelY,
-                    .width = 1, .height = 1});
+                   {.handle = destination, .width = m_pickRegionWidth,
+                    .height = m_pickRegionHeight},
+                   {.handle = source, .x = m_pickRegionX, .y = m_pickRegionY,
+                    .width = m_pickRegionWidth, .height = m_pickRegionHeight});
         bgfx::touch(context.viewId());
     });
     m_pickRequested = false;
@@ -3803,6 +3894,17 @@ void ForwardRenderer::renderSelectionOutlinePass(gfx::Encoder& encoder, const bg
         mesh.wireframeIndexCount == 0) {
         return;
     }
+    std::uint32_t wireframeOffset = 0;
+    std::uint32_t wireframeCount = mesh.wireframeIndexCount;
+    if (!mesh.wireframeRanges.empty()) {
+        const std::size_t rangeIndex = std::min<std::size_t>(
+            m_selectedPick.subMeshIndex, mesh.wireframeRanges.size() - 1u);
+        wireframeOffset = mesh.wireframeRanges[rangeIndex].indexOffset;
+        wireframeCount = mesh.wireframeRanges[rangeIndex].indexCount;
+    }
+    if (wireframeCount == 0) {
+        return;
+    }
 
     encoder.setViewRect(view, 0, 0, width, height);
     encoder.setViewFrameBuffer(view, frameBuffer);
@@ -3811,7 +3913,7 @@ void ForwardRenderer::renderSelectionOutlinePass(gfx::Encoder& encoder, const bg
     encoder.setUniform(m_pickViewProjUniform, m_viewState.constants().nonJitteredViewProj.data());
     encoder.setUniform(m_pickModelUniform, m_selectedPick.world.data());
     bindPickVertexBuffer(encoder, m_selectedPick, mesh);
-    encoder.setIndexBuffer(mesh.wireframeIndexBuffer, 0, mesh.wireframeIndexCount);
+    encoder.setIndexBuffer(mesh.wireframeIndexBuffer, wireframeOffset, wireframeCount);
     encoder.submit(view, program);
 }
 

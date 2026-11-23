@@ -16,11 +16,24 @@ namespace hbg::render {
 gfx::VertexLayout meshVertexLayout();
 
 struct GpuMesh {
+    struct WireframeRange {
+        uint32_t indexOffset = 0;
+        uint32_t indexCount = 0;
+    };
+
     gfx::BufferHandle vertexBuffer;
     gfx::BufferHandle indexBuffer;
     gfx::BufferHandle wireframeIndexBuffer;
     uint32_t wireframeIndexCount = 0;
+    std::vector<WireframeRange> wireframeRanges;
 };
+
+struct WireframeIndexData {
+    std::vector<uint32_t> indices;
+    std::vector<GpuMesh::WireframeRange> ranges;
+};
+
+WireframeIndexData buildWireframeIndexData(const asset::Mesh& mesh);
 
 struct GpuMaterial {
     gfx::TextureHandle baseColorTexture;

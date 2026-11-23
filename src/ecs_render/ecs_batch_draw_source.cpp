@@ -505,6 +505,7 @@ bool EcsBatchDrawSource::buildPickInstance(const std::uint32_t slot,
 
     out.slot = slot;
     out.meshIndex = meshView;
+    out.subMeshIndex = 0;
     out.indexOffset = submesh.indexOffset;
     out.indexCount = submesh.indexCount;
     out.world = m_renderWorld->localToWorld()[slot];

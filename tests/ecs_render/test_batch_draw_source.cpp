@@ -6,6 +6,7 @@
 #include "ecs_render/batch_builder.h"
 #include "ecs_render/batch_table.h"
 #include "ecs_render/ecs_batch_draw_source.h"
+#include "render/material/material_system.h"
 #include "ecs_render/extraction.h"
 #include "ecs_render/graphics_archetype.h"
 #include "ecs_render/instance_batch_allocator.h"
@@ -72,6 +73,25 @@ asset::Mesh makeCube() {
     submesh.indexCount = 3;
     submesh.bounds = mesh.bounds;
     mesh.submeshes.push_back(submesh);
+    return mesh;
+}
+
+asset::Mesh makeTwoSubmeshCube() {
+    asset::Mesh mesh;
+    mesh.vertices.resize(6);
+    mesh.indices = {0, 1, 2, 3, 4, 5};
+    mesh.bounds.min = Vec3(-0.5f, -0.5f, -0.5f);
+    mesh.bounds.max = Vec3(0.5f, 0.5f, 0.5f);
+    asset::SubMesh first;
+    first.indexOffset = 0;
+    first.indexCount = 3;
+    first.bounds = mesh.bounds;
+    mesh.submeshes.push_back(first);
+    asset::SubMesh second;
+    second.indexOffset = 3;
+    second.indexCount = 3;
+    second.bounds = mesh.bounds;
+    mesh.submeshes.push_back(second);
     return mesh;
 }
 
@@ -782,6 +802,78 @@ TEST_CASE("EcsBatchDrawSource emits skinned entities as per-instance draws") {
     source.prepare(viewState);
     CHECK_FALSE(source.commandPathActive());
     CHECK(source.commands().empty());
+}
+
+TEST_CASE("Wireframe ranges follow mesh submesh boundaries") {
+    asset::Mesh mesh = makeTwoSubmeshCube();
+    const render::WireframeIndexData data = render::buildWireframeIndexData(mesh);
+    CHECK(data.indices.size() == 12);
+    REQUIRE(data.ranges.size() == 2);
+    CHECK(data.ranges[0].indexOffset == 0);
+    CHECK(data.ranges[0].indexCount == 6);
+    CHECK(data.ranges[1].indexOffset == 6);
+    CHECK(data.ranges[1].indexCount == 6);
+
+    asset::Mesh single;
+    single.indices = {0, 1, 2};
+    const render::WireframeIndexData singleData = render::buildWireframeIndexData(single);
+    CHECK(singleData.indices.size() == 6);
+    REQUIRE(singleData.ranges.size() == 1);
+    CHECK(singleData.ranges[0].indexOffset == 0);
+    CHECK(singleData.ranges[0].indexCount == 6);
+}
+
+TEST_CASE("EcsBatchDrawSource resolves each entity's selected submesh range") {
+    ecs::World world;
+    const entt::entity first = makeRenderable(world.registry(), 1.0f);
+    const entt::entity second = makeRenderable(world.registry(), 2.0f);
+    world.registry().get<ecs::MaterialMeshInfo>(second).submesh = 1;
+
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeLayout(), storeConfig()));
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t archetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, archetype, 2);
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+
+    ecs_asset::AssetRegistry assets;
+    const ecs_asset::MeshHandle mesh = assets.addMesh("twoSubmesh", makeTwoSubmeshCube());
+    const ecs_asset::MaterialHandle material =
+        assets.addMaterial("default", asset::Material{});
+    ecs_asset::EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets));
+    REQUIRE(bridge.sync(assets, renderWorld, &error, false));
+
+    EcsBatchDrawSource source(table, store, renderWorld, bridge, bridge.scene(), nullptr,
+                              &assets);
+    source.rebuild();
+
+    std::vector<render::EcsPickInstance> instances;
+    source.collectPickInstances(instances);
+    REQUIRE(instances.size() == 2);
+    std::uint32_t firstOffset = UINT32_MAX;
+    std::uint32_t secondOffset = UINT32_MAX;
+    for (const render::EcsPickInstance& instance : instances) {
+        CHECK(instance.subMeshIndex == 0);
+        CHECK(instance.indexCount == 3);
+        CHECK(instance.meshIndex < bridge.scene().meshes.size());
+        if (renderWorld.entity(instance.slot) == first) {
+            firstOffset = instance.indexOffset;
+        } else if (renderWorld.entity(instance.slot) == second) {
+            secondOffset = instance.indexOffset;
+        }
+    }
+    CHECK(firstOffset == 0);
+    CHECK(secondOffset == 3);
+    CHECK(bridge.findMeshView(0, 0, 0) != bridge.findMeshView(0, 0, 1));
+    (void)mesh;
+    (void)material;
 }
 
 TEST_CASE("EcsBatchDrawSource exposes pickable entity slots and skips disabled entities") {

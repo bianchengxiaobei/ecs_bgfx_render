@@ -53,6 +53,7 @@ struct EcsPickInstance {
     uint32_t indexCount = 0;
     uint32_t deformedVertexOffset = UINT32_MAX;
     uint32_t deformedVertexCount = 0;
+    uint32_t subMeshIndex = 0;
     Mat4 world = Mat4::identity();
     bool skinned = false;
     bool transparent = false;
