@@ -2,9 +2,11 @@
 
 在 C++20 中用 **entt** 重建 Unity **Entities Graphics 1.0.16** 的运行时能力，并以 **hdrp-bgfx** 作为渲染后端的新项目。
 
-> 当前状态：**M0 已完成**；M1 已收口；M2 已实现持久实例 buffer/上传、BatchTable、DirtyTracker、增量 EcsBatchBuilder 与 EcsDrawSource；ForwardRenderer 已用持久 buffer 实例化 forward opaque、prepass、GBuffer/deferred、motion vectors、shadow caster、逐实例透明与 ForwardOnly/Unlit，并接入 BatchFilterSettings（light layer/shadow/motion filter）（deferred、motion、unlit 在 D3D11/Vulkan，forward/transparent 在 Vulkan 的截图与参考一致）。M5 五属性已覆盖 forward/unlit/GBuffer/deferred/透明/属性 alpha clip，并接通 prepass/shadow 属性裁剪。
-> 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行，D3D11 + Vulkan 的 `gfx-test` 与 `render-test` 已通过。
-> 后续实现严格按照 `docs/` 中的文档和 `docs/13-milestones.md` 的检查单逐步推进。
+> GitHub 仓库：<https://github.com/bianchengxiaobei/ecs_bgfx_render>
+>
+> 当前状态：**M0–M12 已完成并通过 D3D11/Vulkan 回归**；已接入 ECS 持久实例数据、批处理、剔除/DrawCommand、间接绘制、多视图、材质属性、lightmap/SH、Hi-Z、蒙皮/BlendShape、拾取/选中和 DebugUI。T2 进展：T2-01 Phase 1（256 vec4 / 512 texels）、T2-03（slot/entity picking 过滤、蒙皮拾取/轮廓）、T2-04（variable sparse，任意 influence）和 T2-07（可选变形 bounds）已完成；T2-01 多纹理、T2-03 框选/逐 submesh 仍保留在 backlog。
+> 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行；当前 `ecs_graphics_tests` 为 **204 cases / 15660 assertions**，Debug/RWDI `ctest` 和 D3D11/Vulkan 全量 CI 均通过。
+> 设计、边界和验收记录以 `docs/` 为准；每次功能变更先补测试/验收脚本，再写实现。
 
 ## 基线
 
@@ -59,10 +61,8 @@ cmake --build --preset vs2022-local-debug
 ctest --preset vs2022-local-debug
 
 # 新渲染器测试
-.\build\vs2022
-enderer\Debug\hbg.exe --backend=d3d11 --gfx-test
-.\build\vs2022
-enderer\Debug\hbg.exe --backend=vulkan --gfx-test
+.\build\vs2022\renderer\Debug\hbg.exe --backend=d3d11 --gfx-test
+.\build\vs2022\renderer\Debug\hbg.exe --backend=vulkan --gfx-test
 
 # 1M 静态实体导入 + RenderWorld 提取基准
 .\build\vs2022\tools\RelWithDebInfo\ecs_static_bench.exe --count=1000000
@@ -280,6 +280,16 @@ enderer\Debug\hbg.exe --backend=vulkan --gfx-test
 
 > Shader 构建说明：本机 shaderc 的 DXBC `-O 3` 对 `forward.fs` 很慢（单变体约 7–15 分钟），M0 使用 `renderer/shaders/build` 中已生成的二进制，并在本地预设中设置 `HBG_BUILD_SHADERS=OFF`。当前 seed 已完整（manifest 798/798）；CI 用 `shader_build.py --check` 做快速完整性校验，全量重建仍走 `docs/12-testing-benchmarks.md` 的 shader 任务，不要在每次 C++ 构建时触发。
 
+## 测试策略
+
+- **开发中**：运行受影响文件的定向单测，再跑 1 个相关 smoke；例如：
+  ```powershell
+  .\build\vs2022\tests\RelWithDebInfo\ecs_graphics_tests.exe -sf=*test_batch_draw_source.cpp
+  ```
+- **提交前**：跑完整 `ecs_graphics_tests`，再跑受影响的 D3D11/Vulkan smoke。
+- **合并/夜间**：跑完整 `tools/ci_regression.ps1`；日常可加 `-SkipBench`，shader 变更再加 `-ShaderBuild`。
+- 涉及共享数据布局、shader、allocator、command path 的改动，必须跑双后端截图回归。
+
 ## 已知限制
 
 - 不支持直接复用 Unity Shader/HDRP 资产、Unity Editor、SubScene、Baker 或 Companion 组件。
@@ -293,7 +303,7 @@ enderer\Debug\hbg.exe --backend=vulkan --gfx-test
 - D3D11 bgfx per-instance compute-deformed batching 不可用；全量 shader build 不在常规 C++ 构建中触发。
 - 详细决策与取舍见 `docs/14-risks-decisions.md`；第二年 T2 范围见 `docs/16-t2-backlog.md`。
 
-## 计划中的项目结构（M0 已创建）
+## 项目结构
 
 ```text
 ecs-graphics/
@@ -315,7 +325,7 @@ ecs-graphics/
   docs/
 ```
 
-## 实现顺序（第一行代码之前）
+## 开发流程
 
 1. 读 `docs/00-scope.md`、`docs/01-code-reference-map.md`、`docs/02-architecture.md`。
 2. 按 `docs/13-milestones.md` 从 **M0** 开始，逐项勾选；每项都带 Entities Graphics 与 hdrp-bgfx 的 `file:line` 引用。
