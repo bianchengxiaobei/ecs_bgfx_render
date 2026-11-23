@@ -61,14 +61,14 @@
 | Lightmap | 预烘焙 color/direction/shadowMask + per-instance ST/index（M9 已接入）；不做烘焙器 | `LightMaps.cs`；`BuiltinMaterialPropertyUnity_Lightmap*` |
 | SH 探针 | per-instance SH + ambient/blend/custom；sidecar probe grid（M9 首版已接入 forward lit，deferred 走 ForwardOnly fallback） | `Probes/LightProbeUpdateSystem.cs`、`ManageSHPropertiesSystem.cs` |
 | 遮挡剔除 | Hi-Z（GPU 8x8 max-depth 回读 + CPU max chain/AABB 保守测试，至少一帧延迟），不移植 EG masked rasterizer | `$EG/Occlusion/**` 作为行为参考 |
-| 拾取/选中 | Entity ID pass + 1x1 readback + wireframe 选中轮廓（M10 首版）；slot/entity include/exclude、skinned pick/outline 已接（T2-03 Phase 1/3/4），框选待做 | EG 的 picking include/exclude 语义 |
+| 拾取/选中 | Entity ID pass + 1x1 readback + wireframe 选中轮廓（M10 首版）；slot/entity include/exclude、skinned pick/outline 已接（T2-03 Phase 1/3/4/5），框选/逐 submesh 已接 | EG 的 picking include/exclude 语义 |
 | 编辑器 | DebugUI Entity Inspector（M10 首版只读）+ JSON 材质覆盖编辑 | `EntitiesGraphicsEditorTools.cs`、`EntitiesGraphicsStatsDrawer.cs` |
 | 冻结静态 | Static/FrozenRenderSceneTag + 跳过 MV/LOD 重算 | `FrozenStaticRendererSystem.cs`、`FrozenRenderSceneTagProxy.cs` |
 | 材质覆盖资产 | JSON/asset 定义 + 生成属性布局 | `MaterialOverrideAsset.cs`、`MaterialOverride.cs` |
 
 ### T2：第二年/后续
 
-- 任意超大自定义属性集（>32 vec4 / 512B 的完整纹理 fallback）。
+- 超过单 layout 16MiB / 单页 512MiB 的自定义属性集（当前已覆盖 EG 16MiB/batch 预算，超出部分拒绝）。
 - Probe Volume/APV、Light Probe Proxy Volume。
 - Picking include/exclude 列表的完整语义、SelectionOutline 边界行为。
 - variable sparse（含 >8 influence）、CPU fallback 与可选 CPU 变形 bounds 已接；默认 vertex-LBS 仍只读前 4。

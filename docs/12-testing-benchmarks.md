@@ -10,7 +10,7 @@
 | RelWithDebInfo `ctest --preset vs2022-local-relwithdebinfo` | **3/3 passed** |
 | `hbg_tests` | **235 cases / 29,395 assertions** |
 | `hbg_idl_check` | pass |
-| `ecs_graphics_tests` | **204 cases / 15,660 assertions**（100k entt 实体、组件、LOD/bounds/motion/frozen、RenderWorld slot/batch mapping、1M render slot/BatchTable churn、结构变更回收、InstanceStore 多 chunk 增长、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance/scene/glTF import、morph、lightmap、SH probe、MaterialOverride、ECS→RenderScene bridge、batch/GPU/upload、culling/LOD/split/draw command、多 view、Hi-Z、picking、64-bit sort、property layout/texture、deform/stability） |
+| `ecs_graphics_tests` | **207 cases / 15,703 assertions**（100k entt 实体、组件、LOD/bounds/motion/frozen、RenderWorld slot/batch mapping、1M render slot/BatchTable churn、结构变更回收、InstanceStore 多 chunk 增长、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance/scene/glTF import、morph、lightmap、SH probe、MaterialOverride、ECS→RenderScene bridge、batch/GPU/upload、culling/LOD/split/draw command、多 view、Hi-Z、picking、64-bit sort、property layout/texture、deform/stability） |
 | D3D11 `--gfx-test` | exit 0，`draw=2 compute=1 textures=5 triangles=24` |
 | Vulkan `--gfx-test` | exit 0，同上 |
 | D3D11/Vulkan `--render-test`（BoxTextured） | 两张 1280×720 截图 **0 diff**（Debug + RelWithDebInfo） |
@@ -97,7 +97,7 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 
 ## 0.3 M11/M12 当前记录（2026-11-22）
 
-- 测试：`ecs_graphics_tests` **204/15660**；`hbg_tests` **235/29395**；Debug/RWDI `ctest` 均 **3/3**（Debug 约 20s，1M churn 约 10s；RWDI 约 2.7s）。
+- 测试：`ecs_graphics_tests` **207/15703**；`hbg_tests` **235/29395**；Debug/RWDI `ctest` 均 **3/3**（Debug 约 20s，1M churn 约 10s；RWDI 约 2.7s）。
 - M11 冻结静态：`--static=1000 --freeze-static` D3D11/Vulkan hash `1975C049A0EFDFC8D4CF252B53E1C00B906A7B857524494281A17FFE589707E6`；默认冻结 hash `49E96902A514777DB3F15C4E8F1CAE6F050D9DD25C3CC45D628433F1A56BE45F`。
 - M11 材质：mixed `B3217CB95B93235BE98E8421523C7FAC5346E63D8F5CE6559C402B93AE8A87A9`；default runtime `C12BB18809171804B0D69F5690561606825B25D775E3D62A71DEABD0E63CEA04`；deferred `B7A2006009676DFD1D7D4CC2A136DA7ACE235854D7A7249FC2D7F875469B38C8`；static1000 runtime `E60ECB13B9290A7FF4570ABF9DC0624B48F13FEF9F36A4A18BD3F5FDFEF9CF92`。
 - M11 多视图（320×180，17 views）：D3D11 `FC51DA1F4E5B8A55C045B6CE083D174BB5591B42B077899E367DE5CCAF80CEF7`；Vulkan `96C9DF6B009AD78BDABA26744EA7D67049942A40BB7CC1C4554A000AA8BA8350`；`uniform_split_views=17`、`per_instance_split_views=0`。

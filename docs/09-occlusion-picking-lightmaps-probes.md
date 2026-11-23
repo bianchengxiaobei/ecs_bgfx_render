@@ -116,12 +116,13 @@ struct ChunkOcclusionTest { ... }; // 可选
 
 - `EcsBatchDrawSource::collectPickInstances` / `fillPickInstance` 从 `RenderWorld` 生成 `EcsPickInstance`（slot、mesh、index range、world、skinned/transparent、deformed vertex range）；跳过 `RenderEntityFlag::Disabled` 与 `BatchShadowMode::ShadowsOnly`，ID 使用 `slot + 1`。参考 EG 的 picking 过滤语义（`EntitiesGraphicsSystem.cs:1343-1392`）。2026-11-23 已接 slot 级 include/exclude：`setPickIncludeSlots`/`setPickExcludeSlots`/`clearPickFilters`，空 include 启用时全部拒绝；`fillPickInstance` 与 SelectionOutline 共用同一过滤路径。
 - 2026-11-23 Phase 4 增加 entity index include/exclude：`setPickIncludeEntities`/`setPickExcludeEntities` 用 `entt::to_entity`（只取 ECS index，不含 version）对齐 EG `IncludeExcludeListFilter::EntityPassesFilter`（`EntitiesGraphicsCulling.cs:592-608`）；空 include 全部拒绝、空 exclude 不过滤，和 slot filter 取交集。smoke 参数为 `--pick-include-entity=ID` / `--pick-exclude-entity=ID`。
+- 2026-11-23 Phase 5 增加框选：`ForwardRenderer::requestBoxPick(x0,y0,x1,y1)` 复用 Picking ID target，将归一化选区转换为像素矩形并 blit 到 N×M `BGFX_TEXTURE_READ_BACK`，下一帧异步回读所有像素，对非零 24-bit slot ID 去重排序后写入 `PickResult{box=true, slot=首个 slot, slots}`；框选仍走 `EcsPickInstance` 的 slot/entity include/exclude 过滤，空选区返回空列表。smoke 参数为 `--pick-box=x0,y0,x1,y1`。
 - `Picking` PassId 在 opaque/transparent/decal 之后、postprocess 之前执行：绑定主 depth texture 做 `LEQUAL` 深度测试，颜色目标为全分辨率 `RGBA8`，每实例输出 24-bit slot ID（RGB 三字节，0 = 空）；使用 `ViewState::nonJitteredViewProj`，避免 TAA jitter 使鼠标坐标偏移。当前为简单逐实例 draw，尚未按 mesh 合并成 instanced ID pass；compute/CPU deformation 激活时绑定 deformed vertex buffer，默认 vertex-LBS 仍按 bind pose。
-- `ForwardRenderer::requestPick(normalizedX, normalizedY)` 记录点击，本帧通过 `addPickingPass` 绘制 ID；copy pass 只把目标像素 blit 到 1x1 `BGFX_TEXTURE_READ_BACK`，`bgfx::read` 异步回读，下一帧 `pollPickReadback` 解码为 `PickResult{slot}`。readback 在途时新点击进入队列，避免覆盖。
-- 选中轮廓使用独立 `SelectionOutline` PassId：复用 mesh wireframe index buffer 与 `u_pickViewProj`/`u_pickModel`，以 `BGFX_STATE_PT_LINES` 和 alpha blend 直接写入场景 color；深度测试防止被前物体遮挡。第一版是 wireframe 高亮，不是 stencil 扩张/法线外扩描边；compute/CPU deformation 激活时绑定 deformed vertex buffer，默认 vertex-LBS 仍按 bind pose。
+- `ForwardRenderer::requestPick(normalizedX, normalizedY)` / `requestBoxPick(...)` 记录点击/框选，本帧通过 `addPickingPass` 绘制 ID；copy pass 把目标像素或选区 blit 到 1x1 或 N×M `BGFX_TEXTURE_READ_BACK`，`bgfx::read` 异步回读，下一帧 `pollPickReadback` 解码为 `PickResult{slot|slots}`。readback 在途时新请求进入队列，避免覆盖。
+- 选中轮廓使用独立 `SelectionOutline` PassId：复用 mesh wireframe index buffer 与 `u_pickViewProj`/`u_pickModel`，以 `BGFX_STATE_PT_LINES` 和 alpha blend 直接写入场景 color；深度测试防止被前物体遮挡。`GpuMesh` 按 submesh 生成 wireframe index range，轮廓只画 `EcsPickInstance.subMeshIndex` 对应的索引，不再对所有 submesh 重复画整网格线。第一版仍是 wireframe 高亮，不是 stencil 扩张/法线外扩描边；compute/CPU deformation 激活时绑定 deformed vertex buffer，默认 vertex-LBS 仍按 bind pose。
 - smoke 提供 `--pick=x,y`（归一化坐标）、`--select=slot` 与鼠标左键点击；`describeEntity` 生成 DebugUI “Entity Inspector” 独立窗口，显示 slot/entity、LocalToWorld position、WorldRenderBounds、MaterialMeshInfo、RenderFilterSettings、LOD、skin 和 static/per-instance-culling/depth-sorted/disabled tag。当前 Inspector 只读，不做属性编辑。
 - 参考：EG `EntitiesGraphicsSystem.cs:878-884/1009-1013/1343-1392`、`DrawCommandGeneration.cs` 的 picking view；HDRP `BRGPicking.shader`（`unity_SelectionID` 输出）与 `PickingSpaceTransforms.hlsl`（picking 使用自定义 VP/非 jitter 矩阵）。
-- 限制：没有框选、逐 submesh 选择、GPU 端 ID instancing 合并；include/exclude 已接 slot 与 entity index 语义，但未接层级传播；ID 上限 24-bit；拾取 alpha-clip 表面不裁剪；默认 vertex-LBS 的拾取/轮廓仍按 bind pose，compute/CPU 路径已使用 deformed 顶点。smoke 支持 `--pick-include=slot`、`--pick-exclude=slot`、`--pick-include-entity=ID`、`--pick-exclude-entity=ID`；`--skin-bounds-test --skin-bounds --pick`/`--select` 覆盖蒙皮拾取/轮廓。后续若需要 HDRP 完整语义，再增加 selection outline view type 与 stencil/描边 pass。
+- 限制：框选按可见像素返回，包含 alpha-clip 表面（picking shader 不做 alpha 裁剪）；尚未做 GPU 端 ID instancing 合并；include/exclude 未接层级传播；ID 上限 24-bit；默认 vertex-LBS 的拾取/轮廓仍按 bind pose，compute/CPU 路径已使用 deformed 顶点。smoke 支持 `--pick=x,y`、`--pick-box=x0,y0,x1,y1`、`--pick-include=slot`、`--pick-exclude=slot`、`--pick-include-entity=ID`、`--pick-exclude-entity=ID`；`--skin-bounds-test --skin-bounds --pick`/`--select` 覆盖蒙皮拾取/轮廓。后续若需要 HDRP 完整语义，再增加 selection outline view type 与 stencil/描边 pass。
 
 ## 3. Lightmap
 
@@ -244,7 +245,7 @@ struct AmbientProbeTag {};
 ## 6. 验收
 
 - Hi-Z：1M 场景中大量被遮挡实例时，DrawCommand/可见数下降；不出现漏画（保守测试）；
-- 拾取：单选点击返回正确实体；Inspector 显示正确；选中轮廓可见；框选延后。
+- 拾取：单选点击/框选返回正确实体集合；Inspector 显示首个选中实体；选中轮廓可见；框选尊重 include/exclude。
 - Lightmap：预烘焙场景亮度正确；无 lightmap 实体不受影响；
 - SH：自定义/混合探针颜色正确；动态实体移动时 SH 更新；
 - 所有功能在 D3D11/Vulkan 截图一致。

@@ -16,9 +16,9 @@
 
 | ID | 项目 | 当前状态 | 优先级 | 目标 | 依赖 |
 |---|---|---|---|---|---|
-| **T2-01** | 超大实例属性集（>32 vec4 / 512B 的完整纹理 fallback） | `in-progress`；Phase 1 已提升到 256 自定义 vec4 / 4096B（纹理 512 total texels）；任意集/多纹理仍未闭合 | P0 | M13 | 属性布局/采样器预算 |
+| **T2-01** | 超大实例属性集（>32 vec4 / 512B 的完整纹理 fallback） | `done`；Phase 1/2a/2b 已支持单 layout 16MiB / 1,048,576 自定义 vec4（纹理 1,048,591 texels）；单页 512MiB，按纹理高度约束 batch capacity；超限拒绝 | P0 | M13 | 属性布局/采样器预算 |
 | **T2-02** | Probe Volume / APV / Light Probe Proxy Volume | `blocked`；当前只有 per-instance SH；APV 受 C04 烘焙数据冻结，LPPV 可独立 | P1 | M13+ | A04、资产管线、C04 解冻 |
-| **T2-03** | Picking include/exclude 完整语义、SelectionOutline 边界 | `in-progress`；slot/entity index include/exclude、compute/CPU 蒙皮拾取与轮廓已接；框选/逐 submesh 未做 | P0 | M13 | 无 |
+| **T2-03** | Picking include/exclude 完整语义、SelectionOutline 边界 | `done`；slot/entity index include/exclude、compute/CPU 蒙皮拾取/轮廓、框选与逐 submesh 轮廓已接；alpha-clip/层级传播仍有限制 | P0 | M13 | 无 |
 | **T2-04** | Sparse skinning、任意 influence、CPU skinning fallback | `done`；dense1/2/4 + variable sparse（含 >8）与 CPU fallback 已接，双后端逐字节一致；默认 vertex-LBS 仍只读前 4；变形 bounds 由 T2-07 可选处理 | P0 | M13 | 变形 buffer/资产管线 |
 | **T2-05** | 场景流式加载、SubScene 式分块加载 | `open`；当前整场景导入/实例组 | P1 | M13+ | 资产管线、句柄生命周期 |
 | **T2-06** | 完整 Inspector / 材质覆盖编辑 UI | `open`；当前 DebugUI 只读 Inspector + JSON 覆盖 | P1 | M13+ | D52 |
@@ -32,23 +32,25 @@
 **缺口**
 
 - 第一年属性路径是 128B attribute + `InstancePropertyTexture`；原 32 自定义 vec4 / 512B 上限已不足以覆盖 EG 的任意属性集。
-- 当前纹理 fallback 仍有固定 `2048` 宽 texel 布局和 `16384` 高度/容量上限；不能无限增加属性集，也不能自动拆成多张纹理。
+- 纹理 fallback 仍固定 `2048` 宽、`16384` 高；Phase 2b 把单 layout 预算提升到 16MiB（1,048,576 自定义 vec4），单页纹理 512MiB，并让 batch capacity 服从纹理高度。单属性仍受 `gpuSize` uint16（EG `short SizeBytesGPU`）≤64KiB，超出 layout/页预算拒绝。
 
 **参考**
 
 - EG：`$EG/Unity.Entities.Graphics/EntitiesGraphicsSystem.cs:1037-1115`（`RegisterMaterialPropertyType` 与 GPU 类型大小）、`GraphicsArchetype.cs:40-115`。
 - 本项目：`docs/06-material-properties-shaders.md`、`docs/03-ecs-data-model.md`。
 
-**已做（2026-11-22，Phase 1）**
+**已做（2026-11-22，Phase 1；2026-11-23，Phase 2a/2b）**
 
-- `InstancePropertyLayout` 纹理预算提升为 **256 自定义 vec4 / 4096B**；`InstancePropertyTexture` 提升为 **512 texels/instance**（含内建 texel 余量）。
-- shader 仍使用现有 `hbgFetchInstanceProperty` 动态 `texels`/固定 2048 宽，无需新增变体；新增布局与纹理单元测试，`ecs_graphics_tests` **204/15660**。
+- Phase 1：`InstancePropertyLayout` 纹理预算提升为 **256 自定义 vec4 / 4096B**；`InstancePropertyTexture` 提升为 **512 texels/instance**（含内建 texel 余量）。
+- Phase 2a：纹理预算提升为 **4095 自定义 vec4 / 65520B**，`InstancePropertyTexture` 提升为 **4110 texels/instance**；`EcsBatchBuilder::maxEntitiesForBatch` 按 `width*height/texels` 限制 batch capacity，避免单页纹理超过 16384 高度。
+- Phase 2b：将 layout 预算提升到 **16MiB / 1,048,576 自定义 vec4**，`byteOffset`/`byteSize`/`vec4Count`/texel 索引改为 32-bit；`InstancePropertyTexture` 提升到 **1,048,591 texels/instance**，最大 layout 的 batch capacity 为 **31**。仍使用单张 `2048x16384` RGBA32F 页（512MiB），不引入多纹理；EG 本身也是每 batch 16MiB 连续数据，本项目单页阈值更高。超出 16MiB layout 或 512MiB 页预算时拒绝并打印原因。
+- shader 仍使用现有 `hbgFetchInstanceProperty` 动态 `texels`/固定 2048 宽，无需新增变体；新增布局/纹理/容量单元测试，`ecs_graphics_tests` **207/15703**。
 - 既有 ≤32 vec4 属性截图 hash 不变；D3D11 CI 通过。
 
 **关闭条件**
 
 1. 属性集可以超过 32 vec4，并按 batch 生成稳定布局；纹理/attribute 两种路径都有明确上限与 fallback。
-2. 支持真正“任意”属性集时，按 batch 拆多张纹理或采用等价布局，并定义容量/显存 fallback；当前 Phase 1 的 256 vec4 上限需在文档和错误信息中可见。
+2. 支持真正“任意”属性集时，按 batch 拆多张纹理或采用等价布局，并定义容量/显存 fallback；当前 Phase 2b 采用 EG 式“每 batch 连续预算 + 单页 512MiB”等价布局，16MiB layout / 1,048,591 texels / 纹理高度 fallback 已在文档和错误信息中可见。
 3. 不破坏现有五属性、lightmap、SH 的 texel 约定；超限时打印一次原因。
 4. 单元测试覆盖布局/对齐/超限；D3D11/Vulkan 截图在 ≤32 vec4 时与 M12 基线 0 diff。
 
@@ -73,7 +75,7 @@
 
 **缺口**
 
-- 当前拾取为单实例 ID pass + 1x1 回读，轮廓为 wireframe；没有框选、逐 submesh；compute/CPU 蒙皮后拾取已接。
+- 当前拾取支持单点与框选；SelectionOutline 为 wireframe；compute/CPU 蒙皮后拾取已接；逐 submesh 选择按 mesh view/索引范围生效。
 - SelectionOutline 的边界行为（三角线、默认 vertex-LBS 的 bind pose、调试视图可见性）仍有明示限制。
 
 **参考**
@@ -81,21 +83,23 @@
 - EG：`$EG/Unity.Entities.Graphics/EntitiesGraphicsCulling.cs:540-567` 的 `IncludeEntityIndices`/`ExcludeEntityIndices` 哈希集语义。
 - 本项目：`docs/09-occlusion-picking-lightmaps-probes.md`、D49/D50。
 
-**已做（2026-11-23，Phase 1/2/3/4）**
+**已做（2026-11-23，Phase 1/2/3/4/5）**
 
 - `EcsBatchDrawSource` 新增 `setPickIncludeSlots` / `setPickExcludeSlots` / `clearPickFilters`；按 `RenderWorld` slot 过滤 `collectPickInstances` 与 `fillPickInstance`（SelectionOutline 同路径生效）。
 - 语义对齐 EG `IncludeExcludeListFilter::EntityPassesFilter`：include 未设置=不过滤；include 已设置但为空=全部拒绝；exclude 命中优先拒绝；include 与 exclude 同时启用时先过 include 再过 exclude。
 - smoke 增加 `--pick-include=slot`、`--pick-exclude=slot`；CPU 单测覆盖 include、空 include、exclude、include+exclude、clear 与 disabled entity。
-- 尚未接框选、逐 submesh；include/exclude 已支持 RenderWorld slot 与 EG entity index 两种集合。
+- include/exclude 已支持 RenderWorld slot 与 EG entity index 两种集合；逐 submesh 选择按 `MaterialMeshInfo.submesh` 生成独立 mesh view，picking 使用该 view 的 index range。
 - **Phase 3（2026-11-23）skinned pick/outline**：`EcsPickInstance` 增加 `deformedVertexOffset/deformedVertexCount`；`EcsBatchDrawSource::buildPickInstance` 从对应 DrawItem 取当前 deformation range。`ForwardRenderer::bindPickVertexBuffer` 在 `m_skinComputeActive` 时绑定 deformed vertex buffer，Picking 与 SelectionOutline 均使用；GPU compute 与 CPU fallback 一致。默认 vertex-LBS（未启用 compute）仍按 bind pose 明示限制。
 - 回归场景 `--skin-bounds-test`：静态 bind pose 在原点、skin 平移到 x=20、相机对准 x=20；`--pick=0.5,0.4` 在 D3D11 GPU/CPU 与 Vulkan 均选中 `slot=1`（若按 bind pose 拾取会 miss），截图 hash `8ED819B7B8835D0EDF46655F275F7A10B623DAC86F0B2822DFE56A246C42004A`；`--select=1` 的变形轮廓 D3D11 GPU/CPU hash `701160A805E41E4D59F998D74300DE03B03BD9199F864D79D37D7F0C8EBA5CFA`，Vulkan `C1135581A30B30F972ED7C15D88EAF05D0AF1E1844D2CF53740DEB425F0D42A0`。
 - **Phase 4（2026-11-23）entity index filter**：`EcsBatchDrawSource` 新增 `setPickIncludeEntities` / `setPickExcludeEntities`，用 `entt::to_entity` 取 ECS entity index（不含 version），对齐 EG `IncludeExcludeListFilter::EntityPassesFilter`（`EntitiesGraphicsCulling.cs:592-608`）与 picking/selection callback 的取列表逻辑（`EntitiesGraphicsSystem.cs:1343-1392`）。include 启用但为空=全部拒绝，exclude 为空=不过滤；entity filter 与既有 slot filter 取交集。smoke 增加 `--pick-include-entity=ID` / `--pick-exclude-entity=ID`；单测覆盖 include、empty include、exclude、entity+slot 交集与 clear。
+- **Phase 5（2026-11-23）框选与逐 submesh**：`ForwardRenderer::requestBoxPick(x0,y0,x1,y1)` 复用 Picking ID target，把选区 blit 到 N×M `BGFX_TEXTURE_READ_BACK`，异步回读后对可见像素 ID 去重排序，写入 `PickResult{box, slot, slots}`；框选同样经过 slot/entity include/exclude，空区返回空列表。smoke 增加 `--pick-box=x0,y0,x1,y1`，CI 覆盖全屏、include 过滤、空框与 Vulkan。逐 submesh：`EcsPickInstance` 记录 `subMeshIndex`，picking 使用 bridge 为 `(mesh, material, submesh)` 生成的单 submesh view 的 `indexOffset/indexCount`；`GpuMesh` 生成每 submesh 的 wireframe index range，SelectionOutline 只画选中 submesh，不再对整个 mesh 画线。单测覆盖两个 submesh 的实体分别解析到 offset 0/3。
 
 **关闭条件**
 
 1. include/exclude 按实体/slot 集合过滤 culling/draw，并有 CPU 单测和双后端拾取用例。
 2. 轮廓在蒙皮/morph 下至少选择“bind pose 明示限制”或更新后位置，文档写明。
 3. 关闭 include/exclude 时 M10 拾取与轮廓截图不变；`PickResult`/readback 生命周期无泄漏。
+4. 框选返回去重 slot 列表并尊重 include/exclude；逐 submesh 的 picking index range 与 outline wireframe range 一致。
 
 ### T2-04 Sparse skinning / 任意 influence / CPU fallback
 
@@ -109,12 +113,12 @@
 - EG：`Deformations/Systems/SkinningDeformationSystem.cs:29/56/100-110`（`SkinWeights.Unlimited` → `SkinningSparseComputeKernel`）、`Deformations/Resources/SkinningComputeShader.compute` 的 `SkinningSparseComputeKernel`、`Deformations/Structs/BoneWeight.cs`。
 - 本项目：D34/D38/D54/D55/D57，`docs/08-deformations.md`。
 
-**已做（2026-11-23，Phase 1/2/3/4）**
+**已做（2026-11-23，Phase 1/2/3/4/5）**
 
 - `EcsBatchDrawSource::setCpuSkinningEnabled` / smoke `--skin-cpu` 强制 CPU dense 1/2/4 LBS；CPU 路径同时应用 morph，结果写入完整 `MeshVertex` 与 position-only 缓冲。
 - `ForwardRenderer` 在 CPU 模式下跳过 compute dispatch，但仍把 CPU deformed buffer 作为 draw 顶点输入；deformed/position buffer 使用 `BGFX_BUFFER_NONE` 以允许 CPU upload，切回 GPU 时自动重建 compute 写 buffer。
 - 双后端 320×180 截图与 GPU 路径逐字节一致：skin hash `8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6`，skin+morph hash `8BF8F9F76E4DEFD8223FA28EE6C0C67D831107ADD6174243B831F45E005E23C3`；已加入 CI 的 D3D11/Vulkan 用例。
-- 单测覆盖 CPU 1/2/4 与 12 influence 混合、position-only 输出、`DeformationFrame` CPU 标记与数据落位；`ecs_graphics_tests` **204/15660**。
+- 单测覆盖 CPU 1/2/4 与 12 influence 混合、position-only 输出、`DeformationFrame` CPU 标记与数据落位；`ecs_graphics_tests` **207/15703**。
 - `asset::BoneWeight` 保留前 8 个兼容 influence；glTF 将 `JOINTS_0..N/WEIGHTS_0..N` 写入可变 `skinInfluences/skinInfluenceRanges`，`buildSparseSkinData` 生成每 vertex `(first,last)` range 与 `(weight,joint)` 对。
 - `DeformationLayout::allocateSparse` / `DeformationBuffer::copySparse` / renderer sparse storage buffer 按 source mesh 共享；`ecs_deform_skin.cs.sc` 以 `SKIN_SPARSE=1` 编译 `EcsDeformSkinSparse`，按 range 遍历并按权重和归一化；dense 1/2/4 路径与 hashes 不变。
 - sparse smoke `--skin-sparse` 覆盖 GPU/CPU 与 D3D11/Vulkan；320×180 四组同 hash `628C0DBA5FE4CAA475AAD3FA4F53386F9074164848516DA01343DD6E48036FC2`，`skin_dispatches=1/0`；sparse+morph D3D11 GPU/CPU 同 hash `E9CD57A41A5EECE1CFEDA499DB30C2AD124664AE9E5A0844A954676FD4C9E7FD`。
@@ -228,8 +232,8 @@
 
 ## 6. 建议顺序
 
-1. **T2-01**：Phase 1 已把上限提到 256 vec4/4096B；下一步决定是否做多纹理 Phase 2，先固定任意属性集的数据契约。
-2. **T2-03**：slot/entity index include/exclude 与 SelectionOutline 蒙皮边界已接；下一步只剩框选/逐 submesh（EG 本身未提供，按应用需求另立）。
+1. **T2-01**：Phase 1/2a/2b 已完成，单 layout 上限 16MiB / 1,048,576 自定义 vec4，单页 512MiB；后续只在需要超过 512MiB/batch 时再评估多纹理。
+2. **T2-03**：slot/entity index include/exclude、蒙皮拾取/轮廓、框选与逐 submesh 已接；后续只剩 alpha-clip 拾取、层级传播和 GPU ID instancing 合并。
 3. **T2-04**：dense + variable sparse（含 >8）+ CPU fallback 已接；T2-07 可选 deformed bounds 已接。
 4. **T2-02**：先做 LPPV/sidecar；APV 等待 C04 重新决策。
 5. **T2-05 / T2-06 / T2-08**：按内容制作与工具需求排期；T2-08 不启动 Unity Editor 实现。

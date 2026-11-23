@@ -4,8 +4,8 @@
 
 > GitHub 仓库：<https://github.com/bianchengxiaobei/ecs_bgfx_render>
 >
-> 当前状态：**M0–M12 已完成并通过 D3D11/Vulkan 回归**；已接入 ECS 持久实例数据、批处理、剔除/DrawCommand、间接绘制、多视图、材质属性、lightmap/SH、Hi-Z、蒙皮/BlendShape、拾取/选中和 DebugUI。T2 进展：T2-01 Phase 1（256 vec4 / 512 texels）、T2-03（slot/entity picking 过滤、蒙皮拾取/轮廓）、T2-04（variable sparse，任意 influence）和 T2-07（可选变形 bounds）已完成；T2-01 多纹理、T2-03 框选/逐 submesh 仍保留在 backlog。
-> 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行；当前 `ecs_graphics_tests` 为 **204 cases / 15660 assertions**，Debug/RWDI `ctest` 和 D3D11/Vulkan 全量 CI 均通过。
+> 当前状态：**M0–M12 已完成并通过 D3D11/Vulkan 回归**；已接入 ECS 持久实例数据、批处理、剔除/DrawCommand、间接绘制、多视图、材质属性、lightmap/SH、Hi-Z、蒙皮/BlendShape、拾取/选中和 DebugUI。T2 进展：T2-01 Phase 1/2a/2b（16MiB / 1,048,576 vec4，单页 512MiB）、T2-03（slot/entity picking 过滤、蒙皮拾取/轮廓、框选/逐 submesh）、T2-04（variable sparse，任意 influence）和 T2-07（可选变形 bounds）已完成；T2-03 后续只剩 alpha-clip/层级传播限制。
+> 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行；当前 `ecs_graphics_tests` 为 **207 cases / 15703 assertions**，Debug/RWDI `ctest` 和 D3D11/Vulkan 全量 CI 均通过。
 > 设计、边界和验收记录以 `docs/` 为准；每次功能变更先补测试/验收脚本，再写实现。
 
 ## 基线
@@ -118,7 +118,7 @@ ctest --preset vs2022-local-debug
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=1`
   --material-overrides=config/material_overrides.json --material-overrides-out=build\material_overrides_out.json
 
-# M5/T2-01 9–256 vec4 纹理 fallback（6 个自定义属性 + 5 个 HDRP 属性；`i_data4.x` 为 slot）
+# M5/T2-01 9–1,048,576 vec4 纹理 fallback（6 个自定义属性 + 5 个 HDRP 属性；`i_data4.x` 为 slot）
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --texture-properties`
   --screenshot=build\ecs_property_texture.png
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --texture-properties --deferred`
@@ -222,8 +222,8 @@ ctest --preset vs2022-local-debug
   --pick=0.63,0.5 --stats-ui --screenshot=build\ecs_pick.png
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=16 `
   --select=0 --stats-ui --screenshot=build\ecs_selection.png
-# --pick=0.1,0.1 点击背景会清空选择；--select=N 直接按 RenderWorld slot 选中；
-# --pick-include=slot / --pick-exclude=slot 按 RenderWorld slot 过滤，--pick-include-entity=ID / --pick-exclude-entity=ID 按 ECS entity index 过滤。
+# --pick=0.1,0.1 点击背景会清空选择；--pick-box=0,0,1,1 框选；--select=N 直接按 RenderWorld slot 选中；
+# --pick-include=slot / --pick-exclude=slot 按 RenderWorld slot 过滤，--pick-include-entity=ID / --pick-exclude-entity=ID 按 ECS entity index 过滤；框选同样经过这些过滤。
 
 # M11 冻结静态（静态实体跳过 bounds/LOD/MV 更新；静态 LOD 组件被移除）
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=5 `
@@ -299,7 +299,7 @@ ctest --preset vs2022-local-debug
 - Lightmap/SH 首版仅 forward lit；deferred 场景走 `ForwardOnly` fallback。ShadowMask 只支持 HDRP ShadowMask，Distance ShadowMask 未实现；alpha-clip/double-sided lightmap 变体未支持。
 - 多视图当前只生成 culling/可见列表与统计，不重绘 reflection probe cubemap；probe face 使用 SH probe 位置。
 - Hi-Z 可选且需要 `--hi-z`/`--hi-z-scene`；显式 occluder/occludee 组件未提供。
-- 拾取为单选基础路径，轮廓为 wireframe 高亮；compute/CPU deformation 使用 deformed vertices，默认 vertex-LBS 仍按 bind pose；include/exclude 支持 RenderWorld slot 与 ECS entity index。Inspector 只读，材质覆盖不克隆 base material、不自动生成 shader 变体。
+- 拾取支持单点与框选，轮廓为 wireframe 高亮；逐 submesh 通过独立 mesh view/index range 与 wireframe range 生效；compute/CPU deformation 使用 deformed vertices，默认 vertex-LBS 仍按 bind pose；include/exclude 支持 RenderWorld slot 与 ECS entity index，框选同样适用。Inspector 只读，材质覆盖不克隆 base material、不自动生成 shader 变体。
 - D3D11 bgfx per-instance compute-deformed batching 不可用；全量 shader build 不在常规 C++ 构建中触发。
 - 详细决策与取舍见 `docs/14-risks-decisions.md`；第二年 T2 范围见 `docs/16-t2-backlog.md`。
 

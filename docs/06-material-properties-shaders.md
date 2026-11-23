@@ -18,15 +18,15 @@
 | 属性规模 | 方案 |
 |---|---|
 | ≤ 8 vec4（32 floats） | 打进实例 vertex attributes（首选） |
-| 9–256 vec4 | 属性走 per-batch `InstancePropertyTexture`（RGBA32F 2D，按 slot 索引 texelFetch） |
-| 极端情况 | 按属性布局拆 batch/draw；超过当前 256 vec4 的任意集留 T2-01 Phase 2 |
+| 9–1,048,576 vec4 | 属性走 per-batch `InstancePropertyTexture`（RGBA32F 2D，按 slot 索引 texelFetch；单 layout 16MiB） |
+| 极端情况 | 超过 16MiB layout 或单页 512MiB 时拒绝；如需更大再拆多纹理/batch |
 
 第一年要求：
 
 - 内置常用属性全部走 attribute；
 - 属性集 ≤8 vec4 / 128B 走 attribute；
-- 属性集 9–256 vec4 / 4096B 走纹理 fallback（至少能跑通，不要求最优）；
-- 超过 256 vec4 或单属性超过 4096B 拒绝布局，并打印明确错误；真正任意集/多纹理留 T2-01 Phase 2。
+- 属性集 9–1,048,576 vec4 / 16MiB 走纹理 fallback（至少能跑通，不要求最优）；
+- 超过 16MiB layout 或单页 512MiB 拒绝，并打印明确错误；单属性仍受 `gpuSize` uint16（≤64KiB）限制；更大预算再拆多纹理/batch。
 
 参考 EG 的 `MetadataValue` 机制（`$EG/Unity.Entities.Graphics/EntitiesGraphicsSystem.cs:2139-2149`）与 `GraphicsArchetype`（`GraphicsArchetype.cs:40-115`）：EG 用结构化 buffer + metadata 寻址；本项目用“变体专用 attribute 布局 + uniform 常量 + 可选纹理”达到行为等价。
 
@@ -126,7 +126,7 @@ struct InstancePropertyLayout {
 
 ### 4.3 纹理 fallback（当前实现）
 
-`InstancePropertyLayout` 现在同时校验 **128B attribute 预算**与 **4096B / 256 vec4 纹理预算**；`fitsAttributeBudget()` 只在 `byteSize <= 128` 时为真。属性集超过 8 vec4 时 batch 自动走纹理路径。
+`InstancePropertyLayout` 现在同时校验 **128B attribute 预算**与 **16MiB / 1,048,576 vec4 纹理预算**；`fitsAttributeBudget()` 只在 `byteSize <= 128` 时为真。属性集超过 8 vec4 时 batch 自动走纹理路径。
 
 `src/ecs_render/instance_property_texture.*`：
 
@@ -134,7 +134,7 @@ struct InstancePropertyLayout {
 class InstancePropertyTexture {
     static constexpr uint16_t kDefaultWidth = 2048; // shader 固定 width/shift
     static constexpr uint16_t kMaxHeight = 16384;
-    static constexpr uint16_t kMaxTexelsPerInstance = 512; // 含内建 texel 余量
+    static constexpr uint32_t kMaxTexelsPerInstance = 1'048'591u; // 含内建 texel 余量
 
     // RGBA32F；width=2048，height=ceil(capacity * texels / 2048)
     // 每实例连续 texelsPerInstance 个 vec4
@@ -142,7 +142,7 @@ class InstancePropertyTexture {
 ```
 
 - `EcsBatchBuilder` 在 `vec4Count > 8` 时创建 per-batch `RGBA32F` 纹理，并把 `i_data4.x` 写成 batch 内 slot 索引；`i_data4.yzw` 不再承载 packed 属性。
-- 纹理 texel 0–4 固定为 `BaseColor` / `Emissive` / `AlphaCutoff` / `Metallic` / `Smoothness` 的完整 float 值，texel 5/6 固定为 `unity_LightmapST` / `unity_LightmapIndex`，texel 7–14 固定为 `unity_SHCoefficients`（`SHAr..SHC` + `ProbesOcclusion`）；自定义属性按 archetype 顺序从 texel 15 开始，每个属性按 `ceil(gpuSize/16)` 个 vec4 连续存放。实际 `texelsPerInstance` 按 archetype 使用的最大 texel 计算（lightmap-only 为 7，SH 为 15），上限 32。
+- 纹理 texel 0–4 固定为 `BaseColor` / `Emissive` / `AlphaCutoff` / `Metallic` / `Smoothness` 的完整 float 值，texel 5/6 固定为 `unity_LightmapST` / `unity_LightmapIndex`，texel 7–14 固定为 `unity_SHCoefficients`（`SHAr..SHC` + `ProbesOcclusion`）；自定义属性按 archetype 顺序从 texel 15 开始，每个属性按 `ceil(gpuSize/16)` 个 vec4 连续存放。实际 `texelsPerInstance` 按 archetype 使用的最大 texel 计算（lightmap-only 为 7，SH 为 15），上限 1,048,591；单页 `2048x16384` RGBA32F 为 512MiB，batch capacity 按 `2048*16384/texels` 收紧，最大 layout 为 31。
 - C++ offset 表：`InstancePropertyLayout::textureTexelIndex(nameId)` 返回 0–4 内建属性或 5+ 自定义 texel；`EcsBatchBuilder::instancePropertyTexel(batchId, nameId)` 走 batch 的 archetype layout。自定义属性顺序来自已按 `nameId` 排序的 archetype properties，测试覆盖 9 vec4 布局的 5–10 slot。
 - 内建 texel offset 由 `renderer/config/instance_properties.idl` 单一来源生成：`renderer/tools/idl_gen.py` 同时输出 `src/ecs_render/generated/instance_properties.h` 和 `renderer/shaders/include/generated/instance_properties.sc`；C++ 打包/查询与 `instance_properties.sc` 的 texelFetch 全部使用生成常量。`py -3.9 renderer/tools/idl_gen.py --root renderer --check` 校验生成文件。
 - shader 用 `texelFetch(s_instancePropertyTexture, ivec2(flat & 2047, flat >> 11), 0)` 读取，`HBG_INSTANCE_PROPERTY_TEXTURE_WIDTH=2048` 与 C++ 的 `kDefaultWidth` 同步；`flat = instanceIndex * texelsPerInstance + propertyIndex`。
@@ -270,7 +270,7 @@ InstancePropertyValues properties = hbgUnpackInstanceProperties(v_propertyWords)
 ## 8. 验收
 
 - 单 batch 内 10k 实例，颜色/自发光/裁剪不同：forward/deferred/prepass/shadow 截图正确。
-- 属性变体 ≤8 vec4：attribute 路径；9–256 vec4：纹理 fallback 路径至少正确（已实现 per-batch RGBA32F；≤32 vec4 的双后端截图已覆盖）。
+- 属性变体 ≤8 vec4：attribute 路径；9–1,048,576 vec4：纹理 fallback 路径至少正确（已实现 per-batch RGBA32F；≤32 vec4 的双后端截图已覆盖）。
 - 属性布局与 shader 生成 offset 一致（单元测试）。
 - 材质默认值 + per-instance 覆盖优先级正确（覆盖优先）。
 - 属性更新只上传脏区间；静态属性零每帧上传。
