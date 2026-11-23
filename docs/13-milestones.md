@@ -379,7 +379,7 @@
 - [x] CI：ctest + idl check + shader build + 截图回归 + 1M 基准。
   - 进展（2026-11-22）：新增 `tools/ci_regression.ps1`，串行执行 ctest、IDL check、shader manifest 校验、M11/M12 截图哈希、command/fallback、`resource-live live=0`、1M 内存预算与 `--multi-view-bench`/`--cull-bench` 字段检查；D3D11+Vulkan 全量（含 1M benchmark）PASS，Vulkan transient failure 由重试处理。`-ShaderBuild` 仍为可选全量 O3 重建（A10 非目标：不在 CI 跑 1 小时构建）；`shader_build.py --check` 已接入常规 CI，当前 manifest 798/798。
 - [x] 稳定性：1M 生成/销毁、buffer 增长、结构变更压力。
-  - 进展：`tests/ecs_render/test_stability.cpp` 覆盖 1M `RenderWorld` slot churn、1M `BatchTable` acquire/release/range 复用、32×4 结构变更回收；`test_instance_store` 覆盖 256B→≥64KiB、1024×64B chunk 数据保持。当前 `ecs_graphics_tests` 207/15703，Debug/RWDI `ctest` 均 3/3。
+  - 进展：`tests/ecs_render/test_stability.cpp` 覆盖 1M `RenderWorld` slot churn、1M `BatchTable` acquire/release/range 复用、32×4 结构变更回收；`test_instance_store` 覆盖 256B→≥64KiB、1024×64B chunk 数据保持。当前 `ecs_graphics_tests` 211/15917，Debug/RWDI `ctest` 均 3/3。
 - [x] 内存/VRAM 预算检查；泄漏检查（ResourceManager）。
   - 参考：`$HBG/src/gfx/resource_manager.h/.cpp` 的 `liveResourceCount()`/`hadLeaksAtShutdown()`/deferred destroy/`reportLeaks()`。
   - 进展：smoke 在 `Device::shutdown` 前 `flushPending(true)` 并输出 `resource-live live=0 leaked=0`；CI 对每个用例断言。1M D3D11 320×180 `--multi-view-bench`：`store_physical=512,000,000`、`batch_gpu_bytes=256,256,000`、`gpu_memory=722,677,760`、`rt_memory=56,675,752`；CI 上限 768MiB/384MiB/2GiB/512MiB。Vulkan 同样验证 live=0。

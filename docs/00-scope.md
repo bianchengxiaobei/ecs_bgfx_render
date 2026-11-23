@@ -72,7 +72,7 @@
 - Probe Volume/APV、Light Probe Proxy Volume。
 - Picking include/exclude 列表的完整语义、SelectionOutline 边界行为。
 - variable sparse（含 >8 influence）、CPU fallback 与可选 CPU 变形 bounds 已接；默认 vertex-LBS 仍只读前 4。
-- 场景流式加载、SubScene 式分块加载。
+- 实例分块流式加载已接（T2-05 Phase 1）；资产级流式/句柄引用计数仍限制。
 - 完整编辑器/Inspector/材质覆盖编辑 UI。
 - 与 Entities Graphics 更细的边界行为对齐（例如 GPU bounds readback、scene view draw modes）。
 

@@ -4,8 +4,8 @@
 
 > GitHub 仓库：<https://github.com/bianchengxiaobei/ecs_bgfx_render>
 >
-> 当前状态：**M0–M12 已完成并通过 D3D11/Vulkan 回归**；已接入 ECS 持久实例数据、批处理、剔除/DrawCommand、间接绘制、多视图、材质属性、lightmap/SH、Hi-Z、蒙皮/BlendShape、拾取/选中和 DebugUI。T2 进展：T2-01 Phase 1/2a/2b（16MiB / 1,048,576 vec4，单页 512MiB）、T2-03（slot/entity picking 过滤、蒙皮拾取/轮廓、框选/逐 submesh）、T2-04（variable sparse，任意 influence）和 T2-07（可选变形 bounds）已完成；T2-03 后续只剩 alpha-clip/层级传播限制。
-> 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行；当前 `ecs_graphics_tests` 为 **207 cases / 15703 assertions**，Debug/RWDI `ctest` 和 D3D11/Vulkan 全量 CI 均通过。
+> 当前状态：**M0–M12 已完成并通过 D3D11/Vulkan 回归**；已接入 ECS 持久实例数据、批处理、剔除/DrawCommand、间接绘制、多视图、材质属性、lightmap/SH、Hi-Z、蒙皮/BlendShape、拾取/选中和 DebugUI。T2 进展：T2-01 Phase 1/2a/2b（16MiB / 1,048,576 vec4，单页 512MiB）、T2-03（slot/entity picking 过滤、蒙皮拾取/轮廓、框选/逐 submesh）、T2-04（variable sparse，任意 influence）、T2-05（实例 chunk manifest/异步/引用计数/1M 切换）和 T2-07（可选变形 bounds）已完成；T2-03 后续只剩 alpha-clip/层级传播限制，T2-05 资产级流式仍限制。
+> 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行；当前 `ecs_graphics_tests` 为 **211 cases / 15,917 assertions**，Debug/RWDI `ctest` 和 D3D11/Vulkan 全量 CI 均通过。
 > 设计、边界和验收记录以 `docs/` 为准；每次功能变更先补测试/验收脚本，再写实现。
 
 ## 基线
@@ -182,6 +182,8 @@ ctest --preset vs2022-local-debug
 # 大变形回归：skin 平移到 x=20、相机对准 x=20；无 --skin-bounds 时被静态 bounds 裁掉
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --skin-bounds-test --skin-bounds`
   --screenshot=build\ecs_skin_bounds_test.png
+# T2-05 实例分块流式：alpha -> beta 各 N 实例，卸载 alpha 后 beta 复用 batch/slot
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --stream-test=1000000
 # M8 compute morph（glTF/procedural target delta + 每实体权重；morph 后仍走 deformed buffer）
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=10 --skin-morph`
   --screenshot=build\ecs_skin_morph.png
@@ -292,7 +294,7 @@ ctest --preset vs2022-local-debug
 
 ## 已知限制
 
-- 不支持直接复用 Unity Shader/HDRP 资产、Unity Editor、SubScene、Baker 或 Companion 组件。
+- 不支持直接复用 Unity Shader/HDRP 资产、Unity Editor、SubScene、Baker 或 Companion 组件；T2-05 只流式 ECS 实例 chunk，mesh/material/texture 仍为场景级共享资产。
 - 仅支持 Windows D3D11/Vulkan；Vulkan smoke 在部分机器/并行运行时可能触发 `VK_ERROR_DEVICE_LOST`，CI 串行执行并重试，可用 `-SkipVulkan` 隔离。
 - 变形后 bounds 默认不自动扩张（与 EG 一致）；`--skin-bounds`/`setDeformedBoundsEnabled` 可选启用 CPU 精确重算，不写回 ECS `WorldRenderBounds`，无 GPU readback。compute/CPU skinning 支持 variable sparse（含 >8 influence），默认 vertex-LBS 仍只读前 4。透明大规模实例性能不保证。
 - 1M 指总实体数；同屏可见目标约 100k，1M 可见不保证 60fps。

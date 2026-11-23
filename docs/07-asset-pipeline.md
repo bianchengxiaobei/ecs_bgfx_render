@@ -268,3 +268,10 @@ entt::entity createRenderable(ecs::World& world,
 - `$EG/Unity.Entities.Graphics/SkinnedMeshRendererBaking.cs:16-98`
 - `$EG/Unity.Entities.Graphics/LODGroupBaking.cs:6-34`
 - `$EG/Unity.Entities.Graphics/LightMaps.cs:13-114`
+
+## 10 场景流式加载（T2-05 Phase 1）
+
+- 流式 manifest 使用 `{"chunks":[{"name":"alpha","sidecar":"alpha.ecs.json"}]}`；`loadSceneChunkManifest` 按 manifest 目录解析相对 sidecar，重复 name 拒绝。
+- 每个 chunk sidecar 复用既有 `ecs.instanceGroups` / `.ecsinst` 格式；`loadSceneChunkFile` 预加载所有 group 和 blob，`SceneStreamer` 在拥有 ECS World 的线程调用 `importInstanceGroup` 提交。
+- `SceneStreamer::requestLoad` 异步解析，`poll` 提交；`release` 按引用计数卸载并销毁 chunk 实体。group 导入失败会回滚本 chunk 已创建实体。
+- 限制：mesh/material/texture 仍由场景级 `AssetRegistry` 共享，不随 chunk 释放；chunk 不允许自带 lightmap，`lodGroups` 不随 chunk 流式；异步只做文件预加载，不做优先级/取消任务池。

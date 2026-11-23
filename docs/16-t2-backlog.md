@@ -20,7 +20,7 @@
 | **T2-02** | Probe Volume / APV / Light Probe Proxy Volume | `blocked`；当前只有 per-instance SH；APV 受 C04 烘焙数据冻结，LPPV 可独立 | P1 | M13+ | A04、资产管线、C04 解冻 |
 | **T2-03** | Picking include/exclude 完整语义、SelectionOutline 边界 | `done`；slot/entity index include/exclude、compute/CPU 蒙皮拾取/轮廓、框选与逐 submesh 轮廓已接；alpha-clip/层级传播仍有限制 | P0 | M13 | 无 |
 | **T2-04** | Sparse skinning、任意 influence、CPU skinning fallback | `done`；dense1/2/4 + variable sparse（含 >8）与 CPU fallback 已接，双后端逐字节一致；默认 vertex-LBS 仍只读前 4；变形 bounds 由 T2-07 可选处理 | P0 | M13 | 变形 buffer/资产管线 |
-| **T2-05** | 场景流式加载、SubScene 式分块加载 | `open`；当前整场景导入/实例组 | P1 | M13+ | 资产管线、句柄生命周期 |
+| **T2-05** | 场景流式加载、SubScene 式分块加载 | `done`（Phase 1 实例分块）；manifest + 异步加载 + 引用计数 + 失败回滚已接，mesh/material/texture 仍为场景级共享 | P1 | M13+ | 资产管线、句柄生命周期 |
 | **T2-06** | 完整 Inspector / 材质覆盖编辑 UI | `open`；当前 DebugUI 只读 Inspector + JSON 覆盖 | P1 | M13+ | D52 |
 | **T2-07** | 变形后 bounds 更新 | `done`；可选 CPU 精确重算，默认关闭；GPU readback 未做 | P1 | M13 | T2-04 |
 | **T2-08** | 更细的 EG 边界行为（场景视图 draw modes 等） | `frozen`；Unity SceneView/Editor 不在本项目范围；只做应用内等价项 | P2 | 按需 | 无 Unity Editor |
@@ -44,7 +44,7 @@
 - Phase 1：`InstancePropertyLayout` 纹理预算提升为 **256 自定义 vec4 / 4096B**；`InstancePropertyTexture` 提升为 **512 texels/instance**（含内建 texel 余量）。
 - Phase 2a：纹理预算提升为 **4095 自定义 vec4 / 65520B**，`InstancePropertyTexture` 提升为 **4110 texels/instance**；`EcsBatchBuilder::maxEntitiesForBatch` 按 `width*height/texels` 限制 batch capacity，避免单页纹理超过 16384 高度。
 - Phase 2b：将 layout 预算提升到 **16MiB / 1,048,576 自定义 vec4**，`byteOffset`/`byteSize`/`vec4Count`/texel 索引改为 32-bit；`InstancePropertyTexture` 提升到 **1,048,591 texels/instance**，最大 layout 的 batch capacity 为 **31**。仍使用单张 `2048x16384` RGBA32F 页（512MiB），不引入多纹理；EG 本身也是每 batch 16MiB 连续数据，本项目单页阈值更高。超出 16MiB layout 或 512MiB 页预算时拒绝并打印原因。
-- shader 仍使用现有 `hbgFetchInstanceProperty` 动态 `texels`/固定 2048 宽，无需新增变体；新增布局/纹理/容量单元测试，`ecs_graphics_tests` **207/15703**。
+- shader 仍使用现有 `hbgFetchInstanceProperty` 动态 `texels`/固定 2048 宽，无需新增变体；新增布局/纹理/容量单元测试，`ecs_graphics_tests` **211/15917**。
 - 既有 ≤32 vec4 属性截图 hash 不变；D3D11 CI 通过。
 
 **关闭条件**
@@ -118,7 +118,7 @@
 - `EcsBatchDrawSource::setCpuSkinningEnabled` / smoke `--skin-cpu` 强制 CPU dense 1/2/4 LBS；CPU 路径同时应用 morph，结果写入完整 `MeshVertex` 与 position-only 缓冲。
 - `ForwardRenderer` 在 CPU 模式下跳过 compute dispatch，但仍把 CPU deformed buffer 作为 draw 顶点输入；deformed/position buffer 使用 `BGFX_BUFFER_NONE` 以允许 CPU upload，切回 GPU 时自动重建 compute 写 buffer。
 - 双后端 320×180 截图与 GPU 路径逐字节一致：skin hash `8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6`，skin+morph hash `8BF8F9F76E4DEFD8223FA28EE6C0C67D831107ADD6174243B831F45E005E23C3`；已加入 CI 的 D3D11/Vulkan 用例。
-- 单测覆盖 CPU 1/2/4 与 12 influence 混合、position-only 输出、`DeformationFrame` CPU 标记与数据落位；`ecs_graphics_tests` **207/15703**。
+- 单测覆盖 CPU 1/2/4 与 12 influence 混合、position-only 输出、`DeformationFrame` CPU 标记与数据落位；`ecs_graphics_tests` **211/15917**。
 - `asset::BoneWeight` 保留前 8 个兼容 influence；glTF 将 `JOINTS_0..N/WEIGHTS_0..N` 写入可变 `skinInfluences/skinInfluenceRanges`，`buildSparseSkinData` 生成每 vertex `(first,last)` range 与 `(weight,joint)` 对。
 - `DeformationLayout::allocateSparse` / `DeformationBuffer::copySparse` / renderer sparse storage buffer 按 source mesh 共享；`ecs_deform_skin.cs.sc` 以 `SKIN_SPARSE=1` 编译 `EcsDeformSkinSparse`，按 range 遍历并按权重和归一化；dense 1/2/4 路径与 hashes 不变。
 - sparse smoke `--skin-sparse` 覆盖 GPU/CPU 与 D3D11/Vulkan；320×180 四组同 hash `628C0DBA5FE4CAA475AAD3FA4F53386F9074164848516DA01343DD6E48036FC2`，`skin_dispatches=1/0`；sparse+morph D3D11 GPU/CPU 同 hash `E9CD57A41A5EECE1CFEDA499DB30C2AD124664AE9E5A0844A954676FD4C9E7FD`。
@@ -134,13 +134,28 @@
 
 **缺口**
 
-- 当前整场景导入 + sidecar 实例组；没有 SubScene 式分块加载、卸载和引用计数。
-- GPU batch/instance store 的释放路径已有稳定性测试，但未与流式加载生命周期组合验证。
+- 第一年整场景导入 + sidecar 实例组；没有场景分块加载、卸载和引用计数。
+- GPU batch/instance store 释放路径已有稳定性测试，但未与流式生命周期组合验证。
 
 **参考**
 
-- Unity Entities `SceneSystem`/SubScene 的分块加载语义；EG 资产注册与 `RenderMeshArray` 生命周期。
-- 本项目：`docs/07-asset-pipeline.md`、`docs/04-batching-gpu-memory.md`。
+- Unity Entities `SceneSystem`/SubScene 分块语义；EG `FrozenStaticRendererSystem.cs:20-39` 按 `SceneSection` 分组并写 `FrozenRenderSceneTag{SceneGUID, SectionIndex, HasStreamedLOD}`，`FrozenRenderSceneTagProxy.cs:16-27`；`RenderBoundsUpdateSystem.cs:56-73` 按 section 聚合 bounds。EG 资产注册/`RenderMeshArray` 生命周期留作资产级流式参考。
+- 本项目：`docs/07-asset-pipeline.md`、`docs/04-batching-gpu-memory.md`；`$HBG/src/asset/scene_loader.*` 的整场景入口。
+
+**已做（2026-11-23，Phase 1：实例分块流式）**
+
+- 新增 `src/ecs_asset/scene_streaming.*`：`SceneChunk`/`SceneChunkDesc`、`loadSceneChunkFile`、`loadSceneChunkManifest`；manifest 格式 `{"chunks":[{"name":"...","sidecar":"..."}]}`，相对 sidecar 按 manifest 目录解析，重复 name 拒绝。
+- `SceneStreamer` 支持 sync `load`/`loadFile`、async `requestLoad` + `poll`、`release` 引用计数；同一块重复 acquire 不重复导入；异步 worker 只读 sidecar/`.ecsinst`，提交在拥有 ECS World 的线程完成。
+- 失败回滚：`importInstanceGroup` 增加可选 imported entities 输出；chunk 内任一 group 导入失败时销毁本 chunk 已创建实体，异步解析失败/取消不留下实体；修复后同一 name 可重试。
+- 卸载销毁 chunk 实体；`DirtyObserver`/`extractDirty` 走既有 removal → `RetiredBatchSlot` → `BatchBuilder` release/复用路径。单测把 `RenderWorld` free-slot 复用与 `BatchTable` release 组合验证。
+- 限制：当前流的是实例 chunk，mesh/material/texture 仍由场景级 `AssetRegistry` 共享且不按 chunk 释放；chunk 不允许自带 lightmap（场景级 lightmap），`lodGroups` 不随 chunk 流式；无后台优先级/取消任务池。
+- 关闭条件满足：重复加载/卸载、异步失败回滚、1M 切换后 `resource-live live=0`；资产级流式与句柄引用计数留到后续 Phase。
+
+**验证**
+
+- `ecs_graphics_tests` 新增 manifest 解析/重复名拒绝、引用计数与 slot/BatchTable 复用、异步成功/失败 group 回滚/重试；当前 **211/15917**。
+- smoke `--stream-test=N`：alpha → beta 两块各 N 实例；输出 `stream_switch chunks=2 instances=1000000 live_slots=1000000 batch_live=1000000`、`stream_cleanup entities=0 live_slots=0`；D3D11/Vulkan 1M 均 `resource-live live=0 leaked=0`。
+- CI 新增 `stream-switch-1m-d3d11`/`stream-switch-1m-vulkan`。
 
 **关闭条件**
 
@@ -236,7 +251,7 @@
 2. **T2-03**：slot/entity index include/exclude、蒙皮拾取/轮廓、框选与逐 submesh 已接；后续只剩 alpha-clip 拾取、层级传播和 GPU ID instancing 合并。
 3. **T2-04**：dense + variable sparse（含 >8）+ CPU fallback 已接；T2-07 可选 deformed bounds 已接。
 4. **T2-02**：先做 LPPV/sidecar；APV 等待 C04 重新决策。
-5. **T2-05 / T2-06 / T2-08**：按内容制作与工具需求排期；T2-08 不启动 Unity Editor 实现。
+5. **T2-05**：Phase 1 实例分块流式已接（manifest/异步/引用计数/1M 切换）；T2-06/T2-08 按内容制作与工具需求排期。
 
 ## 7. DoD
 
