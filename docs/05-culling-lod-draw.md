@@ -10,7 +10,7 @@
 | Light（Cascade） | 主方向光级联 | 视锥 + 接收者平面/球测试 |
 | Light（Punctual） | point/spot | 每个 face/spot 一个 view |
 | Probe | 反射探针（T2） | 可选 |
-| Picking | 拾取 pass | include/exclude（T2） |
+| Picking | 拾取 pass | include/exclude（T2 已接 slot 级） |
 | SelectionOutline | 选中轮廓 | T2 |
 
 ```cpp
@@ -38,6 +38,8 @@ struct CullingView {
 ```
 
 参考：`$EG/Unity.Entities.Graphics/EntitiesGraphicsCulling.cs:267-514`（`CullingSplits`、`ReceiverSphereCuller`）、`BatchCullingContext` 的字段使用（`EntitiesGraphicsSystem.cs:1470-1490`）。
+
+实现：`src/ecs_render/culling_views.*` 提供 `makeCullingView` / `makeCullingViewFromPlanes` 和 `cullViews`。后者对主相机、方向光 cascade、point/spot face、probe cube face 共用同一份 `RenderWorld`/`BatchTable`，由单个 `CullingPipeline` 复用 LOD 状态并输出每 view 独立的 `ViewVisibility`；对应 EG 每个 `BatchCullingContext` 独立剔除、但 LOD 选择按相机维护的语义。`--multi-view` smoke 验证 1 主相机 + 4 cascade + 6 point face + 6 probe face 共 17 个 view，且不改变主视图截图。
 
 ## 2. LOD 选择
 
@@ -293,6 +295,8 @@ public:
 - 适用：M7+ 或可见数/多 view 压力大时。
 
 第一年至少完成模式 A；模式 B 作为 M10/M11 的性能优化，不阻塞功能。
+
+M11 多视图 CPU 收口：`ViewVisibility` 在 `CullingSplits::splitCount()==1` 时不再分配/清零/逐实例写 `splitMasks`，只保存 `BatchVisibility::uniformSplitMask`；`ViewVisibility::splitMask()` 和 `generateDrawCommands` 通过同一访问器读取。这样每个 cascade/point face/probe face view 只产出可见位图 + 一个 uniform mask，多 split 的主相机合成 view 仍写 per-instance mask。对应 EG `FrustumCull` 对非 light view 只写 `VisibleEntities`，`FrustumCullWithReceiverAndSphereCulling` 才写 `SplitMasks`。smoke `--multi-view-bench` 输出 `cull_ms/command_ms/draw_commands/ranges`；模式 B 的 GPU compaction/indirect 仍由 `EcsBatchDrawSource` 主视图执行。
 
 ## 6. 透明、深度排序与 pass 过滤
 

@@ -13,6 +13,8 @@
 
 namespace hbg::render {
 
+gfx::VertexLayout meshVertexLayout();
+
 struct GpuMesh {
     gfx::BufferHandle vertexBuffer;
     gfx::BufferHandle indexBuffer;

@@ -14,6 +14,7 @@ static_assert(std::is_trivially_copyable_v<MaterialMeshInfo>);
 static_assert(std::is_trivially_copyable_v<RenderFilterSettings>);
 static_assert(std::is_trivially_copyable_v<MeshLODGroupComponent>);
 static_assert(std::is_trivially_copyable_v<MeshLODComponent>);
+static_assert(std::is_trivially_copyable_v<FrozenRenderSceneTag>);
 static_assert(sizeof(LocalToWorld) == sizeof(float) * 16);
 static_assert(sizeof(MaterialMeshInfo) == 12);
 static_assert(sizeof(RenderFilterSettings) <= 32);

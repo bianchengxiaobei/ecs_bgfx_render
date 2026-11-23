@@ -26,6 +26,7 @@ struct DrawItem {
     uint32_t indexCount = 0;
     Mat4 world = Mat4::identity();
     Mat4 prevWorld = Mat4::identity();
+    Bounds localBounds;
     Bounds worldBounds;
     float distance = 0.0f;
     RenderQueueType queueType = RenderQueueType::Unknown;
@@ -37,11 +38,33 @@ struct DrawItem {
     bool staticShadowCaster = false;
     bool transparent = false;
     bool persistentInstances = false;
+    const asset::Skin* skin = nullptr;
+    uint32_t deformedVertexOffset = UINT32_MAX;
+    uint32_t sourceVertexOffset = UINT32_MAX;
+    uint32_t deformedVertexCount = 0;
+    uint32_t previousDeformedVertexOffset = UINT32_MAX;
+    uint32_t previousDeformedVertexCount = 0;
+    uint32_t skinInfluenceCount = 0;
+    uint32_t skinMatrixOffset = UINT32_MAX;
+    uint32_t skinBoneCount = 0;
+    uint32_t sparseRangeOffset = UINT32_MAX;
+    uint32_t morphRangeOffset = UINT32_MAX;
+    uint32_t morphWeightOffset = UINT32_MAX;
+    uint32_t morphTargetCount = 0;
+    bool cpuSkinned = false;
+    uint32_t instancePropertyMask = 0;
+    bool instancePropertyTexture = false;
+    Vec4 instancePropertyParams;
+    bool compactedInstances = false;
+    bool forceSeparateBatch = false;
+    uint32_t commandIndex = UINT32_MAX;
     uint32_t firstInstance = 0;
     uint32_t instanceCount = 0;
     DrawSortKey sortKey;
     uint64_t batchKey = 0;
     uint64_t filterKey = 0;
+
+    bool hasMorph() const { return morphTargetCount != 0; }
 };
 
 struct DrawBatch {
@@ -60,23 +83,61 @@ struct DrawListDesc {
     bool frustumCull = true;
 };
 
+class DrawItemView {
+  public:
+    class iterator {
+      public:
+        explicit iterator(const DrawItem* const* current = nullptr) : m_current(current) {}
+        const DrawItem& operator*() const { return **m_current; }
+        const DrawItem* operator->() const { return *m_current; }
+        iterator& operator++() {
+            ++m_current;
+            return *this;
+        }
+        bool operator==(const iterator& other) const { return m_current == other.m_current; }
+        bool operator!=(const iterator& other) const { return m_current != other.m_current; }
+
+      private:
+        const DrawItem* const* m_current = nullptr;
+    };
+
+    DrawItemView() = default;
+    DrawItemView(const DrawItem* const* items, std::size_t count) : m_items(items), m_count(count) {}
+
+    std::size_t size() const { return m_count; }
+    bool empty() const { return m_count == 0; }
+    const DrawItem& operator[](std::size_t index) const { return *m_items[index]; }
+    const DrawItem& front() const { return *m_items[0]; }
+    iterator begin() const { return iterator(m_items); }
+    iterator end() const { return iterator(m_items != nullptr ? m_items + m_count : nullptr); }
+
+  private:
+    const DrawItem* const* m_items = nullptr;
+    std::size_t m_count = 0;
+};
+
 class DrawList {
   public:
     void build(const RenderScene& scene, const ViewState& viewState, const DrawListDesc& desc);
     void buildFromSource(const EcsDrawSource& source, const ViewState& viewState,
                          const DrawListDesc& desc);
+    void buildFromCommands(const EcsDrawSource& source, const ViewState& viewState,
+                           const DrawListDesc& desc);
     void buildCulled(const DrawList& source, const std::array<Vec4, 6>& planes);
     void clear();
 
-    bool empty() const { return m_items.empty(); }
-    std::size_t size() const { return m_items.size(); }
-    const std::vector<DrawItem>& items() const { return m_items; }
+    bool empty() const { return m_itemPointers.empty(); }
+    std::size_t size() const { return m_itemPointers.size(); }
+    DrawItemView items() const { return DrawItemView(m_itemPointers.data(), m_itemPointers.size()); }
     const std::vector<DrawBatch>& batches() const { return m_batches; }
     uint32_t filteredCount() const { return m_filteredCount; }
     uint32_t culledCount() const { return m_culledCount; }
 
   private:
-    std::vector<DrawItem> m_items;
+    void buildBatches();
+
+    std::vector<DrawItem> m_ownedItems;
+    std::vector<const DrawItem*> m_itemPointers;
     std::vector<DrawBatch> m_batches;
     uint32_t m_filteredCount = 0;
     uint32_t m_culledCount = 0;

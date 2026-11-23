@@ -46,6 +46,12 @@ VARIANT_BITS = (
     (2, "ALPHA_CLIP"),
     (3, "DOUBLE_SIDED"),
 )
+INSTANCE_PROPERTY_VARIANT_MASKS = tuple(
+    mask for mask in range(1 << len(VARIANT_BITS)) if not (mask & (1 << 2))
+)
+INSTANCE_PROPERTY_ALPHA_VARIANT_MASKS = tuple(
+    mask for mask in range(1 << len(VARIANT_BITS)) if mask & (1 << 2)
+)
 BACKENDS = {
     "dxbc": ["--platform", "windows", "-p", "s_5_0"],
     "spirv": ["--platform", "linux", "-p", "spirv"],
@@ -79,7 +85,7 @@ def compile_shader(shaderc: Path, root: Path, bgfx_src: Path, source: Path, outp
         "-i", str(root / "shaders/include"),
         "-i", str(bgfx_src / "src"),
         *BACKENDS[backend],
-        "-O", str(_OPTIMIZATION),
+        "-O", str(2 if "texture" in output_display else _OPTIMIZATION),
         "--Werror",
     ]
     if shader_type != "compute":
@@ -187,8 +193,10 @@ def clean_stale_outputs(root: Path, manifest: Dict[str, object]) -> List[str]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
-    parser.add_argument("--shaderc", type=Path, required=True)
-    parser.add_argument("--bgfx-src", type=Path, required=True)
+    parser.add_argument("--shaderc", type=Path)
+    parser.add_argument("--bgfx-src", type=Path)
+    parser.add_argument("--check", action="store_true",
+                        help="validate shaders/manifest.json outputs without compiling")
     parser.add_argument("--force", action="store_true", help="ignore cached outputs")
     parser.add_argument("--jobs", type=int, default=max(1, min(8, os.cpu_count() or 1)))
     parser.add_argument("--optimization", type=int, choices=range(4), default=3,
@@ -214,6 +222,33 @@ def main() -> int:
         print(f"warning: shader build optimization is O{args.optimization}, not release O3", file=sys.stderr)
 
     root = args.root.resolve()
+    if args.check:
+        manifest_path = root / "shaders" / "manifest.json"
+        if not manifest_path.is_file():
+            print(f"shader manifest not found: {manifest_path}", file=sys.stderr)
+            return 1
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            print(f"failed to read shader manifest: {error}", file=sys.stderr)
+            return 1
+        passes = manifest.get("passes")
+        if not isinstance(passes, dict):
+            print("shader manifest has no passes object", file=sys.stderr)
+            return 1
+        expected: List[str] = []
+        for relative in manifest_paths(passes):
+            if relative.startswith("build/") and relative not in expected:
+                expected.append(relative)
+        missing = validate_manifest_outputs(root, manifest)
+        print(f"shader manifest: {len(expected)} outputs, {len(missing)} missing")
+        for relative in missing:
+            print(f"shader manifest missing or empty output: {relative}", file=sys.stderr)
+        return 1 if missing else 0
+
+    if args.shaderc is None or args.bgfx_src is None:
+        print("--shaderc and --bgfx-src are required unless --check is used", file=sys.stderr)
+        return 1
     shaderc = args.shaderc.resolve()
     bgfx_src = args.bgfx_src.resolve()
     if not shaderc.exists():
@@ -266,6 +301,11 @@ def main() -> int:
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_instanced.vs.sc",
                        forward_instanced_vertex, "vertex", backend, [], args.force, newest_input,
                        instanced_varying_def)
+        forward_basecolor_instanced_vertex = backend_root / "forward_basecolor_instanced.vs.bin"
+        basecolor_instanced_varying_def = root / "shaders/include/varying_basecolor_instanced.def.sc"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_basecolor_instanced.vs.sc",
+                       forward_basecolor_instanced_vertex, "vertex", backend, [], args.force,
+                       newest_input, basecolor_instanced_varying_def)
         forward_fragments = []
         forward_buffer_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
@@ -290,6 +330,112 @@ def main() -> int:
                            newest_input)
             forward_unlit_fragments.append(fragment.relative_to(root / "shaders").as_posix())
 
+        basecolor_varying_def = root / "shaders/include/varying_basecolor.def.sc"
+        forward_basecolor_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_VARIANT_MASKS):
+            fragment = backend_root / f"forward_basecolor.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_basecolor.fs.sc",
+                           fragment, "fragment", backend,
+                           variant_defines(mask) +
+                           ["HBG_SHADOW_POINT_SAMPLER=1", "HBG_CONTACT_SHADOW_TEXTURE=1"],
+                           args.force, newest_input, basecolor_varying_def)
+            forward_basecolor_fragments.append(fragment.relative_to(root / "shaders").as_posix())
+        forward_unlit_basecolor_fragment = backend_root / "forward_unlit_basecolor.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_unlit_basecolor.fs.sc",
+                       forward_unlit_basecolor_fragment, "fragment", backend, [], args.force,
+                       newest_input, basecolor_varying_def)
+        forward_property_alpha_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_ALPHA_VARIANT_MASKS):
+            fragment = backend_root / f"forward_basecolor_alpha.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_basecolor_alpha.fs.sc",
+                           fragment, "fragment", backend,
+                           variant_defines(mask) +
+                           ["HBG_SHADOW_POINT_SAMPLER=1", "HBG_CONTACT_SHADOW_TEXTURE=1"],
+                           args.force, newest_input, basecolor_varying_def)
+            forward_property_alpha_fragments.append(fragment.relative_to(root / "shaders").as_posix())
+        forward_unlit_property_alpha_fragment = backend_root / "forward_unlit_basecolor_alpha.fs.bin"
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/forward_unlit_basecolor_alpha.fs.sc",
+                       forward_unlit_property_alpha_fragment, "fragment", backend, [], args.force,
+                       newest_input, basecolor_varying_def)
+
+        forward_property_texture_fragments = []
+        forward_property_texture_buffer_fragments = []
+        forward_texture_fragment = backend_root / "forward_basecolor_texture.fs.bin"
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/forward_basecolor.fs.sc",
+                       forward_texture_fragment, "fragment", backend,
+                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1", "HBG_SHADOW_POINT_SAMPLER=1",
+                        "HBG_CONTACT_SHADOW_TEXTURE=1"],
+                       args.force, newest_input, basecolor_varying_def)
+        forward_property_texture_fragments.append(
+            forward_texture_fragment.relative_to(root / "shaders").as_posix())
+        forward_texture_buffer_fragment = backend_root / "forward_buffer_basecolor_texture.fs.bin"
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/forward_basecolor.fs.sc",
+                       forward_texture_buffer_fragment, "fragment", backend,
+                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1", "HBG_SHADOW_POINT_SAMPLER=1",
+                        "HBG_CONTACT_SHADOW_TEXTURE=1", "HBG_LIGHT_LIST_BUFFER=1"],
+                       args.force, newest_input, basecolor_varying_def)
+        forward_property_texture_buffer_fragments.append(
+            forward_texture_buffer_fragment.relative_to(root / "shaders").as_posix())
+        lightmap_varying_def = root / "shaders/include/varying_lightmap_instanced.def.sc"
+        forward_lightmap_vertex = backend_root / "forward_lightmap_instanced.vs.bin"
+        forward_lightmap_fragment = backend_root / "forward_lightmap_instanced.fs.bin"
+        forward_lightmap_buffer_fragment = (
+            backend_root / "forward_lightmap_instanced_buffer.fs.bin")
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/forward_lightmap_instanced.vs.sc",
+                       forward_lightmap_vertex, "vertex", backend, [], args.force,
+                       newest_input, lightmap_varying_def)
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/forward_lightmap_instanced.fs.sc",
+                       forward_lightmap_fragment, "fragment", backend,
+                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1", "HBG_CONTACT_SHADOW_TEXTURE=1"],
+                       args.force, newest_input, lightmap_varying_def)
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/forward_lightmap_instanced.fs.sc",
+                       forward_lightmap_buffer_fragment, "fragment", backend,
+                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1", "HBG_CONTACT_SHADOW_TEXTURE=1",
+                        "HBG_LIGHT_LIST_BUFFER=1"],
+                       args.force, newest_input, lightmap_varying_def)
+        forward_unlit_property_texture_fragment = backend_root / "forward_unlit_basecolor_texture.fs.bin"
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/forward_unlit_basecolor.fs.sc",
+                       forward_unlit_property_texture_fragment, "fragment", backend,
+                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1"], args.force, newest_input,
+                       basecolor_varying_def)
+        forward_property_alpha_texture_fragments = []
+        forward_property_alpha_texture_buffer_fragments = []
+        forward_property_alpha_texture_fragment = (
+            backend_root / "forward_basecolor_alpha_texture.fs.bin")
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/forward_basecolor_alpha.fs.sc",
+                       forward_property_alpha_texture_fragment, "fragment", backend,
+                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1", "HBG_SHADOW_POINT_SAMPLER=1",
+                        "HBG_CONTACT_SHADOW_TEXTURE=1"],
+                       args.force, newest_input, basecolor_varying_def)
+        forward_property_alpha_texture_fragments.append(
+            forward_property_alpha_texture_fragment.relative_to(root / "shaders").as_posix())
+        forward_property_alpha_texture_buffer_fragment = (
+            backend_root / "forward_buffer_basecolor_alpha_texture.fs.bin")
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/forward_basecolor_alpha.fs.sc",
+                       forward_property_alpha_texture_buffer_fragment, "fragment", backend,
+                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1", "HBG_SHADOW_POINT_SAMPLER=1",
+                        "HBG_CONTACT_SHADOW_TEXTURE=1", "HBG_LIGHT_LIST_BUFFER=1"],
+                       args.force, newest_input, basecolor_varying_def)
+        forward_property_alpha_texture_buffer_fragments.append(
+            forward_property_alpha_texture_buffer_fragment.relative_to(root / "shaders").as_posix())
+        forward_unlit_property_alpha_texture_fragment = (
+            backend_root / "forward_unlit_basecolor_alpha_texture.fs.bin")
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/forward_unlit_basecolor_alpha.fs.sc",
+                       forward_unlit_property_alpha_texture_fragment, "fragment", backend,
+                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1"], args.force, newest_input,
+                       basecolor_varying_def)
+
+
         prepass_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
             fragment = backend_root / f"prepass.fs.{mask}.bin"
@@ -297,6 +443,26 @@ def main() -> int:
                            fragment, "fragment", backend, variant_defines(mask), args.force,
                            newest_input)
             prepass_fragments.append(fragment.relative_to(root / "shaders").as_posix())
+
+        prepass_property_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_ALPHA_VARIANT_MASKS):
+            fragment = backend_root / f"prepass_property.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/prepass_property.fs.sc",
+                           fragment, "fragment", backend, variant_defines(mask), args.force,
+                           newest_input, basecolor_instanced_varying_def)
+            prepass_property_fragments.append(fragment.relative_to(root / "shaders").as_posix())
+
+        prepass_property_texture_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_ALPHA_VARIANT_MASKS):
+            fragment = backend_root / f"prepass_property_texture.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src,
+                           root / "shaders/passes/prepass_property.fs.sc",
+                           fragment, "fragment", backend,
+                           variant_defines(mask) + ["HBG_INSTANCE_PROPERTY_TEXTURE=1"],
+                           args.force, newest_input, basecolor_instanced_varying_def)
+            prepass_property_texture_fragments.append(
+                fragment.relative_to(root / "shaders").as_posix())
+
 
         gbuffer_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
@@ -311,6 +477,84 @@ def main() -> int:
                            fragment, "fragment", backend,
                            variant_defines(mask) + ["HAS_LIGHT_LAYERS=1"], args.force, newest_input)
             gbuffer_fragments.append(fragment.relative_to(root / "shaders").as_posix())
+
+        gbuffer_property_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_VARIANT_MASKS):
+            fragment = backend_root / f"gbuffer_property.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer_property.fs.sc",
+                           fragment, "fragment", backend, variant_defines(mask), args.force,
+                           newest_input, basecolor_instanced_varying_def)
+            gbuffer_property_fragments.append(fragment.relative_to(root / "shaders").as_posix())
+        gbuffer_property_light_layers_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_VARIANT_MASKS):
+            fragment = backend_root / f"gbuffer_property_lightlayers.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer_property.fs.sc",
+                           fragment, "fragment", backend,
+                           variant_defines(mask) + ["HAS_LIGHT_LAYERS=1"], args.force,
+                           newest_input, basecolor_instanced_varying_def)
+            gbuffer_property_light_layers_fragments.append(
+                fragment.relative_to(root / "shaders").as_posix())
+        gbuffer_property_alpha_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_ALPHA_VARIANT_MASKS):
+            fragment = backend_root / f"gbuffer_property_alpha.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer_property.fs.sc",
+                           fragment, "fragment", backend, variant_defines(mask), args.force,
+                           newest_input, basecolor_instanced_varying_def)
+            gbuffer_property_alpha_fragments.append(
+                fragment.relative_to(root / "shaders").as_posix())
+        gbuffer_property_alpha_light_layers_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_ALPHA_VARIANT_MASKS):
+            fragment = backend_root / f"gbuffer_property_alpha_lightlayers.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer_property.fs.sc",
+                           fragment, "fragment", backend,
+                           variant_defines(mask) + ["HAS_LIGHT_LAYERS=1"], args.force,
+                           newest_input, basecolor_instanced_varying_def)
+            gbuffer_property_alpha_light_layers_fragments.append(
+                fragment.relative_to(root / "shaders").as_posix())
+
+        gbuffer_property_texture_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_VARIANT_MASKS):
+            fragment = backend_root / f"gbuffer_property_texture.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src,
+                           root / "shaders/passes/gbuffer_property.fs.sc",
+                           fragment, "fragment", backend,
+                           variant_defines(mask) + ["HBG_INSTANCE_PROPERTY_TEXTURE=1"],
+                           args.force, newest_input, basecolor_instanced_varying_def)
+            gbuffer_property_texture_fragments.append(
+                fragment.relative_to(root / "shaders").as_posix())
+        gbuffer_property_texture_light_layers_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_VARIANT_MASKS):
+            fragment = backend_root / f"gbuffer_property_lightlayers_texture.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src,
+                           root / "shaders/passes/gbuffer_property.fs.sc",
+                           fragment, "fragment", backend,
+                           variant_defines(mask) +
+                           ["HBG_INSTANCE_PROPERTY_TEXTURE=1", "HAS_LIGHT_LAYERS=1"],
+                           args.force, newest_input, basecolor_instanced_varying_def)
+            gbuffer_property_texture_light_layers_fragments.append(
+                fragment.relative_to(root / "shaders").as_posix())
+        gbuffer_property_alpha_texture_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_ALPHA_VARIANT_MASKS):
+            fragment = backend_root / f"gbuffer_property_alpha_texture.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src,
+                           root / "shaders/passes/gbuffer_property.fs.sc",
+                           fragment, "fragment", backend,
+                           variant_defines(mask) + ["HBG_INSTANCE_PROPERTY_TEXTURE=1"],
+                           args.force, newest_input, basecolor_instanced_varying_def)
+            gbuffer_property_alpha_texture_fragments.append(
+                fragment.relative_to(root / "shaders").as_posix())
+        gbuffer_property_alpha_texture_light_layers_fragments = []
+        for index, mask in enumerate(INSTANCE_PROPERTY_ALPHA_VARIANT_MASKS):
+            fragment = backend_root / f"gbuffer_property_alpha_lightlayers_texture.fs.{index}.bin"
+            compile_shader(shaderc, root, bgfx_src,
+                           root / "shaders/passes/gbuffer_property.fs.sc",
+                           fragment, "fragment", backend,
+                           variant_defines(mask) +
+                           ["HBG_INSTANCE_PROPERTY_TEXTURE=1", "HAS_LIGHT_LAYERS=1"],
+                           args.force, newest_input, basecolor_instanced_varying_def)
+            gbuffer_property_alpha_texture_light_layers_fragments.append(
+                fragment.relative_to(root / "shaders").as_posix())
+
 
         gbuffer_clear_fragment = backend_root / "gbuffer_clear.fs.bin"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer_clear.fs.sc",
@@ -391,6 +635,10 @@ def main() -> int:
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/motion_vectors.fs.sc",
                        motion_fragment, "fragment", backend, [], args.force, newest_input,
                        motion_varying_def)
+        motion_compute_vertex = backend_root / "motion_vectors_compute.vs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/motion_vectors_compute.vs.sc",
+                       motion_compute_vertex, "vertex", backend, [], args.force, newest_input,
+                       motion_varying_def)
         motion_instanced_vertex = backend_root / "motion_vectors_instanced.vs.bin"
         motion_instanced_varying_def = root / "shaders/include/motion_varying_instanced.def.sc"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/motion_vectors_instanced.vs.sc",
@@ -407,12 +655,16 @@ def main() -> int:
         depth_pyramid_vertex = backend_root / "depth_pyramid.vs.bin"
         depth_pyramid_copy_fragment = backend_root / "depth_pyramid_copy.fs.bin"
         depth_pyramid_downsample_fragment = backend_root / "depth_pyramid_downsample.fs.bin"
+        depth_pyramid_max_fragment = backend_root / "depth_pyramid_max.fs.bin"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/depth_pyramid.vs.sc",
                        depth_pyramid_vertex, "vertex", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/depth_pyramid_copy.fs.sc",
                        depth_pyramid_copy_fragment, "fragment", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/depth_pyramid_downsample.fs.sc",
                        depth_pyramid_downsample_fragment, "fragment", backend, [], args.force,
+                       newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/depth_pyramid_max.fs.sc",
+                       depth_pyramid_max_fragment, "fragment", backend, [], args.force,
                        newest_input)
 
         sky_fragment = backend_root / "sky.fs.bin"
@@ -657,6 +909,21 @@ def main() -> int:
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/shadowcaster_instanced.vs.sc",
                        shadow_instanced_vertex, "vertex", backend, [], args.force, newest_input,
                        shadow_instanced_varying_def)
+        shadow_property_varying_def = root / "shaders/include/varying_shadow_property.def.sc"
+        shadow_property_vertex = backend_root / "shadowcaster_property.vs.bin"
+        shadow_property_fragment = backend_root / "shadowcaster_property.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/shadowcaster_property.vs.sc",
+                       shadow_property_vertex, "vertex", backend, [], args.force, newest_input,
+                       shadow_property_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/shadowcaster_property.fs.sc",
+                       shadow_property_fragment, "fragment", backend, [], args.force, newest_input,
+                       shadow_property_varying_def)
+        shadow_property_texture_fragment = backend_root / "shadowcaster_property_texture.fs.bin"
+        compile_shader(shaderc, root, bgfx_src,
+                       root / "shaders/passes/shadowcaster_property.fs.sc",
+                       shadow_property_texture_fragment, "fragment", backend,
+                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1"], args.force, newest_input,
+                       shadow_property_varying_def)
         for mask in range(1 << len(VARIANT_BITS)):
             fragment = backend_root / f"shadowcaster.fs.{mask}.bin"
             compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/shadowcaster.fs.sc",
@@ -667,6 +934,31 @@ def main() -> int:
         shadow_cull_compute = backend_root / "shadow_cull.cs.bin"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/shadow_cull.cs.sc",
                        shadow_cull_compute, "compute", backend, [], args.force, newest_input)
+        ecs_indirect_args_compute = backend_root / "ecs_indirect_args.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/ecs_indirect_args.cs.sc",
+                       ecs_indirect_args_compute, "compute", backend, [], args.force, newest_input)
+        ecs_compact_instances_compute = backend_root / "ecs_compact_instances.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/ecs_compact_instances.cs.sc",
+                       ecs_compact_instances_compute, "compute", backend, [], args.force, newest_input)
+        ecs_shadow_cull_compute = backend_root / "ecs_shadow_cull.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/ecs_shadow_cull.cs.sc",
+                       ecs_shadow_cull_compute, "compute", backend, [], args.force, newest_input)
+        ecs_deform_skin_compute = backend_root / "ecs_deform_skin.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/ecs_deform_skin.cs.sc",
+                       ecs_deform_skin_compute, "compute", backend, ["SKIN_INFLUENCES=4"],
+                       args.force, newest_input)
+        ecs_deform_skin1_compute = backend_root / "ecs_deform_skin1.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/ecs_deform_skin.cs.sc",
+                       ecs_deform_skin1_compute, "compute", backend, ["SKIN_INFLUENCES=1"],
+                       args.force, newest_input)
+        ecs_deform_skin2_compute = backend_root / "ecs_deform_skin2.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/ecs_deform_skin.cs.sc",
+                       ecs_deform_skin2_compute, "compute", backend, ["SKIN_INFLUENCES=2"],
+                       args.force, newest_input)
+        ecs_deform_skin_sparse_compute = backend_root / "ecs_deform_skin_sparse.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/ecs_deform_skin.cs.sc",
+                       ecs_deform_skin_sparse_compute, "compute", backend, ["SKIN_SPARSE=1"],
+                       args.force, newest_input)
 
         debug_vertex = backend_root / "debug_light_data.vs.bin"
         debug_fragment = backend_root / "debug_light_data.fs.bin"
@@ -681,6 +973,16 @@ def main() -> int:
                        wireframe_vertex, "vertex", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/wireframe.fs.sc",
                        wireframe_fragment, "fragment", backend, [], args.force, newest_input)
+
+        picking_vertex = backend_root / "picking.vs.bin"
+        picking_fragment = backend_root / "picking.fs.bin"
+        selection_outline_fragment = backend_root / "selection_outline.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/picking.vs.sc",
+                       picking_vertex, "vertex", backend, [], args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/picking.fs.sc",
+                       picking_fragment, "fragment", backend, [], args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/selection_outline.fs.sc",
+                       selection_outline_fragment, "fragment", backend, [], args.force, newest_input)
 
         ui_vertex = backend_root / "imgui.vs.bin"
         ui_fragment = backend_root / "imgui.fs.bin"
@@ -710,6 +1012,53 @@ def main() -> int:
                 "vertex": forward_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": forward_unlit_fragments,
                 "bufferFragments": forward_unlit_fragments,
+            },
+            "forwardBaseColorInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": forward_basecolor_fragments,
+                "bufferFragments": forward_basecolor_fragments,
+            },
+            "forwardUnlitBaseColorInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": [forward_unlit_basecolor_fragment.relative_to(root / "shaders").as_posix()],
+                "bufferFragments": [forward_unlit_basecolor_fragment.relative_to(root / "shaders").as_posix()],
+            },
+            "forwardPropertyAlphaClipInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": forward_property_alpha_fragments,
+                "bufferFragments": forward_property_alpha_fragments,
+            },
+            "forwardUnlitPropertyAlphaClipInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": [forward_unlit_property_alpha_fragment.relative_to(root / "shaders").as_posix()],
+                "bufferFragments": [forward_unlit_property_alpha_fragment.relative_to(root / "shaders").as_posix()],
+            },
+            "forwardPropertyTextureInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": forward_property_texture_fragments,
+                "bufferFragments": forward_property_texture_buffer_fragments,
+            },
+            "forwardUnlitPropertyTextureInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": [forward_unlit_property_texture_fragment.relative_to(root / "shaders").as_posix()],
+                "bufferFragments": [forward_unlit_property_texture_fragment.relative_to(root / "shaders").as_posix()],
+            },
+            "forwardPropertyAlphaClipTextureInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": forward_property_alpha_texture_fragments,
+                "bufferFragments": forward_property_alpha_texture_buffer_fragments,
+            },
+            "forwardLightmapTextureInstanced": {
+                "vertex": forward_lightmap_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": [forward_lightmap_fragment.relative_to(root / "shaders").as_posix()],
+                "bufferFragments": [
+                    forward_lightmap_buffer_fragment.relative_to(root / "shaders").as_posix()
+                ],
+            },
+            "forwardUnlitPropertyAlphaClipTextureInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": [forward_unlit_property_alpha_texture_fragment.relative_to(root / "shaders").as_posix()],
+                "bufferFragments": [forward_unlit_property_alpha_texture_fragment.relative_to(root / "shaders").as_posix()],
             },
             "tonemap": {
                 "vertex": tonemap_vertex.relative_to(root / "shaders").as_posix(),
@@ -820,8 +1169,37 @@ def main() -> int:
                 "vertex": shadow_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": shadow_fragments,
             },
+            "shadowPropertyInstanced": {
+                "vertex": shadow_property_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": [shadow_property_fragment.relative_to(root / "shaders").as_posix()],
+            },
+            "shadowPropertyTextureInstanced": {
+                "vertex": shadow_property_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": [shadow_property_texture_fragment.relative_to(root / "shaders").as_posix()],
+            },
             "shadowCull": {
                 "compute": shadow_cull_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "ecsIndirectArgs": {
+                "compute": ecs_indirect_args_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "ecsCompactInstances": {
+                "compute": ecs_compact_instances_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "ecsShadowCull": {
+                "compute": ecs_shadow_cull_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "ecsDeformSkin": {
+                "compute": ecs_deform_skin_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "ecsDeformSkin1": {
+                "compute": ecs_deform_skin1_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "ecsDeformSkin2": {
+                "compute": ecs_deform_skin2_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "ecsDeformSkinSparse": {
+                "compute": ecs_deform_skin_sparse_compute.relative_to(root / "shaders").as_posix(),
             },
             "prepass": {
                 "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),
@@ -831,6 +1209,14 @@ def main() -> int:
                 "vertex": forward_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": prepass_fragments,
             },
+            "prepassPropertyInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": prepass_property_fragments,
+            },
+            "prepassPropertyTextureInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": prepass_property_texture_fragments,
+            },
             "gbuffer": {
                 "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": gbuffer_fragments,
@@ -838,6 +1224,38 @@ def main() -> int:
             "gbufferInstanced": {
                 "vertex": forward_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": gbuffer_fragments,
+            },
+            "gbufferPropertyInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": gbuffer_property_fragments,
+            },
+            "gbufferPropertyAlphaClipInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": gbuffer_property_alpha_fragments,
+            },
+            "gbufferPropertyInstancedLightLayers": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": gbuffer_property_light_layers_fragments,
+            },
+            "gbufferPropertyAlphaClipInstancedLightLayers": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": gbuffer_property_alpha_light_layers_fragments,
+            },
+            "gbufferPropertyTextureInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": gbuffer_property_texture_fragments,
+            },
+            "gbufferPropertyAlphaClipTextureInstanced": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": gbuffer_property_alpha_texture_fragments,
+            },
+            "gbufferPropertyTextureInstancedLightLayers": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": gbuffer_property_texture_light_layers_fragments,
+            },
+            "gbufferPropertyAlphaClipTextureInstancedLightLayers": {
+                "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": gbuffer_property_alpha_texture_light_layers_fragments,
             },
             "gbufferClear": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
@@ -908,6 +1326,10 @@ def main() -> int:
                 "vertex": motion_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": motion_fragment.relative_to(root / "shaders").as_posix(),
             },
+            "motionVectorsCompute": {
+                "vertex": motion_compute_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": motion_fragment.relative_to(root / "shaders").as_posix(),
+            },
             "motionVectorsInstanced": {
                 "vertex": motion_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": motion_fragment.relative_to(root / "shaders").as_posix(),
@@ -923,6 +1345,10 @@ def main() -> int:
             "depthPyramidDownsample": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": depth_pyramid_downsample_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "depthPyramidMaxDownsample": {
+                "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": depth_pyramid_max_fragment.relative_to(root / "shaders").as_posix(),
             },
             "sky": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
@@ -1048,6 +1474,14 @@ def main() -> int:
             "wireframe": {
                 "vertex": wireframe_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": wireframe_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "picking": {
+                "vertex": picking_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": picking_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "selectionOutline": {
+                "vertex": picking_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": selection_outline_fragment.relative_to(root / "shaders").as_posix(),
             },
             "ui": {
                 "vertex": ui_vertex.relative_to(root / "shaders").as_posix(),

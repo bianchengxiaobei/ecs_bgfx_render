@@ -31,6 +31,7 @@ SurfaceData hbgDecodeGBufferSurface(vec2 uv)
     surfaceData.contactShadowMask = floor(hbgSaturate(gbuffer1.b) * 255.0 + 0.5);
     surfaceData.contactShadowFade = hbgSaturate(gbuffer1.a);
     surfaceData.lightLayerMask = 65535.0;
+    surfaceData.shadowMask = vec4(1.0, 1.0, 1.0, 1.0);
     if (u_object_lightLayerMask.w > 0.5)
     {
         surfaceData.lightLayerMask = floor(hbgSaturate(gbuffer0.a) * 255.0 + 0.5) +

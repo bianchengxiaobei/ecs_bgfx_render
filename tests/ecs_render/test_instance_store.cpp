@@ -93,6 +93,55 @@ TEST_CASE("InstanceStore grows the physical buffer and preserves shadow data") {
     CHECK(store.validate());
 }
 
+TEST_CASE("InstanceStore grows through many chunks without losing data") {
+    InstanceStore store;
+    const gfx::VertexLayout layout = makeLayout();
+    InstanceStoreConfig config = smallConfig();
+    config.allocatorBytes = 1u << 20;
+    config.initialBufferBytes = 256;
+    config.maxBufferBytes = 1u << 20;
+    config.copyChunkBytes = 64;
+    REQUIRE(store.initialize(nullptr, layout, config));
+
+    std::vector<GpuAllocation> allocations;
+    allocations.reserve(1024);
+    bool allocatedAll = true;
+    for (std::uint32_t index = 0; index < 1024; ++index) {
+        const GpuAllocation allocation = store.allocate(1);
+        if (allocation.empty()) {
+            allocatedAll = false;
+            break;
+        }
+        const auto data = pattern(64, static_cast<std::uint8_t>(index));
+        if (!store.write(allocation, data.data(), data.size())) {
+            allocatedAll = false;
+            break;
+        }
+        allocations.push_back(allocation);
+    }
+    CHECK(allocatedAll);
+    REQUIRE(allocations.size() == 1024);
+    CHECK(store.capacity() >= 1024ull * 64ull);
+
+    bool dataPreserved = true;
+    for (std::uint32_t index = 0; index < allocations.size(); ++index) {
+        const std::uint64_t offset = allocations[index].begin;
+        if (store.cpuData()[offset] != static_cast<std::byte>(index & 0xffu) ||
+            store.cpuData()[offset + 63] != static_cast<std::byte>(index & 0xffu)) {
+            dataPreserved = false;
+            break;
+        }
+    }
+    CHECK(dataPreserved);
+    CHECK(store.validate());
+
+    for (const GpuAllocation allocation : allocations) {
+        store.release(allocation);
+    }
+    CHECK(store.stats().usedBytes == 0);
+    CHECK(store.validate());
+}
+
 TEST_CASE("InstanceStore reuses released ranges") {
     InstanceStore store;
     const gfx::VertexLayout layout = makeLayout();
@@ -132,6 +181,23 @@ TEST_CASE("InstanceStore validates write ranges and alignment") {
     CHECK_FALSE(store.write(store.capacity() - 64, data.data(), 128));
     CHECK_FALSE(store.write(allocation.begin, nullptr, 64));
     CHECK(store.write(allocation.begin, data.data(), 0));
+    CHECK(store.validate());
+}
+
+TEST_CASE("InstanceStore writes byte ranges for packed material properties") {
+    InstanceStore store;
+    const gfx::VertexLayout layout = makeLayout();
+    REQUIRE(store.initialize(nullptr, layout, smallConfig()));
+
+    const auto data = pattern(16, 0x7c);
+    CHECK(store.writeBytes(16, data.data(), data.size()));
+    CHECK(store.cpuData()[16] == std::byte{0x7c});
+    CHECK(store.cpuData()[31] == std::byte{0x7c});
+    CHECK_FALSE(store.writeBytes(18, data.data(), data.size()));
+    CHECK_FALSE(store.writeBytes(16, data.data(), 6));
+    CHECK_FALSE(store.writeBytes(store.capacity() - 8, data.data(), data.size()));
+    CHECK_FALSE(store.writeBytes(16, nullptr, data.size()));
+    CHECK(store.writeBytes(16, data.data(), 0));
     CHECK(store.validate());
 }
 

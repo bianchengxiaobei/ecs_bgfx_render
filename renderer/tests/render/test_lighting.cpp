@@ -111,6 +111,22 @@ TEST_CASE("light layers gate light data by support flag") {
     CHECK_FALSE(lightLayerMatches(0x0002u, 0x8001u));
 }
 
+TEST_CASE("light builder encodes baked shadow mask channel") {
+    RenderScene scene;
+    scene.lights.push_back(makeDirectional(false));
+
+    LightBuilder builder;
+    builder.build(scene, Vec3(0.0f, 1.0f, 5.0f), Vec3(0.0f, 0.0f, -1.0f), 100.0f);
+    CHECK(builder.data().texels[6].w == doctest::Approx(0.0f));
+
+    scene.lights[0].occlusionMaskChannel = 2;
+    builder.build(scene, Vec3(0.0f, 1.0f, 5.0f), Vec3(0.0f, 0.0f, -1.0f), 100.0f);
+    CHECK(builder.data().texels[6].w == doctest::Approx(3.0f));
+
+    scene.lights[0].occlusionMaskChannel = 7;
+    builder.build(scene, Vec3(0.0f, 1.0f, 5.0f), Vec3(0.0f, 0.0f, -1.0f), 100.0f);
+    CHECK(builder.data().texels[6].w == doctest::Approx(0.0f));
+}
 
 TEST_CASE("light builder writes cookie and IES samples") {
     RenderScene scene;

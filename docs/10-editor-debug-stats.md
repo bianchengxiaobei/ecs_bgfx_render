@@ -57,7 +57,14 @@ struct RenderStats {
 | Upload | 上传字节、区间数、耗时 |
 | Culling | view 数、chunk/batch 测试、实例测试、可见/遮挡数、耗时 |
 | Sort/DrawCommand | 命令/range/bin 数、排序耗时 |
+| Picking | request/readback 状态、ready slot |
 | Renderer | draw call、pass 数、材质绑定数、GPU timer（若可用） |
+
+> 进展（2026-11-20）：`src/ecs_debug/stats.*`、`--ecs-stats[=N]`、`--stats-ui` 与 DebugUI “Entities Graphics” 面板已落；非 cull-bench 路径的 chunk 统计回退到 active batch 数。
+>
+> 进展（2026-11-21）：`ForwardRenderer::FrameDiagnostics` 新增 `ecsOcclusionActive/Pending/Size/Tested/Occluded`；smoke `buildStats` 将 Hi-Z 遮挡数写入 `occludedInstances`，DebugUI 的 Visible/culled/occluded 行可直接显示。`--hi-z` 控制启用；`--hi-z-scene` 为验证场景。DebugUI 新增 “Hi-Z occlusion” 开关和 tested/occluded/readback 状态；`DebugDisplayMode::HiZ` 可全屏显示 `ecs.hiZDebug` max map（`--debug-view=hi-z` / `--hi-z-view`）。
+>
+> 进展（2026-11-22）：`FrameDiagnostics` 新增 `ecsPickRequested/ReadbackPending/Ready/Slot`；DebugUI 增加 Picking 状态行与独立 “Entity Inspector” 窗口。smoke 支持 `--pick=x,y`（归一化）、`--select=slot` 和左键点击；Inspector 显示 slot/entity、LocalToWorld position、WorldRenderBounds、MaterialMeshInfo、filter、LOD、skin 与渲染 tag。当前只读。
 
 ### 2.3 DebugUI
 
@@ -69,6 +76,8 @@ struct RenderStats {
   - 当前选中实体的详情
 - 参考：`$HBG/src/app/debug_ui.h/.cpp`、`$HBG/src/render/passes/forward_renderer.h:41-118`（FrameDiagnostics）。
 - EG 参考：`EntitiesGraphicsStatsDrawer.cs:31-53`（OnGUI 布局）。
+
+> 进展（2026-11-20）：`debug_settings.h` 已支持 ForceInstanceDataUpload（一帧）；`RecreateAllBatches` 预留。
 
 ### 2.4 命令行输出
 
@@ -96,16 +105,25 @@ struct RenderStats {
 
 ### 3.2 批量选择
 
-- 第一年单选 + 框选（通过 Picking ID 缓冲）；第二年 include/exclude 列表。
+- M10 首版只做单选；T2-03 已接 slot 级 include/exclude，框选和实体索引语义仍待做。
+
+### 3.3 当前实现（2026-11-22）
+
+- 点击/`--pick=x,y` 通过 Picking pass 得到 `RenderWorld` slot，再映射到 `entt::entity`；`--select=slot` 可直接选中。
+- DebugUI 独立 “Entity Inspector” 窗口显示 slot/entity、batch/slot-in-batch、LocalToWorld position、WorldRenderBounds、MaterialMeshInfo、RenderFilterSettings、LODRange、SkinAssetHandle 和 static/frozen/per-instance-culling/depth-sorted/disabled tag。
+- 当前只读；Transform/材质/Filter 写回与框选未实现。
 
 ## 4. 材质覆盖编辑
 
-- JSON 导入/导出（`materialOverrides`，见 `07`）。
-- DebugUI：
-  - 列出当前材质/覆盖；
-  - 编辑常用属性（颜色/金属度/光滑度/裁剪）；
-  - 应用后重建材质变体/属性布局，标记相关实体结构性变更。
-- 不做完整 ShaderGraph 式编辑。
+- JSON 导入/导出（`materialOverrides`，见 `07`）：`loadMaterialOverrides` / `saveMaterialOverrides` 与 `materialOverridesToJson` 可 round-trip。
+- DebugUI（`--stats-ui --material-editor`）：
+  - 列出当前 override，可新增/删除；
+  - 编辑 `_BaseColor`、`_EmissiveColor`、`_AlphaCutoff`、`_Metallic`、`_Smoothness`；属性 checkbox 控制该实体是否写入 typed 组件；
+  - `Apply to Selected` / `Clear Selected` 修改选中实体，`Apply to All` / `Clear All` 修改场景实体；
+  - 每次应用标记 slot `Property | Structural`，走 `extractDirty` + `EcsBatchBuilder::update` + `EcsBatchDrawSource::rebuild`；属性增删由 batch key/layout 变化迁移并重新生成 GraphicsArchetype、batch 和 instance property layout，不做全量 rebuild；
+  - `Save JSON` / `Reload JSON` 使用面板路径；`--material-overrides-out=path` 可在启动时导出。
+  - `--material-overrides-runtime` 跳过导入期应用，在首次 extraction 后应用并走同一增量迁移路径，用于验证运行时布局变化。
+- 当前只编辑内建五属性与已注册组件的数值；不做完整 ShaderGraph 式编辑，也不克隆/替换 base material 或自动生成 shader 变体。属性布局重建不等于材质 variant 重新生成；variant 仍由 base material 的 normal/mask/alpha/double-sided/transparent 状态决定。
 
 ## 5. 调试题材/视图
 

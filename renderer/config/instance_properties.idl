@@ -1,0 +1,12 @@
+# Per-instance built-in material property texture texel offsets.
+# Reference: $EG/Unity.Entities.Graphics/GraphicsArchetype.cs (NameID-sorted properties)
+# and $HBG/config/uniforms/material.idl for the checked-in codegen pattern.
+# Optional "count N" reserves N consecutive vec4 texels for a multi-vec4 property.
+texel _BaseColor = 0;
+texel _EmissiveColor = 1;
+texel _AlphaCutoff = 2;
+texel _Metallic = 3;
+texel _Smoothness = 4;
+texel unity_LightmapST = 5;
+texel unity_LightmapIndex = 6;
+texel unity_SHCoefficients = 7 count 8;

@@ -1,0 +1,28 @@
+{
+  "materialOverrides": [
+    {
+      "name": "ColorOnly",
+      "baseMaterial": "default",
+      "properties": {
+        "_BaseColor": [0.95, 0.18, 0.12, 1.0]
+      }
+    },
+    {
+      "name": "ColorMetal",
+      "baseMaterial": "default",
+      "properties": {
+        "_BaseColor": [0.18, 0.82, 0.24, 1.0],
+        "_Metallic": 0.85
+      }
+    },
+    {
+      "name": "ColorMetalSmooth",
+      "baseMaterial": "default",
+      "properties": {
+        "_BaseColor": [0.16, 0.36, 0.95, 1.0],
+        "_Metallic": 0.05,
+        "_Smoothness": 0.72
+      }
+    }
+  ]
+}

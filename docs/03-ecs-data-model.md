@@ -135,19 +135,24 @@ struct DeformedEntity { entt::entity source; };
 struct LightmapIndex { uint16_t value; };       // 0xffff = 无
 struct LightmapST { float4 value; };
 struct DynamicLightmapST { float4 value; };
-struct SHCoefficients { float4 sh[7]; };        // L2 SH，27 floats packed
+struct SHCoefficients { float4 sh[8]; };        // L2 SH 7 vec4 + ProbesOcclusion
 struct CustomProbeTag {};
 struct BlendProbeTag {};
 struct AmbientProbeTag {};                      // 可选
 ```
 
 参考：`$EG/Unity.Entities.Graphics/LightMaps.cs:13-114`、`BuiltinMaterialProperties/BuiltinMaterialPropertyUnity_SHCoefficientsAuthoring.cs`、`Probes/*`。
+当前 `BuiltinMaterialPropertyUnity_SHCoefficients` 使用 8 vec4（`SHAr..SHC` + `ProbesOcclusion`），作为 `unity_SHCoefficients` 属性强制走 `InstancePropertyTexture`（texel 7–14）；custom/blend/ambient 由 sidecar 的 `instanceGroups[].probe` 选择。
 
 ### 2.7 控制/优化 tag
 
 ```cpp
 struct StaticTag {};
-struct FrozenRenderSceneTag { uint64_t sceneGuid; int section; bool hasStreamedLOD; };
+struct FrozenRenderSceneTag {
+    Hash128 sceneGuid;
+    int32_t sectionIndex;
+    int32_t hasStreamedLOD;
+};
 struct DisableRendering {};
 struct DepthSortedTag {};
 struct PerInstanceCullingTag {};
@@ -289,7 +294,8 @@ public:
 ### 4.4 静态优化
 
 - `StaticTag` 实体：首次 `extractAll` 后改用 `extractDirty`；没有标记时静态实体零遍历。
-- `FrozenRenderSceneTag`：冻结整个场景段；跳过 LOD 重算、MV、bounds 更新。
+- `FrozenRenderSceneTag`：`freezeStaticRenderScene` 给带 `StaticTag` 的可渲染实体加 tag，补建初始 `WorldRenderBounds`，并把 filter 改为 `MotionVectorGenerationMode::Camera`；`freezeStaticLODObjects` 移除静态实体的 `MeshLODComponent`/`MeshLODGroupComponent`/`LODGroupWorldReferencePoint`，对齐 EG `FreezeStaticLODObjects.cs`。`importInstanceGroup` 对 `group.isStatic` 也在导入时强制 Camera。
+- 冻结后 bounds/LOD/motion 系统排除 `FrozenRenderSceneTag` 与对应 `DontUpdate*` tag；`RenderEntityFlag::Frozen` 让逐实例 draw source 清除 MotionVectors。运行时才冻结时，需重新 `extractAll` 刷新 `RenderWorld` 的 frozen flag。
 - 1M 场景中静态实体应占绝大多数；动态实体只做必要的每帧提取。
 
 ## 5. 与 Entities Graphics 的组件映射

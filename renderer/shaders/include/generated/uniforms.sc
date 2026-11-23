@@ -36,6 +36,7 @@ uniform vec4 u_pass_lightListParams;
 uniform vec4 u_pass_lightListParams2;
 uniform vec4 u_pass_lightScreenSize;
 uniform vec4 u_pass_cookieAtlasParams;
+uniform vec4 u_pass_lightmapParams;
 
 // Cluster
 uniform vec4 u_cluster_params;

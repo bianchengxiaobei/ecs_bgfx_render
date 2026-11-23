@@ -3,6 +3,7 @@
 #include "core/bounds.h"
 #include "core/math.h"
 
+#include <array>
 #include <cstdint>
 
 #include <entt/entt.hpp>
@@ -128,6 +129,30 @@ struct BuiltinMaterialPropertyUnity_MatrixPreviousM {
     Mat4 value = Mat4::identity();
 };
 
+struct BuiltinMaterialPropertyUnity_LightmapST {
+    Vec4 value = Vec4(1.0f, 1.0f, 0.0f, 0.0f);
+};
+
+struct BuiltinMaterialPropertyUnity_LightmapIndex {
+    Vec4 value = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+};
+
+struct SHCoefficients {
+    std::array<Vec4, 8> sh{};
+
+    bool operator==(const SHCoefficients&) const = default;
+};
+
+static_assert(sizeof(SHCoefficients) == 128);
+
+struct BuiltinMaterialPropertyUnity_SHCoefficients {
+    SHCoefficients value{};
+};
+
+struct CustomProbeTag {};
+struct BlendProbeTag {};
+struct AmbientProbeTag {};
+
 struct DeformedEntity {
     entt::entity value = entt::null;
 };
@@ -140,8 +165,17 @@ struct SkinMatrixBufferIndex {
     std::int32_t value = 0;
 };
 
+struct SkinAssetHandle {
+    std::uint32_t value = UINT32_MAX;
+};
+
 struct BlendWeightBufferIndex {
     std::int32_t value = 0;
+};
+
+struct BlendShapeWeights {
+    std::array<float, 8> values{};
+    std::uint32_t count = 0;
 };
 
 struct BoneWeight {

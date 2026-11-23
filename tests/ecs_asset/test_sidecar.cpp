@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -81,6 +82,71 @@ TEST_CASE("loadEcsSidecar parses instance groups and LOD groups") {
     CHECK(lod.levels[1].mesh == "rock1");
 }
 
+TEST_CASE("loadEcsSidecar parses lightmap sources and per-group assignments") {
+    const std::filesystem::path path = writeSidecar(R"({
+        "ecs": {
+            "lightmaps": [
+                { "name": "lm0", "file": "lightmaps/lm0.png",
+                  "direction": "lightmaps/lm0_dir.png",
+                  "shadowMask": "lightmaps/lm0_mask.png" },
+                { "file": "lightmaps/lm1.hdr",
+                  "direction": "lightmaps/lm1_dir.hdr",
+                  "shadowMask": "lightmaps/lm1_mask.png" }
+            ],
+            "instanceGroups": [{
+                "name": "rocks",
+                "mesh": "rock",
+                "material": "rock_mat",
+                "count": 2,
+                "transforms": "rocks.ecsinst",
+                "lightmap": { "index": 1, "st": [0.5, 0.25, 0.125, 0.75] }
+            }]
+        }
+    })");
+
+    EcsSidecar sidecar;
+    std::string error;
+    REQUIRE(loadEcsSidecar(path, sidecar, &error));
+    CHECK(error.empty());
+    REQUIRE(sidecar.lightmaps.size() == 2);
+    CHECK(sidecar.lightmaps[0].name == "lm0");
+    CHECK(sidecar.lightmaps[0].file.filename() == "lm0.png");
+    CHECK(sidecar.lightmaps[0].direction.filename() == "lm0_dir.png");
+    CHECK(sidecar.lightmaps[0].shadowMask.filename() == "lm0_mask.png");
+    CHECK(sidecar.lightmaps[1].name == "lightmap1");
+    CHECK(sidecar.lightmaps[1].direction.filename() == "lm1_dir.hdr");
+    CHECK(sidecar.lightmaps[1].shadowMask.filename() == "lm1_mask.png");
+    REQUIRE(sidecar.instanceGroups.size() == 1);
+    const InstanceGroup& group = sidecar.instanceGroups[0];
+    CHECK(group.hasLightmap);
+    CHECK(group.lightmapIndex == 1);
+    CHECK(group.lightmapST.x == doctest::Approx(0.5f));
+    CHECK(group.lightmapST.y == doctest::Approx(0.25f));
+    CHECK(group.lightmapST.z == doctest::Approx(0.125f));
+    CHECK(group.lightmapST.w == doctest::Approx(0.75f));
+}
+
+TEST_CASE("loadEcsSidecar rejects an unknown lightmap index") {
+    const std::filesystem::path path = writeSidecar(R"({
+        "ecs": {
+            "lightmaps": [{ "file": "lm0.png" }],
+            "instanceGroups": [{
+                "name": "rocks",
+                "mesh": "rock",
+                "material": "rock_mat",
+                "count": 1,
+                "transforms": "rocks.ecsinst",
+                "lightmap": { "index": 3 }
+            }]
+        }
+    })");
+
+    EcsSidecar sidecar;
+    std::string error;
+    CHECK_FALSE(loadEcsSidecar(path, sidecar, &error));
+    CHECK(error.find("lightmap") != std::string::npos);
+}
+
 TEST_CASE("loadEcsSidecar rejects a missing transforms file") {
     const std::filesystem::path path = writeSidecar(R"({
         "ecs": {
@@ -106,4 +172,83 @@ TEST_CASE("loadEcsSidecar rejects a missing ecs object") {
     std::string error;
     CHECK_FALSE(loadEcsSidecar(path, sidecar, &error));
     CHECK(error.find("ecs") != std::string::npos);
+}
+
+TEST_CASE("loadEcsSidecar parses probes and custom/blend usage") {
+    const std::filesystem::path path = writeSidecar(R"({
+        "ecs": {
+            "probes": {
+                "positions": [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+                "sh": [
+                    [[1, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0]],
+                    [[0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0]],
+                    [[0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0, 0]],
+                    [[1, 1, 1, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0]]
+                ],
+                "tetrahedra": [[0, 1, 2, 3]]
+            },
+            "instanceGroups": [
+                {
+                    "name": "custom",
+                    "mesh": "rock",
+                    "material": "rock_mat",
+                    "count": 1,
+                    "transforms": "custom.ecsinst",
+                    "probe": {
+                        "mode": "custom",
+                        "sh": [[0.2, 0, 0, 0, 0, 0, 0, 0, 0], [0.4, 0, 0, 0, 0, 0, 0, 0, 0], [0.6, 0, 0, 0, 0, 0, 0, 0, 0]]
+                    }
+                },
+                {
+                    "name": "blend",
+                    "mesh": "rock",
+                    "material": "rock_mat",
+                    "count": 2,
+                    "transforms": "blend.ecsinst",
+                    "probe": "blend"
+                }
+            ]
+        }
+    })");
+
+    EcsSidecar sidecar;
+    std::string error;
+    REQUIRE(loadEcsSidecar(path, sidecar, &error));
+    CHECK(error.empty());
+    REQUIRE(sidecar.probes.probes.size() == 4);
+    REQUIRE(sidecar.probes.tetrahedra.size() == 1);
+    const std::array<std::uint32_t, 4> expectedTetrahedron{0, 1, 2, 3};
+    CHECK(sidecar.probes.tetrahedra[0] == expectedTetrahedron);
+
+    REQUIRE(sidecar.instanceGroups.size() == 2);
+    const InstanceGroup& custom = sidecar.instanceGroups[0];
+    CHECK(custom.probeUsage == hbg::ecs_lighting::ProbeUsage::Custom);
+    CHECK(custom.hasCustomSH);
+    CHECK(custom.customSH.sh[0].w == doctest::Approx(0.2f));
+    CHECK(custom.customSH.sh[1].w == doctest::Approx(0.4f));
+    CHECK(custom.customSH.sh[2].w == doctest::Approx(0.6f));
+
+    const InstanceGroup& blend = sidecar.instanceGroups[1];
+    CHECK(blend.probeUsage == hbg::ecs_lighting::ProbeUsage::Blend);
+    CHECK_FALSE(blend.hasCustomSH);
+}
+
+TEST_CASE("loadEcsSidecar rejects custom probes without SH") {
+    const std::filesystem::path path = writeSidecar(R"({
+        "ecs": {
+            "instanceGroups": [{
+                "name": "custom",
+                "mesh": "rock",
+                "material": "rock_mat",
+                "count": 1,
+                "transforms": "custom.ecsinst",
+                "probe": "custom"
+            }]
+        }
+    })");
+
+    EcsSidecar sidecar;
+    std::string error;
+    CHECK_FALSE(loadEcsSidecar(path, sidecar, &error));
+    CHECK(error.find("requires sh") != std::string::npos);
 }

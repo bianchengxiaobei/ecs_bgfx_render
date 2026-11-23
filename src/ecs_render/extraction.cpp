@@ -14,7 +14,12 @@ std::uint32_t flagsFor(const entt::registry& registry, const entt::entity entity
     if (registry.all_of<ecs::StaticTag>(entity)) {
         flags |= static_cast<std::uint32_t>(RenderEntityFlag::Static);
     }
-    if (filter.isInMotionPass() || registry.all_of<ecs::MotionVectorsTag>(entity)) {
+    const bool frozen = registry.all_of<ecs::FrozenRenderSceneTag>(entity);
+    if (frozen) {
+        flags |= static_cast<std::uint32_t>(RenderEntityFlag::Frozen);
+    }
+    if (!frozen &&
+        (filter.isInMotionPass() || registry.all_of<ecs::MotionVectorsTag>(entity))) {
         flags |= static_cast<std::uint32_t>(RenderEntityFlag::Motion);
     }
     if (registry.all_of<ecs::DepthSortedTag>(entity)) {
@@ -54,19 +59,60 @@ void extractEntity(const entt::registry& registry, RenderWorld& renderWorld,
     }
     renderWorld.filterSettings()[slot] = filter;
 
+    const Vec3 instancePosition(localToWorld.value.values[12], localToWorld.value.values[13],
+                                localToWorld.value.values[14]);
+    const ecs::MeshLODComponent* lod = registry.try_get<ecs::MeshLODComponent>(entity);
     if (const auto* range = registry.try_get<ecs::LODRange>(entity)) {
         renderWorld.lodRanges()[slot] = *range;
     } else {
         renderWorld.lodRanges()[slot] = ecs::LODRange{};
     }
 
-    if (const auto* lod = registry.try_get<ecs::MeshLODComponent>(entity)) {
-        renderWorld.lodMasks()[slot] = static_cast<std::uint16_t>(lod->lodMask);
+    Vec3 lodReferencePoint = instancePosition;
+    if (const auto* reference = registry.try_get<ecs::LODWorldReferencePoint>(entity)) {
+        lodReferencePoint = reference->value;
+    } else if (lod != nullptr && registry.valid(lod->group)) {
+        if (const auto* groupReference =
+                registry.try_get<ecs::LODGroupWorldReferencePoint>(lod->group)) {
+            lodReferencePoint = groupReference->value;
+        }
+    }
+    renderWorld.lodWorldReferencePoints()[slot] = lodReferencePoint;
+
+    if (const auto* range = registry.try_get<ecs::RootLODRange>(entity)) {
+        renderWorld.rootLodRanges()[slot] = range->lod;
     } else {
-        renderWorld.lodMasks()[slot] = 0;
+        renderWorld.rootLodRanges()[slot] =
+            ecs::LODRange{0.0f, 1048576.0f};
     }
 
+    if (const auto* reference = registry.try_get<ecs::RootLODWorldReferencePoint>(entity)) {
+        renderWorld.rootLodWorldReferencePoints()[slot] = reference->value;
+    } else if (lod != nullptr && registry.valid(lod->parentGroup)) {
+        if (const auto* groupReference =
+                registry.try_get<ecs::LODGroupWorldReferencePoint>(lod->parentGroup)) {
+            renderWorld.rootLodWorldReferencePoints()[slot] = groupReference->value;
+        } else {
+            renderWorld.rootLodWorldReferencePoints()[slot] = Vec3{};
+        }
+    } else {
+        renderWorld.rootLodWorldReferencePoints()[slot] = Vec3{};
+    }
+
+    renderWorld.lodMasks()[slot] =
+        lod != nullptr ? static_cast<std::uint16_t>(lod->lodMask) : 0;
+
     renderWorld.flags()[slot] = flagsFor(registry, entity, filter);
+    if (const auto* skin = registry.try_get<ecs::SkinAssetHandle>(entity)) {
+        renderWorld.skinHandles()[slot] = skin->value;
+    } else {
+        renderWorld.skinHandles()[slot] = UINT32_MAX;
+    }
+    if (const auto* weights = registry.try_get<ecs::BlendShapeWeights>(entity)) {
+        renderWorld.blendShapeWeights()[slot] = *weights;
+    } else {
+        renderWorld.blendShapeWeights()[slot] = {};
+    }
 }
 
 bool renderable(const entt::registry& registry, const entt::entity entity) {

@@ -2,6 +2,8 @@
 
 #include "core/bounds.h"
 #include "ecs/components.h"
+#include "ecs/systems/frozen.h"
+#include "ecs_lighting/lightmap.h"
 
 #include <cstdint>
 #include <string>
@@ -99,7 +101,10 @@ void reserveStorage(entt::registry& registry, std::size_t count) {
 
 bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                          const InstanceGroup& group, const InstanceBlob& blob,
-                         std::string* error) {
+                         std::string* error, const ecs_lighting::ProbeSet* probes) {
+    if (group.probeUsage == ecs_lighting::ProbeUsage::Custom && !group.hasCustomSH) {
+        return setError(error, "custom probe instance group requires sh");
+    }
     const MeshHandle meshHandle = assets.findMesh(group.mesh);
     if (!meshHandle.valid()) {
         return setError(error, "instance group references an unknown mesh: " + group.mesh);
@@ -125,6 +130,11 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
         static_cast<std::int32_t>(meshHandle.value),
         static_cast<std::int8_t>(group.submesh));
 
+    ecs::RenderFilterSettings filter = group.filter;
+    if (group.isStatic) {
+        filter.motionMode = ecs::MotionVectorGenerationMode::Camera;
+    }
+
     entt::registry& registry = world.registry();
     reserveStorage(registry, blob.count);
     for (std::uint32_t index = 0; index < blob.count; ++index) {
@@ -137,7 +147,54 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
             entity, ecs::WorldRenderBounds{transformBounds(localToWorld.value, mesh.bounds)});
         registry.emplace<ecs::RenderBounds>(entity, ecs::RenderBounds{mesh.bounds});
         registry.emplace<ecs::MaterialMeshInfo>(entity, materialMeshInfo);
-        registry.emplace<ecs::RenderFilterSettings>(entity, group.filter);
+        registry.emplace<ecs::RenderFilterSettings>(entity, filter);
+        if (mesh.hasMorphTargets()) {
+            ecs::BlendShapeWeights weights;
+            weights.count = static_cast<std::uint32_t>(
+                std::min<std::size_t>(mesh.morphTargets.size(), weights.values.size()));
+            for (std::uint32_t weightIndex = 0; weightIndex < weights.count; ++weightIndex) {
+                weights.values[weightIndex] = weightIndex < mesh.morphWeights.size()
+                                                  ? mesh.morphWeights[weightIndex]
+                                                  : 0.0f;
+            }
+            registry.emplace<ecs::BlendShapeWeights>(entity, weights);
+        }
+
+        if (group.hasLightmap) {
+            registry.emplace<ecs::BuiltinMaterialPropertyUnity_LightmapST>(
+                entity, ecs::BuiltinMaterialPropertyUnity_LightmapST{group.lightmapST});
+            registry.emplace<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(
+                entity, ecs::BuiltinMaterialPropertyUnity_LightmapIndex{
+                            Vec4(static_cast<float>(group.lightmapIndex), 0.0f, 0.0f, 0.0f)});
+        }
+
+        switch (group.probeUsage) {
+        case ecs_lighting::ProbeUsage::Off:
+            break;
+        case ecs_lighting::ProbeUsage::Ambient:
+            registry.emplace<ecs::AmbientProbeTag>(entity);
+            break;
+        case ecs_lighting::ProbeUsage::Custom:
+            registry.emplace<ecs::CustomProbeTag>(entity);
+            registry.emplace<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(
+                entity, ecs::BuiltinMaterialPropertyUnity_SHCoefficients{group.customSH});
+            break;
+        case ecs_lighting::ProbeUsage::Blend: {
+            registry.emplace<ecs::BlendProbeTag>(entity);
+            if (probes != nullptr && !probes->probes.empty()) {
+                ecs::SHCoefficients sh;
+                const Vec3 position(localToWorld.value.values[12],
+                                    localToWorld.value.values[13],
+                                    localToWorld.value.values[14]);
+                if (!ecs_lighting::interpolateProbeSH(*probes, position, sh, error)) {
+                    return false;
+                }
+                registry.emplace<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(
+                    entity, ecs::BuiltinMaterialPropertyUnity_SHCoefficients{sh});
+            }
+            break;
+        }
+        }
 
         if (!blob.previousTransforms.empty()) {
             ecs::BuiltinMaterialPropertyUnity_MatrixPreviousM previous;
@@ -150,6 +207,57 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
         }
     }
 
+    return true;
+}
+
+bool importEcsSidecar(ecs::World& world, const AssetRegistry& assets,
+                      const std::filesystem::path& sidecarPath,
+                      asset::LightmapSet* lightmaps, EcsSidecarImportStats* stats,
+                      std::string* error) {
+    if (error != nullptr) {
+        error->clear();
+    }
+    if (stats != nullptr) {
+        *stats = {};
+    }
+
+    EcsSidecar sidecar;
+    if (!loadEcsSidecar(sidecarPath, sidecar, error)) {
+        return false;
+    }
+
+    asset::LightmapSet loadedLightmaps;
+    if (!ecs_lighting::loadLightmapSet(sidecar.lightmaps, sidecarPath.parent_path(),
+                                       loadedLightmaps, error)) {
+        return false;
+    }
+
+    const std::filesystem::path baseDirectory = sidecarPath.parent_path();
+    for (const InstanceGroup& group : sidecar.instanceGroups) {
+        const std::filesystem::path transformsPath =
+            group.transforms.is_absolute() ? group.transforms : baseDirectory / group.transforms;
+        InstanceBlob blob;
+        if (!loadInstanceBlob(transformsPath, blob, error)) {
+            return false;
+        }
+        if (!importInstanceGroup(world, assets, group, blob, error, &sidecar.probes)) {
+            return false;
+        }
+        if (stats != nullptr) {
+            ++stats->instanceGroups;
+            stats->entities += group.count;
+        }
+    }
+
+    if (stats != nullptr) {
+        stats->lightmapLayers = loadedLightmaps.colors.size();
+        stats->lightmapDirectionLayers = loadedLightmaps.directions.size();
+        stats->lightmapShadowMaskLayers = loadedLightmaps.shadowMasks.size();
+        stats->probes = sidecar.probes.probes.size();
+    }
+    if (lightmaps != nullptr) {
+        *lightmaps = std::move(loadedLightmaps);
+    }
     return true;
 }
 
@@ -215,6 +323,18 @@ bool importRenderScene(ecs::World& world, AssetRegistry& assets, const render::R
         return setError(error, imported.error);
     }
 
+    std::vector<SkinHandle> objectSkins(scene.objects.size());
+    for (std::size_t objectIndex = 0; objectIndex < scene.objects.size(); ++objectIndex) {
+        const render::RenderObject& object = scene.objects[objectIndex];
+        if (!object.skin.valid()) {
+            continue;
+        }
+        const std::string name = (object.name.empty() ? "Object" + std::to_string(objectIndex)
+                                                       : object.name) +
+                                 ".skin";
+        objectSkins[objectIndex] = assets.addSkin(name, object.skin);
+    }
+
     std::size_t entityCount = 0;
     for (const render::RenderObject& object : scene.objects) {
         entityCount += scene.meshes[object.meshIndex].submeshes.size();
@@ -222,7 +342,8 @@ bool importRenderScene(ecs::World& world, AssetRegistry& assets, const render::R
 
     entt::registry& registry = world.registry();
     reserveStorage(registry, entityCount);
-    for (const render::RenderObject& object : scene.objects) {
+    for (std::size_t objectIndex = 0; objectIndex < scene.objects.size(); ++objectIndex) {
+        const render::RenderObject& object = scene.objects[objectIndex];
         const asset::Mesh& mesh = scene.meshes[object.meshIndex];
         const MeshHandle meshHandle = imported.meshes[object.meshIndex];
         if (stats != nullptr) {
@@ -253,6 +374,26 @@ bool importRenderScene(ecs::World& world, AssetRegistry& assets, const render::R
             registry.emplace<ecs::RenderFilterSettings>(entity, filter);
             registry.emplace<ecs::WorldToLocalTag>(entity);
             registry.emplace<ecs::PerInstanceCullingTag>(entity);
+            if (objectSkins[objectIndex].valid()) {
+                registry.emplace<ecs::SkinAssetHandle>(entity,
+                                                  ecs::SkinAssetHandle{objectSkins[objectIndex].value});
+                if (stats != nullptr) {
+                    ++stats->skinnedEntities;
+                }
+            }
+            if (mesh.hasMorphTargets()) {
+                ecs::BlendShapeWeights weights;
+                weights.count = static_cast<std::uint32_t>(
+                    std::min<std::size_t>(mesh.morphTargets.size(), weights.values.size()));
+                for (std::uint32_t index = 0; index < weights.count; ++index) {
+                    weights.values[index] =
+                        index < mesh.morphWeights.size() ? mesh.morphWeights[index] : 0.0f;
+                }
+                registry.emplace<ecs::BlendShapeWeights>(entity, weights);
+                if (stats != nullptr) {
+                    ++stats->morphedEntities;
+                }
+            }
 
             if (options.staticScene) {
                 registry.emplace<ecs::StaticTag>(entity);
@@ -271,6 +412,11 @@ bool importRenderScene(ecs::World& world, AssetRegistry& assets, const render::R
                 ++stats->submeshes;
             }
         }
+    }
+
+    if (options.freezeStaticScene) {
+        ecs::freezeStaticRenderScene(registry, options.frozenTag);
+        ecs::freezeStaticLODObjects(registry);
     }
 
     return true;

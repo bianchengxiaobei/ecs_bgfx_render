@@ -12,6 +12,14 @@ void main()
     const float viewSign = gl_FrontFacing ? -1.0 : 1.0;
     SurfaceData surfaceData = hbgMakeSurfaceData(v_worldPos, normalWS, v_tangent, v_bitangent,
                                                  v_texcoord0, viewSign);
+
+#ifdef ALPHA_CLIP
+    if (surfaceData.alpha < u_material_metallicRoughness.w)
+    {
+        discard;
+    }
+#endif
+
 #ifdef HAS_DECALS
     const vec2 screenSize = max(u_global_screenSize.xy, vec2(1.0, 1.0));
     surfaceData = hbgApplyDecals(surfaceData, gl_FragCoord.xy * (vec2(1.0, 1.0) / screenSize));

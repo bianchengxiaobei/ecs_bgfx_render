@@ -1,5 +1,7 @@
 ﻿#include "ecs_asset/sidecar.h"
 
+#include <array>
+#include <cmath>
 #include <exception>
 #include <fstream>
 #include <string_view>
@@ -87,6 +89,294 @@ bool parseFilter(const json& value, ecs::RenderFilterSettings& filter, std::stri
     return true;
 }
 
+bool parseLightmaps(const json& ecs, EcsSidecar& sidecar, std::string* error) {
+    const auto lightmaps = ecs.find("lightmaps");
+    if (lightmaps == ecs.end()) {
+        return true;
+    }
+    if (!lightmaps->is_array()) {
+        return setError(error, "ecs.lightmaps must be an array");
+    }
+
+    for (std::size_t index = 0; index < lightmaps->size(); ++index) {
+        const json& value = (*lightmaps)[index];
+        if (!value.is_object()) {
+            return setError(error, "ecs.lightmaps entries must be objects");
+        }
+        asset::LightmapSource source;
+        if (const auto it = value.find("name"); it != value.end()) {
+            if (!it->is_string()) {
+                return setError(error, "lightmaps[].name must be a string");
+            }
+            source.name = it->get<std::string>();
+        }
+        if (const auto it = value.find("file"); it != value.end()) {
+            if (!it->is_string()) {
+                return setError(error, "lightmaps[].file must be a string");
+            }
+            source.file = std::filesystem::path(it->get<std::string>());
+        }
+        const auto parseOptionalPath = [&](const char* key, std::filesystem::path& path) {
+            const auto it = value.find(key);
+            if (it == value.end()) {
+                return true;
+            }
+            if (!it->is_string()) {
+                return setError(error, "lightmaps[]." + std::string(key) +
+                                           " must be a string");
+            }
+            path = std::filesystem::path(it->get<std::string>());
+            if (path.empty()) {
+                return setError(error, "lightmaps[]." + std::string(key) +
+                                           " must not be empty");
+            }
+            return true;
+        };
+        if (!parseOptionalPath("direction", source.direction) ||
+            !parseOptionalPath("shadowMask", source.shadowMask)) {
+            return false;
+        }
+        if (source.file.empty()) {
+            return setError(error, "lightmaps[] requires a file");
+        }
+        if (source.name.empty()) {
+            source.name = "lightmap" + std::to_string(index);
+        }
+        sidecar.lightmaps.push_back(std::move(source));
+    }
+    return true;
+}
+
+bool parseLightmapAssignment(const json& value, InstanceGroup& group, std::string* error) {
+    if (value.is_boolean() && !value.get<bool>()) {
+        group.hasLightmap = false;
+        return true;
+    }
+    if (!value.is_object()) {
+        return setError(error, "instanceGroups[].lightmap must be an object or false");
+    }
+
+    group.hasLightmap = true;
+    if (const auto it = value.find("index"); it != value.end()) {
+        if (!it->is_number_unsigned()) {
+            return setError(error, "instanceGroups[].lightmap.index must be an unsigned integer");
+        }
+        group.lightmapIndex = it->get<std::uint32_t>();
+    }
+    if (const auto it = value.find("st"); it != value.end()) {
+        if (!it->is_array() || it->size() != 4) {
+            return setError(error, "instanceGroups[].lightmap.st must contain four numbers");
+        }
+        std::array<float, 4> values{};
+        for (std::size_t component = 0; component < 4; ++component) {
+            if (!(*it)[component].is_number()) {
+                return setError(error, "instanceGroups[].lightmap.st must contain four numbers");
+            }
+            values[component] = (*it)[component].get<float>();
+            if (!std::isfinite(values[component])) {
+                return setError(error, "instanceGroups[].lightmap.st must be finite");
+            }
+        }
+        group.lightmapST = Vec4(values[0], values[1], values[2], values[3]);
+    }
+    return true;
+}
+
+bool parseSH(const json& value, ecs::SHCoefficients& sh, std::string* error,
+             const std::string& fieldName) {
+    if (!value.is_array()) {
+        return setError(error, fieldName + " must be an array");
+    }
+
+    if (value.size() == 3) {
+        std::array<std::array<float, 9>, 3> coefficients{};
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            if (!value[channel].is_array() || value[channel].size() != 9) {
+                return setError(error, fieldName +
+                                           " raw coefficients must contain three arrays of nine numbers");
+            }
+            for (std::size_t index = 0; index < 9; ++index) {
+                const json& component = value[channel][index];
+                if (!component.is_number()) {
+                    return setError(error, fieldName +
+                                               " raw coefficients must contain only numbers");
+                }
+                coefficients[channel][index] = component.get<float>();
+                if (!std::isfinite(coefficients[channel][index])) {
+                    return setError(error, fieldName + " raw coefficients must be finite");
+                }
+            }
+        }
+        sh = ecs_lighting::packUnitySHCoefficients(coefficients);
+        return true;
+    }
+
+    if (value.size() != 7 && value.size() != 8) {
+        return setError(error, fieldName +
+                                   " must contain 7 packed vec4 values or 3x9 raw coefficients");
+    }
+
+    ecs::SHCoefficients parsed;
+    for (std::size_t index = 0; index < value.size(); ++index) {
+        if (!value[index].is_array() || value[index].size() != 4) {
+            return setError(error, fieldName + " packed values must contain four numbers each");
+        }
+        Vec4& component = parsed.sh[index];
+        for (std::size_t componentIndex = 0; componentIndex < 4; ++componentIndex) {
+            if (!value[index][componentIndex].is_number()) {
+                return setError(error, fieldName + " packed values must contain only numbers");
+            }
+            float* destination = nullptr;
+            switch (componentIndex) {
+            case 0:
+                destination = &component.x;
+                break;
+            case 1:
+                destination = &component.y;
+                break;
+            case 2:
+                destination = &component.z;
+                break;
+            default:
+                destination = &component.w;
+                break;
+            }
+            *destination = value[index][componentIndex].get<float>();
+            if (!std::isfinite(*destination)) {
+                return setError(error, fieldName + " packed values must be finite");
+            }
+        }
+    }
+    if (value.size() == 7) {
+        parsed.sh[7] = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+    sh = parsed;
+    return true;
+}
+
+bool parseProbeSet(const json& ecs, EcsSidecar& sidecar, std::string* error) {
+    const auto probes = ecs.find("probes");
+    if (probes == ecs.end()) {
+        return true;
+    }
+    if (!probes->is_object()) {
+        return setError(error, "ecs.probes must be an object");
+    }
+
+    const auto positions = probes->find("positions");
+    const auto shValues = probes->find("sh");
+    if (positions == probes->end() || shValues == probes->end()) {
+        return setError(error, "ecs.probes requires positions and sh");
+    }
+    if (!positions->is_array() || !shValues->is_array()) {
+        return setError(error, "ecs.probes positions and sh must be arrays");
+    }
+    if (positions->size() != shValues->size()) {
+        return setError(error, "ecs.probes positions and sh must have the same size");
+    }
+
+    ecs_lighting::ProbeSet set;
+    set.probes.reserve(positions->size());
+    for (std::size_t index = 0; index < positions->size(); ++index) {
+        const json& position = (*positions)[index];
+        if (!position.is_array() || position.size() != 3) {
+            return setError(error, "probes.positions entries must contain three numbers");
+        }
+        ecs_lighting::ProbeSample probe;
+        std::array<float*, 3> components{&probe.position.x, &probe.position.y,
+                                         &probe.position.z};
+        for (std::size_t component = 0; component < 3; ++component) {
+            if (!position[component].is_number()) {
+                return setError(error,
+                                "probes.positions entries must contain only numbers");
+            }
+            *components[component] = position[component].get<float>();
+            if (!std::isfinite(*components[component])) {
+                return setError(error, "probes.positions entries must be finite");
+            }
+        }
+        if (!parseSH((*shValues)[index], probe.sh, error,
+                     "probes.sh[" + std::to_string(index) + "]")) {
+            return false;
+        }
+        set.probes.push_back(std::move(probe));
+    }
+
+    if (const auto tetrahedra = probes->find("tetrahedra"); tetrahedra != probes->end()) {
+        if (!tetrahedra->is_array()) {
+            return setError(error, "ecs.probes.tetrahedra must be an array");
+        }
+        set.tetrahedra.reserve(tetrahedra->size());
+        for (std::size_t index = 0; index < tetrahedra->size(); ++index) {
+            const json& tetrahedron = (*tetrahedra)[index];
+            if (!tetrahedron.is_array() || tetrahedron.size() != 4) {
+                return setError(error,
+                                "probes.tetrahedra entries must contain four probe indices");
+            }
+            std::array<std::uint32_t, 4> indices{};
+            for (std::size_t component = 0; component < 4; ++component) {
+                if (!tetrahedron[component].is_number_unsigned()) {
+                    return setError(error,
+                                    "probes.tetrahedra entries must contain unsigned integers");
+                }
+                indices[component] = tetrahedron[component].get<std::uint32_t>();
+            }
+            set.tetrahedra.push_back(indices);
+        }
+    }
+
+    if (!ecs_lighting::validateProbeSet(set, error)) {
+        return false;
+    }
+    sidecar.probes = std::move(set);
+    return true;
+}
+
+bool parseProbeMode(const std::string& value, ecs_lighting::ProbeUsage& mode,
+                    std::string* error) {
+    if (value == "off" || value == "none") {
+        mode = ecs_lighting::ProbeUsage::Off;
+    } else if (value == "ambient") {
+        mode = ecs_lighting::ProbeUsage::Ambient;
+    } else if (value == "custom") {
+        mode = ecs_lighting::ProbeUsage::Custom;
+    } else if (value == "blend") {
+        mode = ecs_lighting::ProbeUsage::Blend;
+    } else {
+        return setError(error, "instanceGroups[].probe.mode has an unknown value");
+    }
+    return true;
+}
+
+bool parseProbeAssignment(const json& value, InstanceGroup& group, std::string* error) {
+    if (value.is_boolean() && !value.get<bool>()) {
+        group.probeUsage = ecs_lighting::ProbeUsage::Off;
+        return true;
+    }
+
+    if (value.is_string()) {
+        return parseProbeMode(value.get<std::string>(), group.probeUsage, error);
+    }
+    if (!value.is_object()) {
+        return setError(error, "instanceGroups[].probe must be a string, object, or false");
+    }
+
+    const auto mode = value.find("mode");
+    if (mode == value.end() || !mode->is_string()) {
+        return setError(error, "instanceGroups[].probe.mode is required");
+    }
+    if (!parseProbeMode(mode->get<std::string>(), group.probeUsage, error)) {
+        return false;
+    }
+    if (const auto sh = value.find("sh"); sh != value.end()) {
+        if (!parseSH(*sh, group.customSH, error, "instanceGroups[].probe.sh")) {
+            return false;
+        }
+        group.hasCustomSH = true;
+    }
+    return true;
+}
+
 bool parseInstanceGroups(const json& ecs, EcsSidecar& sidecar, std::string* error) {
     const auto groups = ecs.find("instanceGroups");
     if (groups == ecs.end()) {
@@ -143,6 +433,22 @@ bool parseInstanceGroups(const json& ecs, EcsSidecar& sidecar, std::string* erro
                 return false;
             }
         }
+        if (const auto it = value.find("lightmap"); it != value.end()) {
+            if (!parseLightmapAssignment(*it, group, error)) {
+                return false;
+            }
+        }
+        if (const auto it = value.find("sh"); it != value.end()) {
+            if (!parseSH(*it, group.customSH, error, "instanceGroups[].sh")) {
+                return false;
+            }
+            group.hasCustomSH = true;
+        }
+        if (const auto it = value.find("probe"); it != value.end()) {
+            if (!parseProbeAssignment(*it, group, error)) {
+                return false;
+            }
+        }
 
         if (group.count == 0) {
             return setError(error, "instanceGroups[].count must be greater than zero");
@@ -153,7 +459,14 @@ bool parseInstanceGroups(const json& ecs, EcsSidecar& sidecar, std::string* erro
         if (group.transforms.empty()) {
             return setError(error, "instanceGroups[] requires transforms");
         }
-
+        if (group.hasLightmap &&
+            (sidecar.lightmaps.empty() ||
+             group.lightmapIndex >= sidecar.lightmaps.size())) {
+            return setError(error, "instanceGroups[].lightmap references an unknown lightmap");
+        }
+        if (group.probeUsage == ecs_lighting::ProbeUsage::Custom && !group.hasCustomSH) {
+            return setError(error, "custom probe instance group requires sh");
+        }
         sidecar.instanceGroups.push_back(std::move(group));
     }
 
@@ -237,6 +550,12 @@ bool loadEcsSidecar(const std::filesystem::path& path, EcsSidecar& sidecar, std:
     }
 
     sidecar = EcsSidecar{};
+    if (!parseProbeSet(*ecs, sidecar, error)) {
+        return false;
+    }
+    if (!parseLightmaps(*ecs, sidecar, error)) {
+        return false;
+    }
     if (!parseInstanceGroups(*ecs, sidecar, error)) {
         return false;
     }

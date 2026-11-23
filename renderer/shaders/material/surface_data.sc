@@ -17,6 +17,7 @@ SurfaceData hbgMakeSurfaceData(vec3 worldPos, vec3 geometricNormalWS, vec3 tange
 {
     SurfaceData surfaceData;
     surfaceData.lightLayerMask = 65535.0;
+    surfaceData.shadowMask = vec4(1.0, 1.0, 1.0, 1.0);
 
     vec4 baseColor = texture2D(s_baseColorMap, uv) * u_material_baseColorFactor;
     surfaceData.baseColor = baseColor.rgb;

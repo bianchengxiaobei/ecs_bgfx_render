@@ -98,6 +98,34 @@ TEST_CASE("GraphicsArchetype sorts properties and derives capacity") {
     CHECK(archetype.layoutId() != different.layoutId());
 }
 
+TEST_CASE("GraphicsArchetype aligns property streams for SoA batch allocations") {
+    const GraphicsArchetype archetype(
+        {
+            InstanceProperty{20, 16, 8, 2},
+            InstanceProperty{10, 8, 4, 1},
+        },
+        64);
+
+    const std::vector<PropertyStream> streams = archetype.propertyStreams(3);
+    REQUIRE(streams.size() == 2);
+    CHECK(streams[0].nameId == 10);
+    CHECK(streams[0].offset == 0);
+    CHECK(streams[0].sizeBytes == 32);
+    CHECK(streams[1].nameId == 20);
+    CHECK(streams[1].offset == 32);
+    CHECK(streams[1].sizeBytes == 48);
+    CHECK(archetype.batchPropertyBytes(3) == 80);
+    CHECK(archetype.batchBytes(3) == 64 * 3 + 80);
+    CHECK(archetype.batchPropertyBytes(0) == 0);
+
+    const std::vector<PropertyStream> single = archetype.propertyStreams(1);
+    REQUIRE(single.size() == 2);
+    CHECK(single[0].sizeBytes == 16);
+    CHECK(single[1].offset == 16);
+    CHECK(single[1].sizeBytes == 16);
+    CHECK(archetype.batchPropertyBytes(1) == 32);
+}
+
 TEST_CASE("GraphicsArchetypeRegistry deduplicates equivalent layouts") {
     GraphicsArchetypeRegistry registry;
 

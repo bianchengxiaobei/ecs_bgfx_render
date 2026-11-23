@@ -1,0 +1,37 @@
+{
+  "materialOverrides": [
+    {
+      "name": "Red",
+      "baseMaterial": "default",
+      "properties": {
+        "_BaseColor": [0.95, 0.18, 0.12, 1.0],
+        "_EmissiveColor": [0.04, 0.005, 0.0],
+        "_AlphaCutoff": 0.5,
+        "_Metallic": 0.85,
+        "_Smoothness": 0.72
+      }
+    },
+    {
+      "name": "Green",
+      "baseMaterial": "default",
+      "properties": {
+        "_BaseColor": [0.18, 0.82, 0.24, 1.0],
+        "_EmissiveColor": [0.0, 0.04, 0.0],
+        "_AlphaCutoff": 0.5,
+        "_Metallic": 0.05,
+        "_Smoothness": 0.3
+      }
+    },
+    {
+      "name": "Blue",
+      "baseMaterial": "default",
+      "properties": {
+        "_BaseColor": [0.16, 0.36, 0.95, 1.0],
+        "_EmissiveColor": [0.0, 0.0, 0.04],
+        "_AlphaCutoff": 0.5,
+        "_Metallic": 0.5,
+        "_Smoothness": 0.5
+      }
+    }
+  ]
+}

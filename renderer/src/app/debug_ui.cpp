@@ -161,6 +161,7 @@ void DebugUI::beginFrame(const WindowInput& input, uint16_t width, uint16_t heig
     io.AddKeyEvent(ImGuiKey_F12, input.keyF12);
 
     ImGui::NewFrame();
+    m_wantsMouseCapture = io.WantCaptureMouse;
     m_profiler.update(deltaSeconds);
 
     if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) {
@@ -179,6 +180,12 @@ void DebugUI::beginFrame(const WindowInput& input, uint16_t width, uint16_t heig
 
     if (m_visible) {
         drawPanel();
+    }
+    if (m_showInspector && !m_entityInspectorText.empty()) {
+        drawInspector();
+    }
+    if (m_editorPanel) {
+        m_editorPanel();
     }
     m_settings.showPanel = m_visible;
 }
@@ -213,6 +220,26 @@ void DebugUI::drawPanel() {
         ImGui::SameLine();
         ImGui::Checkbox("Wireframe", &m_settings.wireframe);
         ImGui::Checkbox("GPU light list", &m_settings.gpuLightList);
+        bool hiZEnabled =
+            m_settings.hiZOcclusion || m_settings.fullscreen == render::DebugDisplayMode::HiZ;
+        if (ImGui::Checkbox("Hi-Z occlusion", &hiZEnabled)) {
+            m_settings.hiZOcclusion = hiZEnabled;
+        }
+        if (m_hiZEnabled) {
+            ImGui::Text("Hi-Z: %s %s %ux%u tested=%llu occluded=%llu", m_hiZActive ? "active" : "warming",
+                        m_hiZPending ? "readback-pending" : "readback-ready",
+                        static_cast<unsigned>(m_hiZWidth), static_cast<unsigned>(m_hiZHeight),
+                        static_cast<unsigned long long>(m_hiZTested),
+                        static_cast<unsigned long long>(m_hiZOccluded));
+        } else {
+            ImGui::TextDisabled("Hi-Z: disabled");
+        }
+        if (m_pickRequested || m_pickPending || m_pickReady) {
+            ImGui::Text("Picking: %s  slot=%d", m_pickPending ? "readback-pending"
+                                            : m_pickReady      ? "ready"
+                                                               : "requested",
+                        m_pickSlot == UINT32_MAX ? -1 : static_cast<int>(m_pickSlot));
+        }
         if (m_gpuLightListRequested) {
             ImGui::Text("Light list: %s (%s)  indirect=%s  passes=%u  cpu=%.3f ms",
                         m_gpuLightListActive ? "GPU" : "CPU fallback",
@@ -241,6 +268,15 @@ void DebugUI::drawPanel() {
         }
         ImGui::Text("Shadow cull: %s  indirect=%s", m_gpuShadowCulling ? "GPU" : "CPU",
                     m_gpuShadowIndirect ? "true" : "false");
+        if (!m_ecsStatsText.empty()) {
+            ImGui::Separator();
+            ImGui::TextUnformatted("Entities Graphics");
+            ImGui::BeginChild("##ecs_stats", ImVec2(0.0f, 190.0f), true);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextWrapped("%s", m_ecsStatsText.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndChild();
+        }
         if (m_asyncRequested) {
             ImGui::Text("Async light list: requested=true  active=%s", m_asyncActive ? "true" : "false");
         }
@@ -395,6 +431,20 @@ void DebugUI::drawPanel() {
         if (stats.fps > 0.0) {
             ImGui::TextDisabled("Panel submits as view %u", static_cast<unsigned>(kDebugUiView));
         }
+    }
+    ImGui::End();
+}
+
+void DebugUI::drawInspector() {
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(std::max(io.DisplaySize.x - 366.0f, 8.0f), 8.0f),
+                            ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(350.0f, 270.0f), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Entity Inspector", &m_showInspector,
+                     ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushTextWrapPos(330.0f);
+        ImGui::TextUnformatted(m_entityInspectorText.c_str());
+        ImGui::PopTextWrapPos();
     }
     ImGui::End();
 }

@@ -309,6 +309,17 @@ const cgltf_accessor* findAttribute(const cgltf_primitive& primitive, cgltf_attr
     return nullptr;
 }
 
+const cgltf_accessor* findMorphAttribute(const cgltf_morph_target& target,
+                                         const cgltf_attribute_type type) {
+    for (cgltf_size attributeIndex = 0; attributeIndex < target.attributes_count; ++attributeIndex) {
+        const cgltf_attribute& attribute = target.attributes[attributeIndex];
+        if (attribute.type == type) {
+            return attribute.data;
+        }
+    }
+    return nullptr;
+}
+
 uint32_t addMesh(Context& context, const cgltf_mesh* source) {
     const auto cached = context.meshCache.find(source);
     if (cached != context.meshCache.end()) {
@@ -319,6 +330,30 @@ uint32_t addMesh(Context& context, const cgltf_mesh* source) {
     mesh.name = nameOr(source->name, "Mesh");
     bool allNormals = true;
     bool allTangents = true;
+    bool allSkin = true;
+
+    cgltf_size morphTargetCount =
+        source->primitives_count != 0 ? source->primitives[0].targets_count : 0;
+    if (morphTargetCount > asset::kMaxMorphTargets) {
+        HBG_LOGW("gltf: mesh '{}' has {} morph targets; the limit is {}; morph targets disabled",
+                 mesh.name, morphTargetCount, asset::kMaxMorphTargets);
+        morphTargetCount = 0;
+    }
+    bool allMorphTargets = morphTargetCount != 0;
+    if (morphTargetCount != 0) {
+        mesh.morphTargets.resize(morphTargetCount);
+        for (cgltf_size targetIndex = 0; targetIndex < morphTargetCount; ++targetIndex) {
+            mesh.morphTargets[targetIndex].name =
+                source->target_names_count == morphTargetCount
+                    ? nameOr(source->target_names[targetIndex],
+                             "Target" + std::to_string(targetIndex))
+                    : "Target" + std::to_string(targetIndex);
+        }
+        mesh.morphWeights.assign(morphTargetCount, 0.0f);
+        if (source->weights_count == morphTargetCount) {
+            std::copy_n(source->weights, morphTargetCount, mesh.morphWeights.begin());
+        }
+    }
 
     for (cgltf_size primitiveIndex = 0; primitiveIndex < source->primitives_count; ++primitiveIndex) {
         const cgltf_primitive& primitive = source->primitives[primitiveIndex];
@@ -342,12 +377,15 @@ uint32_t addMesh(Context& context, const cgltf_mesh* source) {
         const cgltf_accessor* uv0 = findAttribute(primitive, cgltf_attribute_type_texcoord, 0);
         const cgltf_accessor* uv1 = findAttribute(primitive, cgltf_attribute_type_texcoord, 1);
         const cgltf_accessor* colors = findAttribute(primitive, cgltf_attribute_type_color, 0);
-
         std::vector<float> normalData;
         std::vector<float> tangentData;
         std::vector<float> uv0Data;
         std::vector<float> uv1Data;
         std::vector<float> colorData;
+        std::vector<std::vector<float>> jointDataSets;
+        std::vector<std::vector<float>> weightDataSets;
+        bool hasSkin = false;
+        bool hasIncompleteSkinSet = false;
 
         const bool hasNormals = unpackAccessor(normals, normalData, 3);
         const bool hasTangents = unpackAccessor(tangents, tangentData, 4);
@@ -355,13 +393,106 @@ uint32_t addMesh(Context& context, const cgltf_mesh* source) {
         const bool hasUv1 = unpackAccessor(uv1, uv1Data, 2);
         const bool hasColors = unpackAccessor(colors, colorData, 3) || unpackAccessor(colors, colorData, 4);
 
+        for (int skinSet = 0;; ++skinSet) {
+            const cgltf_accessor* skinJoints =
+                findAttribute(primitive, cgltf_attribute_type_joints, skinSet);
+            const cgltf_accessor* skinWeights =
+                findAttribute(primitive, cgltf_attribute_type_weights, skinSet);
+            if (skinJoints == nullptr && skinWeights == nullptr) {
+                break;
+            }
+            if (skinJoints == nullptr || skinWeights == nullptr ||
+                skinJoints->count != positions->count ||
+                skinWeights->count != positions->count) {
+                hasIncompleteSkinSet = true;
+                break;
+            }
+            std::vector<float> jointData;
+            std::vector<float> weightData;
+            if (!unpackAccessor(skinJoints, jointData, 4) ||
+                !unpackAccessor(skinWeights, weightData, 4)) {
+                hasIncompleteSkinSet = true;
+                break;
+            }
+            jointDataSets.push_back(std::move(jointData));
+            weightDataSets.push_back(std::move(weightData));
+            hasSkin = true;
+        }
+        if (hasSkin && hasIncompleteSkinSet) {
+            HBG_LOGW("gltf: mesh '{}' primitive {} has incomplete JOINTS_n/WEIGHTS_n; "
+                     "extra skin influences ignored",
+                     mesh.name, primitiveIndex);
+        }
+        allSkin = allSkin && hasSkin;
+
         allNormals = allNormals && hasNormals;
         allTangents = allTangents && hasTangents;
 
         const std::size_t vertexOffset = mesh.vertices.size();
         const std::size_t vertexCount = positions->count;
         mesh.vertices.resize(vertexOffset + vertexCount);
+        if (hasSkin) {
+            mesh.boneWeights.resize(vertexOffset + vertexCount);
+            mesh.skinInfluenceRanges.resize(vertexOffset + vertexCount);
+        }
 
+        if (allMorphTargets) {
+            if (primitive.targets_count != morphTargetCount) {
+                allMorphTargets = false;
+            } else {
+                for (std::size_t targetIndex = 0; targetIndex < morphTargetCount; ++targetIndex) {
+                    const cgltf_morph_target& target = primitive.targets[targetIndex];
+                    const cgltf_accessor* positionTarget =
+                        findMorphAttribute(target, cgltf_attribute_type_position);
+                    std::vector<float> positionDeltas;
+                    if (!unpackAccessor(positionTarget, positionDeltas, 3) ||
+                        positionTarget->count != vertexCount) {
+                        allMorphTargets = false;
+                        break;
+                    }
+
+                    MorphTarget& output = mesh.morphTargets[targetIndex];
+                    output.positionDeltas.resize(vertexOffset + vertexCount, Vec3{});
+                    output.normalDeltas.resize(vertexOffset + vertexCount, Vec3{});
+                    output.tangentDeltas.resize(vertexOffset + vertexCount, Vec3{});
+
+                    const cgltf_accessor* normalTarget =
+                        findMorphAttribute(target, cgltf_attribute_type_normal);
+                    const cgltf_accessor* tangentTarget =
+                        findMorphAttribute(target, cgltf_attribute_type_tangent);
+                    std::vector<float> normalDeltas;
+                    std::vector<float> tangentDeltas;
+                    const bool hasNormalTarget =
+                        unpackAccessor(normalTarget, normalDeltas, 3) &&
+                        normalTarget->count == vertexCount;
+                    const bool hasTangentTarget =
+                        unpackAccessor(tangentTarget, tangentDeltas, 3) &&
+                        tangentTarget->count == vertexCount;
+
+                    for (std::size_t vertex = 0; vertex < vertexCount; ++vertex) {
+                        const std::size_t index = vertex * 3;
+                        output.positionDeltas[vertexOffset + vertex] =
+                            Vec3(positionDeltas[index + 0], positionDeltas[index + 1],
+                                 positionDeltas[index + 2]);
+                        if (hasNormalTarget) {
+                            output.normalDeltas[vertexOffset + vertex] =
+                                Vec3(normalDeltas[index + 0], normalDeltas[index + 1],
+                                     normalDeltas[index + 2]);
+                        }
+                        if (hasTangentTarget) {
+                            output.tangentDeltas[vertexOffset + vertex] =
+                                Vec3(tangentDeltas[index + 0], tangentDeltas[index + 1],
+                                     tangentDeltas[index + 2]);
+                        }
+                    }
+                }
+            }
+        }
+
+        std::vector<SkinInfluence> influences;
+        if (hasSkin) {
+            influences.reserve(jointDataSets.size() * 4);
+        }
         for (std::size_t vertex = 0; vertex < vertexCount; ++vertex) {
             MeshVertex& output = mesh.vertices[vertexOffset + vertex];
             const std::size_t positionIndex = vertex * 3;
@@ -390,6 +521,83 @@ uint32_t addMesh(Context& context, const cgltf_mesh* source) {
                 const std::size_t index = vertex * components;
                 output.color = Vec4(colorData[index + 0], colorData[index + 1], colorData[index + 2],
                                     components >= 4 ? colorData[index + 3] : 1.0f);
+            }
+            if (hasSkin) {
+                float rawWeights[8] = {};
+                std::uint32_t rawJoints[8] = {};
+                std::size_t rawCount = 0;
+                influences.clear();
+                float weightSum = 0.0f;
+                for (std::size_t skinSet = 0; skinSet < jointDataSets.size(); ++skinSet) {
+                    const std::size_t jointIndex = vertex * 4;
+                    for (std::size_t influence = 0; influence < 4; ++influence) {
+                        const float weight = weightDataSets[skinSet][jointIndex + influence];
+                        const std::uint32_t joint = static_cast<std::uint32_t>(
+                            std::max(0.0f, jointDataSets[skinSet][jointIndex + influence]) + 0.5f);
+                        if (rawCount < 8) {
+                            rawWeights[rawCount] = weight;
+                            rawJoints[rawCount] = joint;
+                            ++rawCount;
+                        }
+                        if (weight <= 0.0f) {
+                            continue;
+                        }
+                        influences.push_back(SkinInfluence{weight, joint});
+                        weightSum += weight;
+                    }
+                }
+                if (weightSum <= 1.0e-8f) {
+                    influences.push_back(SkinInfluence{1.0f, 0});
+                    rawWeights[0] = 1.0f;
+                    rawJoints[0] = 0;
+                    weightSum = 1.0f;
+                }
+                for (SkinInfluence& influence : influences) {
+                    influence.weight /= weightSum;
+                }
+
+                BoneWeight& boneWeight = mesh.boneWeights[vertexOffset + vertex];
+                const float rawInverseSum = 1.0f / weightSum;
+                for (std::size_t influence = 0; influence < 4; ++influence) {
+                    boneWeight.joints[influence] = rawJoints[influence];
+                    boneWeight.extraJoints[influence] = rawJoints[influence + 4];
+                }
+                boneWeight.weights = Vec4(rawWeights[0] * rawInverseSum,
+                                          rawWeights[1] * rawInverseSum,
+                                          rawWeights[2] * rawInverseSum,
+                                          rawWeights[3] * rawInverseSum);
+                boneWeight.extraWeights = Vec4(rawWeights[4] * rawInverseSum,
+                                               rawWeights[5] * rawInverseSum,
+                                               rawWeights[6] * rawInverseSum,
+                                               rawWeights[7] * rawInverseSum);
+
+                const std::size_t jointIndex = vertex * 4;
+                float firstFourWeights[4] = {
+                    weightDataSets[0][jointIndex + 0], weightDataSets[0][jointIndex + 1],
+                    weightDataSets[0][jointIndex + 2], weightDataSets[0][jointIndex + 3]};
+                const float firstFourSum = firstFourWeights[0] + firstFourWeights[1] +
+                                           firstFourWeights[2] + firstFourWeights[3];
+                const float firstFourInverse = firstFourSum > 1.0e-8f ? 1.0f / firstFourSum : 0.0f;
+                output.skinJoints = Vec4(
+                    static_cast<float>(static_cast<std::uint32_t>(
+                        std::max(0.0f, jointDataSets[0][jointIndex + 0]) + 0.5f)),
+                    static_cast<float>(static_cast<std::uint32_t>(
+                        std::max(0.0f, jointDataSets[0][jointIndex + 1]) + 0.5f)),
+                    static_cast<float>(static_cast<std::uint32_t>(
+                        std::max(0.0f, jointDataSets[0][jointIndex + 2]) + 0.5f)),
+                    static_cast<float>(static_cast<std::uint32_t>(
+                        std::max(0.0f, jointDataSets[0][jointIndex + 3]) + 0.5f)));
+                output.skinWeights = Vec4(firstFourWeights[0] * firstFourInverse,
+                                          firstFourWeights[1] * firstFourInverse,
+                                          firstFourWeights[2] * firstFourInverse,
+                                          firstFourWeights[3] * firstFourInverse);
+
+                const std::uint32_t first =
+                    static_cast<std::uint32_t>(mesh.skinInfluences.size());
+                mesh.skinInfluences.insert(mesh.skinInfluences.end(), influences.begin(),
+                                           influences.end());
+                mesh.skinInfluenceRanges[vertexOffset + vertex] =
+                    SkinInfluenceRange{first, static_cast<std::uint32_t>(influences.size())};
             }
         }
 
@@ -440,6 +648,23 @@ uint32_t addMesh(Context& context, const cgltf_mesh* source) {
         allTangents = false;
     }
 
+    if (morphTargetCount != 0 && !allMorphTargets) {
+        HBG_LOGW("gltf: mesh '{}' has incomplete morph targets; morph targets disabled", mesh.name);
+        mesh.morphTargets.clear();
+        mesh.morphWeights.clear();
+    }
+
+    mesh.hasSkin = allSkin && !mesh.boneWeights.empty();
+    if (mesh.hasSkin && (mesh.boneWeights.size() != mesh.vertices.size() ||
+                         mesh.skinInfluenceRanges.size() != mesh.vertices.size())) {
+        HBG_LOGW("gltf: mesh '{}' has partial skin weights; skinning disabled", mesh.name);
+        mesh.hasSkin = false;
+    }
+    if (!mesh.hasSkin) {
+        mesh.boneWeights.clear();
+        mesh.skinInfluences.clear();
+        mesh.skinInfluenceRanges.clear();
+    }
     mesh.recomputeBounds();
     if (!allNormals) {
         mesh.hasNormals = false;
@@ -454,6 +679,69 @@ uint32_t addMesh(Context& context, const cgltf_mesh* source) {
     context.scene.meshes.push_back(std::move(mesh));
     context.meshCache.emplace(source, index);
     return index;
+}
+
+bool buildSkinInstance(const cgltf_node* node, const Mesh& mesh, Skin& skin) {
+    if (node == nullptr || node->skin == nullptr || !mesh.hasSkin || node->skin->joints_count == 0) {
+        return false;
+    }
+
+    const cgltf_skin& source = *node->skin;
+    if (source.joints_count > UINT32_MAX) {
+        HBG_LOGW("gltf: skin has too many joints ({})", source.joints_count);
+        return false;
+    }
+
+    std::vector<float> inverseBindData;
+    const bool hasInverseBind = unpackAccessor(source.inverse_bind_matrices, inverseBindData, 16);
+    skin.boneCount = static_cast<std::uint32_t>(source.joints_count);
+    skin.jointWorld.resize(skin.boneCount, Mat4::identity());
+    skin.inverseBindMatrices.resize(skin.boneCount, Mat4::identity());
+    skin.matrices.resize(skin.boneCount, Mat4::identity());
+
+    const Mat4 inverseMeshWorld = inverse(nodeWorld(node));
+    for (std::uint32_t jointIndex = 0; jointIndex < skin.boneCount; ++jointIndex) {
+        if (source.joints[jointIndex] != nullptr) {
+            skin.jointWorld[jointIndex] = nodeWorld(source.joints[jointIndex]);
+        }
+        if (hasInverseBind && (jointIndex * 16u + 16u) <= inverseBindData.size()) {
+            skin.inverseBindMatrices[jointIndex] =
+                fromColumnMajor(inverseBindData.data() + jointIndex * 16u);
+        }
+        skin.matrices[jointIndex] = inverseMeshWorld * skin.jointWorld[jointIndex] *
+                                    skin.inverseBindMatrices[jointIndex];
+    }
+
+    if (mesh.hasVariableSkinInfluences()) {
+        for (const SkinInfluence& influence : mesh.skinInfluences) {
+            if (influence.weight > 0.0f && influence.joint >= skin.boneCount) {
+                HBG_LOGW("gltf: skin joint index {} is out of range (bone count {})",
+                         influence.joint, skin.boneCount);
+                return false;
+            }
+        }
+        return true;
+    }
+    for (const BoneWeight& weight : mesh.boneWeights) {
+        const float influenceWeights[8] = {weight.weights.x, weight.weights.y, weight.weights.z,
+                                           weight.weights.w, weight.extraWeights.x,
+                                           weight.extraWeights.y, weight.extraWeights.z,
+                                           weight.extraWeights.w};
+        for (std::size_t influence = 0; influence < 4; ++influence) {
+            if (influenceWeights[influence] > 0.0f && weight.joints[influence] >= skin.boneCount) {
+                HBG_LOGW("gltf: skin joint index {} is out of range (bone count {})",
+                         weight.joints[influence], skin.boneCount);
+                return false;
+            }
+            if (influenceWeights[influence + 4] > 0.0f &&
+                weight.extraJoints[influence] >= skin.boneCount) {
+                HBG_LOGW("gltf: skin joint index {} is out of range (bone count {})",
+                         weight.extraJoints[influence], skin.boneCount);
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 void addNode(Context& context, const cgltf_node* node, std::unordered_set<const cgltf_node*>& visited) {
@@ -471,6 +759,12 @@ void addNode(Context& context, const cgltf_node* node, std::unordered_set<const 
             object.world = world;
             object.prevWorld = world;
             object.worldBounds = transformBounds(world, context.scene.meshes[meshIndex].bounds);
+            if (node->skin != nullptr) {
+                if (!buildSkinInstance(node, context.scene.meshes[meshIndex], object.skin)) {
+                    HBG_LOGW("gltf: node '{}' references an unsupported or invalid skin",
+                             nameOr(node->name, "Node"));
+                }
+            }
             context.scene.objects.push_back(std::move(object));
         }
     }

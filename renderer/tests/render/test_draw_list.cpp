@@ -1,5 +1,6 @@
 #include "render/camera/view_state.h"
 #include "render/culling/draw_list.h"
+#include "render/culling/draw_source.h"
 #include "render/material/render_queue.h"
 #include "render/material/shader_pass.h"
 #include "render/scene/render_scene.h"
@@ -73,6 +74,17 @@ uint32_t addObject(RenderScene& scene, uint32_t meshIndex, const Vec3& position,
 void buildViewState(ViewState& viewState, const Camera& camera) {
     viewState.update(camera, 1280, 720, 1.0f, false, false);
 }
+
+struct CommandSource final : EcsDrawSource {
+    std::vector<DrawItem> drawItems;
+    std::vector<EcsDrawCommand> drawCommands;
+    bool active = true;
+
+    std::span<const DrawItem> items() const override { return drawItems; }
+    gfx::BufferHandle instanceBuffer() const override { return {}; }
+    std::span<const EcsDrawCommand> commands() const override { return drawCommands; }
+    bool commandPathActive() const override { return active; }
+};
 
 } // namespace
 
@@ -431,6 +443,45 @@ TEST_CASE("draw list rebuilds batches after per-request culling") {
     CHECK(culled.items()[0].objectIndex == 0);
     REQUIRE(culled.batches().size() == 1);
     CHECK(culled.batches()[0].itemCount == 1);
+}
+
+TEST_CASE("draw list expands source commands into persistent ranges") {
+    CommandSource source;
+    DrawItem first;
+    first.meshIndex = 0;
+    first.materialIndex = 0;
+    first.indexCount = 3;
+    first.worldBounds = makeBounds(0.0f, 0.0f, 0.0f);
+    first.passMask = kForwardPassMask;
+    first.sortKey.renderQueue = kRenderQueueOpaque;
+    first.batchKey = 1;
+    DrawItem second = first;
+    second.worldBounds = makeBounds(2.0f, 0.0f, 0.0f);
+    second.batchKey = 2;
+    source.drawItems = {first, second};
+    source.drawCommands = {{0, 10, 2}, {0, 12, 3, true}, {1, 20, 4}};
+
+    ViewState viewState;
+    buildViewState(viewState, makeCamera());
+    DrawListDesc desc;
+    desc.passTags = kForwardPassMask;
+    desc.queueRange = kRenderQueueRangeAllOpaque;
+
+    DrawList list;
+    list.buildFromCommands(source, viewState, desc);
+    REQUIRE(list.size() == 3);
+    CHECK(list.items()[0].firstInstance == 10);
+    CHECK(list.items()[0].instanceCount == 2);
+    CHECK(list.items()[0].commandIndex == 0);
+    CHECK_FALSE(list.items()[0].compactedInstances);
+    CHECK(list.items()[1].firstInstance == 12);
+    CHECK(list.items()[1].commandIndex == 1);
+    CHECK(list.items()[1].instanceCount == 3);
+    CHECK(list.items()[1].compactedInstances);
+    CHECK(list.items()[2].firstInstance == 20);
+    CHECK(list.items()[2].instanceCount == 4);
+    CHECK_FALSE(list.items()[2].compactedInstances);
+    CHECK(list.batches().size() == 3);
 }
 
 TEST_CASE("draw distance quantization is monotonic") {

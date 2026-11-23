@@ -9,23 +9,24 @@
 ### 2.1 约束
 
 - 图形阶段没有 storage buffer：`bgfx::setBuffer` 只用于 compute（`$HBG/src/gfx/encoder.cpp:241-268`）。
-- 每实例最多 16 个 vec4 attribute（`BGFX_CONFIG_MAX_INSTANCE_DATA_COUNT = 16`，bgfx `config.h:604-606`）。
-- 256B / 实例 = world(64) + prevWorld(64) + 128B 属性。
-- 需要更大属性集时，只能在顶点着色器用纹理 `texelFetch`（`InstanceDataTexture`）或拆分 draw。
+- 每实例最多 16 个 vec4 attribute（`BGFX_CONFIG_MAX_INSTANCE_DATA_COUNT = 16`，bgfx `config.h:604-606`）；本机 Vulkan 实测在 property shader 声明更多 active instance input 时会丢失/设备丢失，因此 M5 property shader 固定只声明 `i_data0..4`。
+- 属性模式使用 256B / 实例：`i_data0..3` world，`i_data4` 为 16B packed 属性块；非属性 batch 的 `i_data4..7` 仍是 prevWorld。
+- 需要更大属性集时，只能在片元/顶点着色器用纹理 `texelFetch`（`InstancePropertyTexture`）或拆分 draw。
 
 ### 2.2 方案
 
 | 属性规模 | 方案 |
 |---|---|
 | ≤ 8 vec4（32 floats） | 打进实例 vertex attributes（首选） |
-| > 8 vec4 | 额外属性走 `InstanceDataTexture`（RGBA32F 2D，按实例索引 texelFetch） |
-| 极端情况 | 按属性布局拆 batch/draw；第二年再优化 |
+| 9–256 vec4 | 属性走 per-batch `InstancePropertyTexture`（RGBA32F 2D，按 slot 索引 texelFetch） |
+| 极端情况 | 按属性布局拆 batch/draw；超过当前 256 vec4 的任意集留 T2-01 Phase 2 |
 
 第一年要求：
 
 - 内置常用属性全部走 attribute；
-- 自定义属性 ≤32 floats 走 attribute；
-- 超出时走纹理 fallback（至少能跑通，不要求最优）。
+- 属性集 ≤8 vec4 / 128B 走 attribute；
+- 属性集 9–256 vec4 / 4096B 走纹理 fallback（至少能跑通，不要求最优）；
+- 超过 256 vec4 或单属性超过 4096B 拒绝布局，并打印明确错误；真正任意集/多纹理留 T2-01 Phase 2。
 
 参考 EG 的 `MetadataValue` 机制（`$EG/Unity.Entities.Graphics/EntitiesGraphicsSystem.cs:2139-2149`）与 `GraphicsArchetype`（`GraphicsArchetype.cs:40-115`）：EG 用结构化 buffer + metadata 寻址；本项目用“变体专用 attribute 布局 + uniform 常量 + 可选纹理”达到行为等价。
 
@@ -34,22 +35,19 @@
 ### 3.1 注册表
 
 ```cpp
-struct MaterialPropertyInfo {
-    uint32_t nameId;       // 等价 Shader.PropertyToID
-    std::string name;
+struct MaterialPropertyType {
+    uint32_t typeId;
+    uint32_t nameId;
     uint16_t cpuSize;
     uint16_t gpuSize;
-    uint32_t typeId;
-    uint32_t flags;        // builtin/custom/perInstance
 };
 
 class MaterialPropertyRegistry {
 public:
     template <typename T>
-    void registerProperty(std::string_view name, uint16_t gpuSize);
-    const MaterialPropertyInfo* find(uint32_t typeId) const;
-    const MaterialPropertyInfo* findByName(std::string_view) const;
-    uint32_t layoutFor(std::span<const uint32_t> typeIds) const;
+    bool registerProperty(std::string_view name, int gpuSizeOverride = -1);
+    const MaterialPropertyType* findByType(uint32_t typeId) const;
+    const MaterialPropertyType* findByName(uint32_t nameId) const;
 };
 ```
 
@@ -72,37 +70,30 @@ public:
 | `unity_WorldToObject` | 派生 | 可在 shader 求逆或提供 3x4 |
 | `unity_MatrixPreviousM` | `prevWorld` | 运动矢量 |
 | `unity_MatrixPreviousMI` | 派生 | 逆矩阵 |
-| `unity_LightmapST` | `lightmapST` | per-instance |
-| `unity_DynamicLightmapST` | `dynamicLightmapST` | per-instance |
-| `unity_LightmapIndex` | `lightmapIndex` | per-instance |
-| `unity_LODFade` | `lodFade` | per-instance |
+| `unity_LightmapST` | `lightmapST` | per-instance（M9 color 已接入） |
+| `unity_DynamicLightmapST` | `dynamicLightmapST` | per-instance（后续） |
+| `unity_LightmapIndex` | `lightmapIndex` | per-instance（M9 color 已接入） |
+| `unity_LODFade` | `lodFade` | per-instance（后续） |
 | `unity_SpecCube0_HDR` | 全局/材质 | 环境反射 |
 | `unity_ProbeVolumeParams/Min/SizeInv/WorldToObject` | 全局/材质 | 探针体积（T2） |
-| `unity_ProbesOcclusion` | per-instance/全局 | 探针遮蔽 |
-| `unity_SHCoefficients` | `sh[7]` | per-instance SH |
+| `unity_ProbesOcclusion` | `sh[7]` | 探针遮蔽（与 SH 同组件） |
+| `unity_SHCoefficients` | `sh[8]` | per-instance SH（M9 custom/blend/ambient 已接入） |
 
 参考：`$EG/Unity.Entities.Graphics/BuiltinMaterialProperties/**`、`BuiltinMaterialPropertyUnity_SHCoefficientsAuthoring.cs`、`LightMaps.cs`。
 
 ### 3.3 HDRP 属性组件映射
 
-第一年实现与 hdrp-bgfx 材质匹配的常用属性（不追求 URP）：
+当前实现与本项目 hdrp-bgfx 材质匹配的五属性：
 
 | 组件 | 属性名 | GPU 大小 | 映射 |
 |---|---|---|---|
-| `HDRPMaterialPropertyBaseColor` | `_BaseColor` | 16 | `MaterialUniforms.baseColorFactor` 覆盖 |
-| `HDRPMaterialPropertyEmissiveColor` | `_EmissiveColor` | 12/16 | `emissiveFactor` |
-| `HDRPMaterialPropertyAlphaCutoff` | `_AlphaCutoff` | 4 | `metallicRoughness.w` |
-| `HDRPMaterialPropertyMetallic` | `_Metallic` | 4 | `metallicRoughness.x` |
-| `HDRPMaterialPropertySmoothness` | `_Smoothness` | 4 | `metallicRoughness.y` |
-| `HDRPMaterialPropertyAORemapMin/Max` | `_AORemapMin/Max` | 8 | 近似/映射 |
-| `HDRPMaterialPropertySpecularColor` | `_SpecularColor` | 16 | 扩展材质 uniform |
-| `HDRPMaterialPropertyThickness` | `_Thickness` | 4 | 扩展材质 uniform（若有） |
-| `HDRPMaterialPropertyDiffusionProfileHash` | `_DiffusionProfileHash` | 4 | 扩展（若有） |
-| `HDRPMaterialPropertyUnlitColor` | `_UnlitColor` | 16 | unlit 材质 |
+| `HDRPMaterialPropertyBaseColor` | `_BaseColor` | 16 | base color factor/mask |
+| `HDRPMaterialPropertyEmissiveColor` | `_EmissiveColor` | 12 | emissive factor/mask |
+| `HDRPMaterialPropertyAlphaCutoff` | `_AlphaCutoff` | 4 | alpha cutoff/mask |
+| `HDRPMaterialPropertyMetallic` | `_Metallic` | 4 | metallic/mask |
+| `HDRPMaterialPropertySmoothness` | `_Smoothness` | 4 | smoothness/mask |
 
 参考：`$EG/Unity.Entities.Graphics/HDRPMaterialProperties/**`、`URPMaterialProperties/**`（URP 不实现）。
-
-hdrp-bgfx 当前材质 uniform 只有 `baseColorFactor/metallicRoughness/emissiveFactor`（`$HBG/config/uniforms/material.idl:1-5`）。需要扩展材质 uniform 或把 per-instance 属性单独传给 shader。
 
 ## 4. 属性布局
 
@@ -111,102 +102,104 @@ hdrp-bgfx 当前材质 uniform 只有 `baseColorFactor/metallicRoughness/emissiv
 ```cpp
 struct InstancePropertyLayout {
     uint32_t layoutId;
-    uint16_t attributeVec4Count;  // 0..8
-    uint16_t textureTexelCount;   // 0 = 不用纹理
-    std::array<uint16_t, 16> offsets; // 每个属性在 attribute/texture 的偏移
+    uint16_t attributeVec4Count;
+    uint16_t textureTexelCount;
+    std::array<uint16_t, 16> offsets;
 };
 ```
 
-- 只包含该材质 shader 实际使用的属性（类似 EG 的 shader 声明属性集）。
-- 属性按 nameId 排序，保证 layoutId 稳定。
-- `layoutId` 进入 `BatchKey`，不同布局不能合批。
+- 只有该材质 shader 实际使用的属性才进入布局；当前实现按实体组件生成 `InstanceProperty` 集合。
+- 属性按 `nameId/typeId` 排序，`layoutId` 为稳定 FNV 哈希，进入 `BatchKey.propertyLayoutId`。
+- 不同属性集不能合批；`GraphicsArchetypeRegistry` 对布局去重。
 
-### 4.2 attribute 打包
+### 4.2 当前 attribute 打包
 
-- 每个 vec4 属性占 1 个 attribute；float/int 可以打包到同一个 vec4（需要 shader 约定）。
-- 第一年按“一个属性一个 vec4 或按自然大小”简化；不足 4 字节的属性可以合并，但必须生成一致布局。
-- 属性顺序固定：`props[0..7]`；shader 通过编译期/生成的头文件知道每个属性在哪个 vec4/分量。
+- `GraphicsArchetype` 保留 SoA `propertyStreams` offset 作为容量/元数据；实际 shader 读取固定 16B attribute。
+- `InstancePropertyLayout` 固定从 `byte 64`（`i_data4`）开始，属性块 16B。
+- 16B packed 块：
+  - word0：`half(BaseColor.rg)`；
+  - word1：`half(BaseColor.b)` + alpha8；
+  - word2：Emissive RGBE；
+  - word3：metallic8/smoothness8/alphaCutoff8/mask8。
+- mask bit：BaseColor=1、Emissive=2、AlphaCutoff=4、Metallic=8、Smoothness=16。
+- 属性 batch 不写 prevWorld，并清除 MotionVectors pass。
 
-### 4.3 纹理 fallback
+### 4.3 纹理 fallback（当前实现）
+
+`InstancePropertyLayout` 现在同时校验 **128B attribute 预算**与 **4096B / 256 vec4 纹理预算**；`fitsAttributeBudget()` 只在 `byteSize <= 128` 时为真。属性集超过 8 vec4 时 batch 自动走纹理路径。
+
+`src/ecs_render/instance_property_texture.*`：
 
 ```cpp
-struct InstanceDataTexture {
-    gfx::TextureHandle texture; // RGBA32F
-    uint16_t texelsPerInstance;
-    uint16_t width;             // texel 数
-    uint32_t instanceCount;
+class InstancePropertyTexture {
+    static constexpr uint16_t kDefaultWidth = 2048; // shader 固定 width/shift
+    static constexpr uint16_t kMaxHeight = 16384;
+    static constexpr uint16_t kMaxTexelsPerInstance = 512; // 含内建 texel 余量
+
+    // RGBA32F；width=2048，height=ceil(capacity * texels / 2048)
+    // 每实例连续 texelsPerInstance 个 vec4
 };
 ```
 
-- 每实例 N 个 texel；shader `texelFetch(u_instanceData, ivec2(instanceIndex*N + i, 0), 0)`。
-- 与 attribute 布局可以混合：常用属性走 attribute，剩余走纹理。
-- 更新：脏区间上传（`bgfx::updateTexture2D`）；第一年可整块重传（如果属性变化少）。
+- `EcsBatchBuilder` 在 `vec4Count > 8` 时创建 per-batch `RGBA32F` 纹理，并把 `i_data4.x` 写成 batch 内 slot 索引；`i_data4.yzw` 不再承载 packed 属性。
+- 纹理 texel 0–4 固定为 `BaseColor` / `Emissive` / `AlphaCutoff` / `Metallic` / `Smoothness` 的完整 float 值，texel 5/6 固定为 `unity_LightmapST` / `unity_LightmapIndex`，texel 7–14 固定为 `unity_SHCoefficients`（`SHAr..SHC` + `ProbesOcclusion`）；自定义属性按 archetype 顺序从 texel 15 开始，每个属性按 `ceil(gpuSize/16)` 个 vec4 连续存放。实际 `texelsPerInstance` 按 archetype 使用的最大 texel 计算（lightmap-only 为 7，SH 为 15），上限 32。
+- C++ offset 表：`InstancePropertyLayout::textureTexelIndex(nameId)` 返回 0–4 内建属性或 5+ 自定义 texel；`EcsBatchBuilder::instancePropertyTexel(batchId, nameId)` 走 batch 的 archetype layout。自定义属性顺序来自已按 `nameId` 排序的 archetype properties，测试覆盖 9 vec4 布局的 5–10 slot。
+- 内建 texel offset 由 `renderer/config/instance_properties.idl` 单一来源生成：`renderer/tools/idl_gen.py` 同时输出 `src/ecs_render/generated/instance_properties.h` 和 `renderer/shaders/include/generated/instance_properties.sc`；C++ 打包/查询与 `instance_properties.sc` 的 texelFetch 全部使用生成常量。`py -3.9 renderer/tools/idl_gen.py --root renderer --check` 校验生成文件。
+- shader 用 `texelFetch(s_instancePropertyTexture, ivec2(flat & 2047, flat >> 11), 0)` 读取，`HBG_INSTANCE_PROPERTY_TEXTURE_WIDTH=2048` 与 C++ 的 `kDefaultWidth` 同步；`flat = instanceIndex * texelsPerInstance + propertyIndex`。
+- uniform `u_instance_propertyTextureParams = (width, texelsPerInstance, height, instancePropertyMask)`；mask 仍与 attribute 路径一致。
+- 更新：初始化上传整张纹理；之后 `setSlot`/`setTexel` 记录 dirty min/max 行并跳过未变化数据，flush 只调用 `updateTexture2D(x=0,y=firstRow,height=rows)` 更新脏行区间。该策略参考 EG `EntitiesGraphicsChunkUpdate` 只上传变化 chunk/property 的 `GpuUploadOperation` 语义。
+- 生命周期：`EcsBatchBuilder::update` 在批次迁移后释放 `liveCount == 0` 批次的纹理，避免属性布局变化导致纹理累积；`rebuild` 仍整体释放。
+- lightmap 属性（`unity_LightmapST/Index`）和 SH 属性（`unity_SHCoefficients`）都会强制 batch 使用纹理 fallback；color lightmap array 绑定 stage 12，与 instance property stage 15 分离。`forward_lightmap_instanced.fs.sc` 使用同一 `hbgFetchInstanceProperty` 读取 ST/index，并可用 texel 7–14 的 SH 替换 ambient diffuse。
+- SH mask bit 为 `HBG_INSTANCE_PROPERTY_SH`（64）；forward property texture FS 在 mask 命中时用 `hbgSampleInstanceSH9` 采样 7 个 vec4，替代全局 `hbgSampleSH9` 的 ambient diffuse，同时保留环境 specular。SH 仅支持 forward lit；deferred 场景下带 SH 的 batch 由 `EcsBatchDrawSource` 改走 `ForwardOnly`，其余 deferred 物体仍使用全局 ambient。
+- 纹理绑定到 stage 15；该 stage 原本是 cookie atlas。fallback shader 在 `HBG_INSTANCE_PROPERTY_TEXTURE` 下关闭 cookie 采样（返回 1），因此 fallback batch 暂不支持 light cookie。GBuffer/prepass/shadow fallback 不绑定 cookie，无冲突。
+- 当前 forward texture fallback 只编译 variant 0（不含 NormalMap/MaskMap/DoubleSided）；GBuffer/prepass/shadow 已编译完整 0..7 / alpha 变体。后续补 forward 全变体。
+- GPU shadow 的 compact instance buffer 改为 **5 vec4**（world + property/index），`EcsShadowCull` 用 `u_shadowCullParams.y = sourceStrideVec4` 读取源 store stride；无属性 batch 仍拷贝 prevWorld 占位但 shader 不使用。
+- 当前仍不自动按材质变体裁剪属性集；MaterialOverride 仍只映射 HDRP 五属性。
 
 ## 5. Shader 生成与变体
 
 ### 5.1 变体
 
-`ProgramKey` 扩展：
-
 ```cpp
 struct ProgramKey {
     PassId pass;
-    uint64_t materialKey;   // 现有 MaterialVariant 位
-    uint64_t pipelineKey;   // 现有 light-list/light-layers 位
-    uint32_t propertyLayoutId; // 新增
+    uint64_t materialKey;
+    uint64_t pipelineKey;
+    uint32_t propertyLayoutId;
 };
 ```
 
-对应 hdrp-bgfx `$HBG/src/shader/shader_key.h:115-130`。
+当前属性 shader 不需要按 `propertyLayoutId` 编译不同 offset；五属性固定编码，normal/mask/double 通过 compact variant 选择：
 
-新增 PassId（第一年至少）：
-
-```text
-ForwardInstancedProps
-ForwardUnlit
-ForwardUnlitInstanced
-PrepassInstanced
-GBufferInstanced
-MotionVectorsInstanced
-ShadowInstancedProps   // 若 shadow 需要属性（alpha clip）
-Picking
-OcclusionCull
-```
+- `shader::instancePropertyVariant(materialKey)`：normal/mask 保留 bit0/1，double bit3 映射到 bit2，返回 0..7。
+- `kInstancePropertyVariantCount = 8`。
+- 每个 property pass 生成 8 个 fragment：`*.fs.0..7.bin`。
 
 ### 5.2 属性声明
 
-方式 A（推荐）：**IDL/代码生成**。
+当前实现采用手写 shader include + 固定 offset：
 
-- 在 `config/uniforms/instance_properties.idl`（新）声明属性组；`idl_gen.py` 生成：
-  - C++ 布局表；
-  - shader 头 `shaders/include/generated/instance_properties.sc`；
-  - 属性 offset 常量。
-- 每个材质变体只 include 它需要的属性声明（或使用 `#ifdef`）。
+```hlsl
+#include "material/instance_properties.sc"
 
-方式 B：手写 shader include + 约定 offset。适合第一年快速验证，但后期难维护。
+InstancePropertyValues properties = hbgUnpackInstanceProperties(v_propertyWords);
+```
 
-要求：
-
-- shader 中每个 per-instance 属性必须能通过生成的宏/函数访问，例如：
-  ```hlsl
-  #include "instance_properties.sc"
-  vec4 baseColor = hbgInstanceProperty_BaseColor(i_data4, i_data5);
-  ```
-- 生成的代码必须与 C++ 的 `InstancePropertyLayout` 一致；单元测试校验 offset 表。
+- `instance_properties.sc` 手写 half 解码、RGBE 解码和 16B word 解包。
+- `v_propertyWords` 必须声明为 `flat`（`nointerpolation`），否则插值会破坏 packed bits。
+- C++ 侧的 `packInstanceProperties` 与 shader 解包必须同步；单元测试校验 packed word 的精确 bit 值。
 
 ### 5.3 现有 hdrp-bgfx shader 修改
 
-- `forward_instanced.vs.sc`：当前只有 world（`i_data0..3`）；扩展为 `i_data0..7`（world + 属性）或分离属性 attribute。
-- `varying_instanced.def.sc`：增加 `i_data4..i_data7`（TEXCOORD27..24）；注意 bgfx 实例属性从 TEXCOORD31 向下。
-- `prepass`/`gbuffer`/`motion_vectors`/`shadowcaster`：新增 instanced VS 变体。
-- `forward.fs.sc` / `lighting/*.sc`：把材质 uniform 读取替换为“per-instance 属性优先，回退材质 uniform”；
-  - 例如 `surfaceData.baseColor` 使用 per-instance `_BaseColor` 如果存在，否则材质值。
-- `common/common.sc` / `material/surface_data.sc`：增加属性读取 helper。
-- `picking`：新增 entity ID 输出。
-- `occlusion`：新增 Hi-Z compute（见 `09`）。
-- 变形：新增 compute deformation + shader vertex 读取（见 `08`）。
+- `forward_basecolor_instanced.vs.sc`：只声明 `i_data0..4`，输出 `flat v_propertyWords`，避免 Vulkan active instance input 过多。
+- `forward_basecolor.fs.sc` / `forward_basecolor_alpha.fs.sc`：属性 lit/alpha 路径；alpha 路径无条件执行 property cutoff。
+- `forward_unlit_basecolor*.fs.sc`：unlit 属性路径，忽略 normal/mask，仅使用 BaseColor/Emissive/AlphaCutoff/Metallic/Smoothness 中适用的字段。
+- `gbuffer_property.fs.sc`：GBuffer/deferred property，含 `ALPHA_CLIP` 与 `HAS_LIGHT_LAYERS` 组合。
+- `prepass_property.fs.sc`：prepass property alpha。
+- `shadowcaster_property.vs/fs.sc`：shadow property alpha，VS 单独声明 `i_data0..4`。
+- `surface_data.sc`：normal/mask/double-sided 与材质属性合并；Metallic/Smoothness 作为 glTF factor 乘 mask B/G。
 
-参考现有 instanced VS：`$HBG/shaders/passes/forward_instanced.vs.sc:1-22`、`shadowcaster_instanced.vs.sc`、`varying_instanced.def.sc`。
+参考现有 instanced VS：`$HBG/shaders/passes/forward_instanced.vs.sc`、`shadowcaster_instanced.vs.sc`、`varying_instanced.def.sc`。
 
 ## 6. 材质覆盖
 
@@ -233,9 +226,20 @@ OcclusionCull
 }
 ```
 
-- 加载时生成属性布局/材质变体；实体通过 `MaterialMeshInfo.material` 指向覆盖材质。
-- 第一年用 JSON + 命令行；DebugUI 只读/简单编辑。
-- 参考：`$EG/Unity.Entities.Graphics/MaterialOverride.cs`、`MaterialOverrideAsset.cs`、`$EG/Editor/MaterialOverrideAssetEditor.cs`。
+- 加载时生成属性集合；实体保留 `baseMaterial`，覆盖值写成 typed per-instance 组件（与 EG `MaterialOverrideBaker` 一致），不克隆材质、不改变 `MaterialMeshInfo`。
+- JSON + CLI 仍可批量导入/导出；`--stats-ui --material-editor` 提供 DebugUI 覆盖编辑。
+- 参考：`$EG/Unity.Entities.Graphics/MaterialOverride.cs`、`MaterialOverrideAsset.cs`、`$EG/Editor/MaterialOverrideAssetEditor.cs`、`MaterialOverrideEditor.cs`。
+
+当前实现（2026-11-20）：
+
+- `src/ecs_asset/material_override.*` 读取 `materialOverrides`；校验非空 `name`/`baseMaterial`、唯一 override/property 名称、1–4 分量 number/array 值；`materialOverridesToJson` 可 round-trip。
+- 支持 HDRP 五属性：`_BaseColor`/`_EmissiveColor`/`_AlphaCutoff`/`_Metallic`/`_Smoothness`；默认重载下未知属性保留在解析结果中但应用时忽略（对应 EG `GetTypeFromAttrs` 找不到类型时 skip）。
+- `validateMaterialOverrides` 校验 `baseMaterial` 存在于 `AssetRegistry`。默认 `applyMaterialOverride` 使用内建五属性 registry；带 `MaterialPropertyRegistry` 的重载按属性名查注册表并写入任意已注册组件，行为对应 EG Baker 的 `GetTypeFromAttrs` + typed component，未注册名称 skip。`clearMaterialOverrideProperties` 同样支持传入 registry 清除自定义组件。
+- `ecs_render_smoke --material-overrides=path` 自动启用属性路径，按实体 round-robin 应用覆盖；示例 `config/material_overrides.json`、`config/material_overrides_mixed.json`。
+- `saveMaterialOverrides` 支持 JSON 导出；smoke `--material-overrides-out=path` 启动时导出，DebugUI `Save JSON`/`Reload JSON` 支持交互 round-trip。
+- DebugUI 编辑面板对应 EG `MaterialOverrideAssetEditor` 的 override 列表和 `MaterialOverrideEditor` 的应用/清除语义：可增删 override、编辑五属性、应用到选中/全部实体或清除。
+- 应用后标记 slot `Property | Structural`，走 `extractDirty` + `EcsBatchBuilder::update` + `EcsBatchDrawSource::rebuild`；属性增删通过 batch key/layout 变化迁移并重新生成 GraphicsArchetype、batch 和 instance property layout，不做全量 rebuild。smoke 每帧 `BatchTable::endFrame/collectGarbage` 回收迁移后的空 batch。`--material-overrides-runtime` 用于跳过导入期应用并在 extraction 后验证该路径。
+- JSON 属性集不同会产生不同 `propertyLayoutId`；`config/material_overrides_mixed.json` 在 D3D11/Vulkan 均拆成 `ecs_batches=3`，导入期应用与运行时应用的截图一致（`B3217CB9...`）。
 
 ## 7. 属性更新与上传
 
@@ -247,10 +251,26 @@ OcclusionCull
 - 第一年用 AoS stride（attribute 需要）；纹理 fallback 用独立 texture。
 - 上传复用 `04-batching-gpu-memory.md` 的 `UploadRange` 机制。
 
+当前实现（2026-11-20）：
+
+- 属性模式 `InstanceStore` 使用 256B stride：`i_data0..3` world、`i_data4` 为 16B packed HDRP 属性块；非属性 batch 的 `i_data4..7` 仍是 prevWorld。
+- `GraphicsArchetype` 仍维护 SoA `propertyStreams` offset 作为容量/元数据；实际 shader 读取固定 16B attribute。
+- 属性 batch 的 `instancePropertyMask` 选择 `ForwardBaseColorInstanced` / `ForwardUnlitBaseColorInstanced`；AlphaClip 材质选择 `Forward(Unlit)PropertyAlphaClipInstanced`。
+- GBuffer/deferred 已新增 `GBufferPropertyInstanced` / `GBufferPropertyAlphaClipInstanced`，包括 light-layer fragment 变体；属性 shader 在写入 GBuffer 前应用五属性，alpha pass 使用 property cutoff（缺失时回退材质 cutoff）。
+- Prepass 已新增 `PrepassPropertyInstanced`，shadow 已新增 `ShadowPropertyInstanced`；两者只在属性 alpha-clip caster 上选择，使用 `i_data4` 的 BaseColor alpha 与 AlphaCutoff，shadow 的 alpha 计算还包括 base-color texture/factor。
+- 非属性 GBuffer 的 `ALPHA_CLIP` 变体现在也会在写入 GBuffer 前按材质 cutoff discard；属性路径不依赖该分支。
+- 属性-only 更新写 `instanceOffset + 64` 的 16B raw 区间，`InstanceStore::writeBytes` 按 stride RMW；属性集变化仍通过 `propertyLayoutId` 迁移 batch。
+- 属性 batch 不写 prevWorld，`EcsBatchDrawSource` 清除其 MotionVectors pass mask。
+- NormalMap/MaskMap/DoubleSided 已进入 property variant：`shader::instancePropertyVariant` 把 normal/mask/double 压成 0..7，`ShaderLibrary` 为 forward lit/alpha、GBuffer/alpha/light-layer 和 prepass alpha 选择对应 fragment；unlit 不需要 normal/mask variant，double-sided 由 no-cull state 处理。
+- 属性 Metallic/Smoothness 作为 glTF factor 与 mask texture 的 B/G 通道相乘；BaseColor 仍与 base-color texture 相乘，Emissive 与 emissive texture 相乘。这样纹理存在时属性不会丢失 mask 细节；HDRP 的 mask 分支直接用 mask 替换 `_Metallic/_Smoothness`，与本项目 glTF factor 语义不同。
+- 属性路径不再因 normal/mask/double 材质回退普通 pass；property-only 更新、dead slot compaction、shadow/prepass 选择保持原逻辑。
+- `ecs_render_smoke` 新增 `--normal-map`、`--mask-map`、`--double-sided`，用 1×1 合成 normal/mask texture 覆盖 property variant；normal 变体双后端一致，mask/alpha 仅有 ≤2 LSB 的双后端浮点差异，deferred 组合双后端一致。
+- 尚未实现：自动按材质变体裁剪属性集、forward texture fallback 的 NormalMap/MaskMap/DoubleSided 全变体。MaterialOverride 已可通过自定义 `MaterialPropertyRegistry` 写入任意已注册组件；shader 侧仍须按该属性的 texture texel offset 显式采样，尚无按名称自动生成 shader 绑定。
+
 ## 8. 验收
 
 - 单 batch 内 10k 实例，颜色/自发光/裁剪不同：forward/deferred/prepass/shadow 截图正确。
-- 属性变体 ≤8 vec4：attribute 路径；9–32 vec4：纹理 fallback 路径至少正确。
+- 属性变体 ≤8 vec4：attribute 路径；9–256 vec4：纹理 fallback 路径至少正确（已实现 per-batch RGBA32F；≤32 vec4 的双后端截图已覆盖）。
 - 属性布局与 shader 生成 offset 一致（单元测试）。
 - 材质默认值 + per-instance 覆盖优先级正确（覆盖优先）。
 - 属性更新只上传脏区间；静态属性零每帧上传。

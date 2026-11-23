@@ -59,6 +59,7 @@ bool InstanceStore::initialize(gfx::ResourceManager* resources, const gfx::Verte
     m_physicalBytes = initialBufferBytes;
     m_maxBufferBytes = maxBufferBytes;
     m_copyChunkBytes = static_cast<std::uint32_t>(copyChunkBytes);
+    m_bufferFlags = config.bufferFlags;
     m_name = config.name.empty() ? std::string{"ecs.instanceStore"} : std::move(config.name);
     m_allocator = GpuAllocator(m_allocatorBytes, m_stride);
 
@@ -93,6 +94,7 @@ void InstanceStore::reset() noexcept {
     m_physicalBytes = 0;
     m_maxBufferBytes = 0;
     m_copyChunkBytes = 0;
+    m_bufferFlags = BGFX_BUFFER_NONE;
     m_initialized = false;
 }
 
@@ -110,6 +112,7 @@ gfx::BufferHandle InstanceStore::createBuffer(const std::uint64_t bytes) {
     desc.type = gfx::BufferType::StorageVertex;
     desc.count = static_cast<std::uint32_t>(count);
     desc.layout = &m_layout;
+    desc.flags = m_bufferFlags;
     desc.name = m_name;
     return m_resources->createBuffer(desc);
 }
@@ -117,6 +120,9 @@ gfx::BufferHandle InstanceStore::createBuffer(const std::uint64_t bytes) {
 bool InstanceStore::uploadShadow(const gfx::BufferHandle buffer, std::uint64_t bytes) {
     if (m_resources == nullptr || !buffer.valid()) {
         return false;
+    }
+    if ((m_bufferFlags & BGFX_BUFFER_COMPUTE_WRITE) != 0) {
+        return true;
     }
 
     bytes = alignDown(bytes, m_stride);
@@ -182,7 +188,9 @@ bool InstanceStore::ensureCapacity(const std::uint64_t requiredBytes) {
     }
 
     m_physicalBytes = newBytes;
-    m_shadow.resize(static_cast<std::size_t>(newBytes));
+    if ((m_bufferFlags & BGFX_BUFFER_COMPUTE_WRITE) == 0) {
+        m_shadow.resize(static_cast<std::size_t>(newBytes));
+    }
     return true;
 }
 
@@ -225,7 +233,78 @@ void InstanceStore::ensureShadow(const std::uint64_t bytes) {
 }
 
 bool InstanceStore::write(const std::uint64_t offset, const void* data, const std::uint64_t size) {
+    if (!writeGpu(offset, data, size)) {
+        return false;
+    }
+    if (size == 0) {
+        return true;
+    }
+    ensureShadow(offset + size);
+    std::memcpy(m_shadow.data() + static_cast<std::size_t>(offset), data,
+                static_cast<std::size_t>(size));
+    return true;
+}
+
+bool InstanceStore::writeBytes(const std::uint64_t offset, const void* data,
+                               const std::uint64_t size) {
     if (!m_initialized) {
+        return false;
+    }
+    if (size == 0) {
+        return true;
+    }
+    if (data == nullptr) {
+        return false;
+    }
+    if ((m_bufferFlags & BGFX_BUFFER_COMPUTE_WRITE) != 0) {
+        return false;
+    }
+    if (offset % 4 != 0 || size % 4 != 0) {
+        return false;
+    }
+    if (offset > m_physicalBytes || size > m_physicalBytes - offset ||
+        offset > std::numeric_limits<std::uint32_t>::max() ||
+        size > std::numeric_limits<std::uint32_t>::max()) {
+        return false;
+    }
+
+    const std::uint64_t blockStart = offset - offset % m_stride;
+    const std::uint64_t blockEnd = alignUp(offset + size, m_stride);
+    if (blockEnd == 0 || blockEnd > m_physicalBytes) {
+        return false;
+    }
+    ensureShadow(blockEnd);
+
+    std::vector<std::byte> block(m_stride);
+    const auto* source = static_cast<const std::byte*>(data);
+    for (std::uint64_t blockOffset = blockStart; blockOffset < blockEnd;
+         blockOffset += m_stride) {
+        std::memcpy(block.data(), m_shadow.data() + static_cast<std::size_t>(blockOffset),
+                    m_stride);
+
+        const std::uint64_t copyBegin = std::max(blockOffset, offset);
+        const std::uint64_t copyEnd = std::min(blockOffset + m_stride, offset + size);
+        if (copyBegin < copyEnd) {
+            std::memcpy(block.data() + static_cast<std::size_t>(copyBegin - blockOffset),
+                        source + static_cast<std::size_t>(copyBegin - offset),
+                        static_cast<std::size_t>(copyEnd - copyBegin));
+        }
+
+        if (!writeGpu(blockOffset, block.data(), m_stride)) {
+            return false;
+        }
+        std::memcpy(m_shadow.data() + static_cast<std::size_t>(blockOffset), block.data(),
+                    m_stride);
+    }
+    return true;
+}
+
+bool InstanceStore::writeGpu(const std::uint64_t offset, const void* data,
+                             const std::uint64_t size) {
+    if (!m_initialized) {
+        return false;
+    }
+    if ((m_bufferFlags & BGFX_BUFFER_COMPUTE_WRITE) != 0) {
         return false;
     }
     if (size == 0) {
@@ -243,7 +322,6 @@ bool InstanceStore::write(const std::uint64_t offset, const void* data, const st
         return false;
     }
 
-    ensureShadow(offset + size);
     if (m_resources != nullptr) {
         if (!m_buffer.valid() ||
             !m_resources->updateBuffer(m_buffer, data, static_cast<std::uint32_t>(size),
@@ -251,8 +329,6 @@ bool InstanceStore::write(const std::uint64_t offset, const void* data, const st
             return false;
         }
     }
-
-    std::memcpy(m_shadow.data() + static_cast<std::size_t>(offset), data, static_cast<std::size_t>(size));
     return true;
 }
 

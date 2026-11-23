@@ -11,14 +11,16 @@
 // texel3: shadowIndex, cosInnerAngle, contactShadowMask, flags
 // texel4: shadowTint.rgb, shadowDimmer
 // texel5: shadowFadeDistance, penumbraTint, iesCut, areaShadowCone
-// texel6: lightLayerMask, category, featureFlags, unused
+// texel6: lightLayerMask, category, featureFlags, occlusionMaskChannel+1 (0=none)
 // texel7: cookieMode, cookieType, cookieAtlasTileIndex+1, areaShape | hasIes<<3
 // texel8: right.xyz, halfWidth
 // texel9: up.xyz, halfHeight
 // texel10: cookieScale.xy, cookieOffset.xy
 // texel11: cookieAtlasScale.xy, cookieAtlasOffset.zw
 SAMPLER2D(s_lightData, 5);
+#ifndef HBG_INSTANCE_PROPERTY_TEXTURE
 SAMPLER2D(s_cookieAtlas, 15);
+#endif
 #ifdef HBG_LIGHT_LIST_BUFFER
 #if BGFX_SHADER_LANGUAGE_GLSL
 layout(std430, binding = 7) readonly buffer HbgLightListBuffer
@@ -259,6 +261,9 @@ vec4 hbgLightCookieAtlasTransform(int lightIndex)
 float hbgSampleLightCookieScaledLod(int lightIndex, vec2 uv, int mode, vec2 scale, vec2 offset,
                                    float lod)
 {
+#ifdef HBG_INSTANCE_PROPERTY_TEXTURE
+    return 1.0;
+#else
     if (mode == HBG_LIGHT_COOKIE_MODE_NONE)
     {
         return 1.0;
@@ -300,6 +305,7 @@ float hbgSampleLightCookieScaledLod(int lightIndex, vec2 uv, int mode, vec2 scal
                              atlasTransform.xy +
                          atlasTransform.zw;
     return texture2DLod(s_cookieAtlas, atlasUV, clampedLod).x;
+#endif
 }
 
 float hbgSampleLightCookieScaled(int lightIndex, vec2 uv, int mode, vec2 scale, vec2 offset)

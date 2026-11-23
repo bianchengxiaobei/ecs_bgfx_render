@@ -175,9 +175,14 @@ void LightBuilder::build(const RenderScene& scene, const Vec3& cameraPosition, c
             Vec4(shadow.fadeDistance, shadow.penumbraTint ? 1.0f : 0.0f, light.iesCut,
                  area ? light.areaShadowCone : 0.0f);
         const uint32_t featureFlags = lightFeatures(light);
+        const int32_t occlusionMaskChannel =
+            light.occlusionMaskChannel >= 0 && light.occlusionMaskChannel <= 3
+                ? light.occlusionMaskChannel + 1
+                : 0;
         m_data->texels[base + 6] = Vec4(static_cast<float>(supportLightLayers ? light.lightLayerMask : kRenderingLayersMask),
                                        static_cast<float>(lightCategory(light)),
-                                       static_cast<float>(featureFlags), 0.0f);
+                                       static_cast<float>(featureFlags),
+                                       static_cast<float>(occlusionMaskChannel));
         const uint32_t cookieShapeFlags =
             static_cast<uint32_t>(light.areaShape) | (light.hasIes ? (1u << 3) : 0u);
         m_data->texels[base + 7] =

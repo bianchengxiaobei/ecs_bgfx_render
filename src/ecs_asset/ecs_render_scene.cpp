@@ -40,6 +40,7 @@ bool EcsRenderSceneBridge::init(const AssetRegistry& assets, const render::Rende
     if (templateScene != nullptr) {
         m_scene.cameras = templateScene->cameras;
         m_scene.lights = templateScene->lights;
+        m_scene.lightmaps = templateScene->lightmaps;
     }
 
     return true;
@@ -153,6 +154,10 @@ bool EcsRenderSceneBridge::sync(const AssetRegistry& assets,
         object.motionMode = static_cast<render::MotionVectorGenerationMode>(filter.motionMode);
         object.receiveShadows = filter.receiveShadows;
         object.staticShadowCaster = filter.staticShadowCaster;
+        const std::uint32_t skinHandle = renderWorld.skinHandles()[slot];
+        if (skinHandle != UINT32_MAX && skinHandle < assets.skinCount()) {
+            object.skin = assets.skin(SkinHandle{skinHandle});
+        }
         m_scene.objects.push_back(std::move(object));
     }
 

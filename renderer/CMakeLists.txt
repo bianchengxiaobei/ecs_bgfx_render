@@ -50,9 +50,12 @@ endif()
 include(cmake/Dependencies.cmake)
 
 file(GLOB HBG_IDL_INPUTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/config/uniforms/*.idl)
+set(HBG_INSTANCE_IDL_INPUT ${CMAKE_CURRENT_SOURCE_DIR}/config/instance_properties.idl)
 set(HBG_IDL_OUTPUTS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/generated/uniforms.h
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/include/generated/uniforms.sc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ecs_render/generated/instance_properties.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/include/generated/instance_properties.sc
 )
 
 if(HBG_IDL_PYTHON_AVAILABLE)
@@ -62,6 +65,7 @@ if(HBG_IDL_PYTHON_AVAILABLE)
                 ${CMAKE_CURRENT_SOURCE_DIR}/tools/idl_gen.py
                 --root ${CMAKE_CURRENT_SOURCE_DIR}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/idl_gen.py ${HBG_IDL_INPUTS}
+                ${HBG_INSTANCE_IDL_INPUT}
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         COMMENT "Generating uniform declarations from IDL"
         VERBATIM
@@ -174,6 +178,7 @@ add_library(hbg_app STATIC
     src/render/culling/frustum.cpp
     src/render/culling/sort_key.cpp
     src/render/debug/debug_display.cpp
+    src/render/deformation/deformation_buffers.cpp
     src/render/graph/render_graph.cpp
     src/render/lighting/cookie_atlas.cpp
     src/render/lighting/light_builder.cpp

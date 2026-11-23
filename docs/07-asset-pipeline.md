@@ -69,6 +69,8 @@ struct ImportedScene {
         "filter": { "layer": 0, "shadowCasting": "on", "motion": "camera" },
         "lodGroup": "rock_lod",
         "static": true,
+        "lightmap": { "index": 0, "st": [1, 1, 0, 0] },
+        "probe": { "mode": "blend" },
         "properties": {
           "_BaseColor": { "file": "rocks.colors.bin", "stride": 16 }
         }
@@ -83,8 +85,19 @@ struct ImportedScene {
       ] }
     ],
     "skins": [],
-    "lightmaps": [],
-    "probes": []
+    "lightmaps": [
+      { "name": "lm0", "file": "lightmaps/lm0.png" }
+    ],
+    "probes": {
+      "positions": [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+      "sh": [
+        [[1, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0]],
+        [[0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0]],
+        [[0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0, 0]],
+        [[1, 1, 1, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0]]
+      ],
+      "tetrahedra": [[0, 1, 2, 3]]
+    }
   }
 }
 ```
@@ -94,9 +107,12 @@ struct ImportedScene {
 - `mesh`/`material` 引用 glTF 中的名字或 sidecar 定义的名称。
 - `transforms` 指向二进制文件，格式见 §3.3。
 - `properties` 指向按实例排列的属性二进制（可选）；第一年至少支持 `_BaseColor`/`_EmissiveColor`。
-- `static` 决定 `StaticTag`/是否每帧更新。
+- `static` 决定 `StaticTag`/是否每帧更新；静态 instance group 的 filter motion 在导入时强制为 `Camera`（即使 JSON 写 `object`），对齐 EG `MeshRendererBakingUtility.cs` 的静态处理。`SceneImportOptions::freezeStaticScene` 或导入后调用 `freezeStaticRenderScene`/`freezeStaticLODObjects` 可进一步冻结 bounds/LOD/MV。
 - `lodGroup` 引用 sidecar 的 LOD 组；每个实例共享同一 LOD 组。
 - `filter` 映射到 `RenderFilterSettings`。
+- `lightmap.index` / `lightmap.st` 映射到 `BuiltinMaterialPropertyUnity_LightmapIndex/ST`；索引越界或 `ecs.lightmaps` 为空时报错。当前只加载 color slices，所有 slice 必须同尺寸/同格式（RGBA8 或 RGBA32F）。
+- `probe` 支持 `"ambient"`、`"custom"`、`"blend"`、`"off"`，也可写成 `{ "mode": "...", "sh": ... }`。`custom` 必须带 `sh`；`blend` 在导入时按实体位置从 `ecs.probes` 做四面体插值（无 `tetrahedra` 时退化为最近探针）；`ambient` 不写 SH 组件，继续使用全局 ambient。
+- `probes.sh` 的每个元素接受 **7/8 个 packed vec4**（`SHAr..SHC`，可选 `ProbesOcclusion`），或 **3×9 Unity `SphericalHarmonicsL2` 系数**（按 `SHCoefficients(SphericalHarmonicsL2)` 规则打包）。`tetrahedra` 可选，索引按 `positions` 顺序。
 - 允许 `count` 与 `transforms` 文件长度校验；不匹配直接报错。
 
 ### 3.3 `.ecsinst` 二进制格式
@@ -189,9 +205,11 @@ struct AssetRegistry {
 
 ### 4.4 Lightmap/Probe 导入
 
-- sidecar `lightmaps`：color/direction/shadowmask 贴图路径 + 每实例 ST/index。
-- sidecar `probes`：探针位置 + SH 系数（或探针网格数据）。
-- 参考：`$EG/Unity.Entities.Graphics/LightMaps.cs`、`RenderMeshBakingContext.cs:13-270`、`Probes/LightProbeUpdateSystem.cs`。
+- sidecar `lightmaps[]`：支持 `name/file` 以及可选 `direction`/`shadowMask` 文件；同一 sidecar 内所有条目必须同时提供或同时省略 aux 文件。`LightmapSet` 保存 color/direction/shadowMask 三组 slice，渲染器按 color、direction、shadowMask 顺序打包为单个 Texture2DArray（stride 1/2/3，`u_pass_lightmapParams` 记录 stride 与存在位）。color/direction/shadowMask 参与 forward lit；shadowMask 通过每盏 mixed light 的 `occlusionMaskChannel` 在 shader 中选择，支持 HDRP ShadowMask 模式（动态阴影取 `min`），Distance ShadowMask 未实现。
+- sidecar `probes`：当前支持自定义探针位置 + packed/raw SH + 可选 `tetrahedra`；导入时 `blend` 用四面体或最近探针，运行时 `updateBlendProbeEntities` 可在实体移动后重算。
+- `custom`/`blend` 写入 `BuiltinMaterialPropertyUnity_SHCoefficients`，由 `instanceGroups[].probe` 生成 `CustomProbeTag`/`BlendProbeTag`；`ambient` 只加 `AmbientProbeTag`，使用全局 ambient。调用 `importInstanceGroup` 时需把 `sidecar.probes` 指针作为最后一个参数传入，否则 `blend` 只加 tag、回退全局 ambient。
+- `ecs_asset::importEcsSidecar` 提供文件级入口：解析 sidecar、以 sidecar 目录为 base 加载 `lightmaps`、把每个 group 的相对 `transforms` 路径解析为 `.ecsinst`，再调用 `importInstanceGroup` 并传入 `probes`；`EcsSidecarImportStats` 返回 group/实体/color/direction/shadowMask 层/探针数量。
+- 参考：`$EG/Unity.Entities.Graphics/LightMaps.cs`、`RenderMeshBakingContext.cs:13-270`、`Probes/LightProbeUpdateSystem.cs`、`Probes/ManageSHPropertiesSystem.cs`。
 
 ## 5. 运行时实体创建 API
 

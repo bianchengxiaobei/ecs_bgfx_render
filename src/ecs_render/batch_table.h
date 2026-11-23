@@ -16,6 +16,8 @@ namespace hbg::ecs_render {
 struct BatchGpuAllocation {
     GpuAllocation allocation;
     std::uint32_t stride = 0;
+    std::uint64_t propertyOffset = 0;
+    std::uint64_t propertyBytes = 0;
 
     bool valid() const noexcept { return !allocation.empty() && stride != 0; }
 };
@@ -60,6 +62,13 @@ struct RenderBatch {
     Bounds bounds;
     GpuAllocation gpuAllocation;
     std::uint32_t gpuStride = 0;
+    std::uint32_t instancePropertyMask = 0;
+    bool instancePropertyTexture = false;
+    std::uint16_t instancePropertyTextureWidth = 0;
+    std::uint16_t instancePropertyTextureHeight = 0;
+    std::uint16_t instancePropertyTextureTexels = 0;
+    std::uint64_t propertyOffset = 0;
+    std::uint64_t propertyBytes = 0;
     std::vector<std::uint32_t> freeSlots;
     std::vector<std::uint8_t> used;
     bool alive = true;

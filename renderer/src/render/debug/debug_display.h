@@ -14,6 +14,7 @@ enum class DebugDisplayMode : uint8_t {
     MotionVectors,
     Depth,
     DepthPyramid,
+    HiZ,
     LightCluster,
     ShadowAtlasDirectional,
     ShadowAtlasPunctual,
@@ -47,6 +48,7 @@ struct DebugDisplaySettings {
     bool shadows = true;
     bool wireframe = false;
     bool gpuLightList = true;
+    bool hiZOcclusion = false;
     bool freezeTime = false;
     bool showPanel = true;
     float renderScale = 1.0f;

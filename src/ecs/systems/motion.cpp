@@ -18,7 +18,8 @@ bool isZeroMatrix(const Mat4& matrix) {
 
 void initializeMatrixPrevious(entt::registry& registry) {
     auto view = registry.view<LocalToWorld, BuiltinMaterialPropertyUnity_MatrixPreviousM>(
-        entt::exclude<DontUpdateBuiltinMaterialPropertyUnity_MatrixPreviousMTag>);
+        entt::exclude<DontUpdateBuiltinMaterialPropertyUnity_MatrixPreviousMTag,
+                      FrozenRenderSceneTag>);
     view.each([](const entt::entity, const LocalToWorld& localToWorld,
                  BuiltinMaterialPropertyUnity_MatrixPreviousM& previous) {
         if (isZeroMatrix(previous.value)) {
@@ -29,7 +30,8 @@ void initializeMatrixPrevious(entt::registry& registry) {
 
 void updateMatrixPrevious(entt::registry& registry) {
     auto view = registry.view<LocalToWorld, BuiltinMaterialPropertyUnity_MatrixPreviousM>(
-        entt::exclude<DontUpdateBuiltinMaterialPropertyUnity_MatrixPreviousMTag>);
+        entt::exclude<DontUpdateBuiltinMaterialPropertyUnity_MatrixPreviousMTag,
+                      FrozenRenderSceneTag>);
     view.each([](const entt::entity, const LocalToWorld& localToWorld,
                  BuiltinMaterialPropertyUnity_MatrixPreviousM& previous) {
         previous.value = localToWorld.value;

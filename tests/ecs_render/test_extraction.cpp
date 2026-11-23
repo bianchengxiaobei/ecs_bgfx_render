@@ -46,6 +46,53 @@ TEST_CASE("extractAll copies render data into RenderWorld") {
     CHECK((renderWorld.flags()[slot] & static_cast<std::uint32_t>(RenderEntityFlag::Motion)) == 0);
 }
 
+TEST_CASE("extractAll copies blend shape weights") {
+    World world;
+    RenderWorld renderWorld;
+
+    const entt::entity entity = world.create();
+    world.registry().emplace<LocalToWorld>(entity);
+    world.registry().emplace<MaterialMeshInfo>(entity, MaterialMeshInfo::fromArrayIndices(0, 0));
+    BlendShapeWeights weights;
+    weights.count = 2;
+    weights.values[0] = 0.25f;
+    weights.values[1] = 0.75f;
+    world.registry().emplace<BlendShapeWeights>(entity, weights);
+
+    extractAll(world.registry(), renderWorld);
+    const std::uint32_t slot = renderWorld.find(entity);
+    REQUIRE(slot != RenderWorld::kInvalidSlot);
+    CHECK(renderWorld.blendShapeWeights()[slot].count == 2);
+    CHECK(renderWorld.blendShapeWeights()[slot].values[0] == doctest::Approx(0.25f));
+    CHECK(renderWorld.blendShapeWeights()[slot].values[1] == doctest::Approx(0.75f));
+
+    world.destroy(entity);
+    extractAll(world.registry(), renderWorld);
+    CHECK(renderWorld.liveCount() == 0);
+}
+
+TEST_CASE("extractAll reports frozen static entities without motion") {
+    World world;
+    RenderWorld renderWorld;
+
+    const entt::entity entity = world.create();
+    world.registry().emplace<LocalToWorld>(entity);
+    world.registry().emplace<MaterialMeshInfo>(entity, MaterialMeshInfo::fromArrayIndices(0, 0));
+    RenderFilterSettings filter;
+    filter.motionMode = MotionVectorGenerationMode::Object;
+    world.registry().emplace<RenderFilterSettings>(entity, filter);
+    world.registry().emplace<StaticTag>(entity);
+    world.registry().emplace<FrozenRenderSceneTag>(entity);
+
+    extractAll(world.registry(), renderWorld);
+    const std::uint32_t slot = renderWorld.find(entity);
+    REQUIRE(slot != RenderWorld::kInvalidSlot);
+    const std::uint32_t flags = renderWorld.flags()[slot];
+    CHECK((flags & static_cast<std::uint32_t>(RenderEntityFlag::Static)) != 0);
+    CHECK((flags & static_cast<std::uint32_t>(RenderEntityFlag::Frozen)) != 0);
+    CHECK((flags & static_cast<std::uint32_t>(RenderEntityFlag::Motion)) == 0);
+}
+
 TEST_CASE("extractAll removes stale slots") {
     World world;
     RenderWorld renderWorld;

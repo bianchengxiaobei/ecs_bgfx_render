@@ -137,6 +137,9 @@ private:
     void onFilterUpdated(entt::registry& registry, entt::entity entity);
     void markEntity(entt::entity entity, DirtyFlags flags);
 
+    template <typename T>
+    void connectMaterialProperty();
+
     entt::registry* m_registry = nullptr;
     const RenderWorld* m_renderWorld = nullptr;
     DirtyTracker* m_tracker = nullptr;

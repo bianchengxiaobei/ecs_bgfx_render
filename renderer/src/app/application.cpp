@@ -83,6 +83,7 @@ int Application::run(const AppOptions& options) {
         settings.lightClusterSlice = options.debugLightClusterSlice;
         settings.wireframe = options.debugWireframe;
         settings.shadows = !options.disableShadows;
+        settings.hiZOcclusion = options.hiZ || options.debugDisplayMode == render::DebugDisplayMode::HiZ;
         settings.gpuLightList = m_pipelineSettings.supportGpuLightList;
         settings.renderScale = options.renderScale;
         settings.postProcess = m_postProcessProfile.settings;
@@ -91,6 +92,8 @@ int Application::run(const AppOptions& options) {
         m_forwardRenderer.setDebugLightClusterSlice(options.debugLightClusterSlice);
         m_forwardRenderer.setWireframe(options.debugWireframe);
         m_forwardRenderer.setShadowsEnabled(!options.disableShadows);
+        m_forwardRenderer.setEcsOcclusionEnabled(options.hiZ ||
+                                                 options.debugDisplayMode == render::DebugDisplayMode::HiZ);
     }
 
     if (m_forwardRenderer.valid()) {
@@ -410,6 +413,11 @@ void Application::frame(const WindowInput& input, double deltaSeconds, bool fina
             diagnostics.clusterStatsClusters, diagnostics.clusterStatsActiveClusters,
             diagnostics.clusterStatsOverflowClusters, diagnostics.clusterStatsOverflowLights,
             diagnostics.clusterStatsMaxOverflow, diagnostics.clusterStatsMaxLights);
+        m_debugUi.setHiZStatus(
+            m_forwardRenderer.ecsOcclusionEnabled(), diagnostics.ecsOcclusionActive,
+            diagnostics.ecsOcclusionReadbackPending, diagnostics.ecsOcclusionWidth,
+            diagnostics.ecsOcclusionHeight, diagnostics.ecsOcclusionTested,
+            diagnostics.ecsOcclusionOccluded);
         m_debugUi.beginFrame(input, width, height, deltaSeconds);
         if (m_debugUi.consumeClusterStatsReadbackRequest() && m_forwardRenderer.valid()) {
             m_forwardRenderer.requestClusterStatsReadback();
@@ -421,6 +429,11 @@ void Application::frame(const WindowInput& input, double deltaSeconds, bool fina
         }
         m_forwardRenderer.setShadowsEnabled(settings.shadows);
         m_forwardRenderer.setWireframe(settings.wireframe);
+        const bool hiZRequested =
+            settings.hiZOcclusion || settings.fullscreen == render::DebugDisplayMode::HiZ;
+        if (hiZRequested != m_forwardRenderer.ecsOcclusionEnabled()) {
+            m_forwardRenderer.setEcsOcclusionEnabled(hiZRequested);
+        }
         m_forwardRenderer.setRenderScale(settings.renderScale);
         m_forwardRenderer.setDebugDisplayMode(settings.fullscreen);
         m_forwardRenderer.setDebugLightClusterSlice(settings.lightClusterSlice);

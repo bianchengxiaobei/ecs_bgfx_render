@@ -351,6 +351,9 @@ TEST_CASE("parseCommandLine parses M1.10 debug views") {
 
     CHECK(parse("--debug-view=depth").options.debugDisplayMode == render::DebugDisplayMode::Depth);
     CHECK(parse("--debug-view=depth-pyramid").options.debugDisplayMode == render::DebugDisplayMode::DepthPyramid);
+    CHECK(parse("--debug-view=hi-z").options.debugDisplayMode == render::DebugDisplayMode::HiZ);
+    CHECK(parse("--debug-view=hiz").options.debugDisplayMode == render::DebugDisplayMode::HiZ);
+    CHECK(parse("--hi-z").options.hiZ);
     CHECK(parse("--debug-view=cluster").options.debugDisplayMode == render::DebugDisplayMode::LightCluster);
     CHECK(parse("--debug-view=directional-shadow-atlas").options.debugDisplayMode ==
           render::DebugDisplayMode::ShadowAtlasDirectional);

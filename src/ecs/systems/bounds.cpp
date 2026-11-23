@@ -6,7 +6,8 @@
 namespace hbg::ecs {
 
 void updateWorldRenderBounds(entt::registry& registry) {
-    auto view = registry.view<LocalToWorld, RenderBounds>();
+    auto view = registry.view<LocalToWorld, RenderBounds>(
+        entt::exclude<DontUpdateWorldRenderBoundsTag, FrozenRenderSceneTag>);
     view.each([&registry](const entt::entity entity, const LocalToWorld& localToWorld, const RenderBounds& bounds) {
         WorldRenderBounds& worldBounds = registry.get_or_emplace<WorldRenderBounds>(entity);
         worldBounds.value = transformBounds(localToWorld.value, bounds.value);

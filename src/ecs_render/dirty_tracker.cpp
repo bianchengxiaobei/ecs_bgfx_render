@@ -223,6 +223,16 @@ void DirtyTracker::buildRangesFor(const std::span<const std::uint32_t> sorted,
     }
 }
 
+template <typename T>
+void DirtyObserver::connectMaterialProperty() {
+    m_connections.push_back(m_registry->on_update<T>()
+                                .connect<&DirtyObserver::onPropertyUpdated>(*this));
+    m_connections.push_back(m_registry->on_construct<T>()
+                                .connect<&DirtyObserver::onFilterUpdated>(*this));
+    m_connections.push_back(m_registry->on_destroy<T>()
+                                .connect<&DirtyObserver::onFilterUpdated>(*this));
+}
+
 DirtyObserver::DirtyObserver(entt::registry& registry, const RenderWorld& renderWorld,
                              DirtyTracker& tracker)
     : m_registry(&registry), m_renderWorld(&renderWorld), m_tracker(&tracker) {
@@ -249,6 +259,8 @@ DirtyObserver::DirtyObserver(entt::registry& registry, const RenderWorld& render
                                 .connect<&DirtyObserver::onPropertyUpdated>(*this));
     m_connections.push_back(registry.on_update<ecs::MeshLODComponent>()
                                 .connect<&DirtyObserver::onPropertyUpdated>(*this));
+    m_connections.push_back(registry.on_destroy<ecs::MeshLODComponent>()
+                                .connect<&DirtyObserver::onPropertyUpdated>(*this));
 
     m_connections.push_back(registry.on_construct<ecs::RenderFilterSettings>()
                                 .connect<&DirtyObserver::onFilterUpdated>(*this));
@@ -260,6 +272,19 @@ DirtyObserver::DirtyObserver(entt::registry& registry, const RenderWorld& render
                                 .connect<&DirtyObserver::onBoundsUpdated>(*this));
     m_connections.push_back(registry.on_construct<ecs::RenderBounds>()
                                 .connect<&DirtyObserver::onBoundsUpdated>(*this));
+    m_connections.push_back(registry.on_update<ecs::BlendShapeWeights>()
+                                .connect<&DirtyObserver::onPropertyUpdated>(*this));
+    m_connections.push_back(registry.on_construct<ecs::BlendShapeWeights>()
+                                .connect<&DirtyObserver::onPropertyUpdated>(*this));
+    m_connections.push_back(registry.on_destroy<ecs::BlendShapeWeights>()
+                                .connect<&DirtyObserver::onPropertyUpdated>(*this));
+
+    connectMaterialProperty<ecs::HDRPMaterialPropertyBaseColor>();
+    connectMaterialProperty<ecs::HDRPMaterialPropertyEmissiveColor>();
+    connectMaterialProperty<ecs::HDRPMaterialPropertyAlphaCutoff>();
+    connectMaterialProperty<ecs::HDRPMaterialPropertyMetallic>();
+    connectMaterialProperty<ecs::HDRPMaterialPropertySmoothness>();
+    connectMaterialProperty<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>();
 }
 
 void DirtyObserver::onRenderableConstructed(entt::registry& registry, const entt::entity entity) {

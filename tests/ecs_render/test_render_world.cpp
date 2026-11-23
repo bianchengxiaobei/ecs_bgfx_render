@@ -61,11 +61,21 @@ TEST_CASE("RenderWorld stores and clears batch mappings") {
     CHECK(renderWorld.slotInBatch(slotA) == 7);
     CHECK(renderWorld.slotToBatch()[slotB] == 4);
     CHECK(renderWorld.slotInBatch()[slotB] == 2);
+    REQUIRE(renderWorld.slotsForBatch(3).size() == 1);
+    CHECK(renderWorld.slotsForBatch(3)[0] == slotA);
+    REQUIRE(renderWorld.slotsForBatch(4).size() == 1);
+    CHECK(renderWorld.slotsForBatch(4)[0] == slotB);
+
+    REQUIRE(renderWorld.setBatch(slotA, 4, 9));
+    CHECK(renderWorld.slotsForBatch(3).empty());
+    REQUIRE(renderWorld.slotsForBatch(4).size() == 2);
 
     renderWorld.clearBatch(slotA);
     CHECK(renderWorld.batchId(slotA) == kInvalidBatch);
     CHECK(renderWorld.slotInBatch(slotA) == kInvalidBatchSlot);
     CHECK(renderWorld.batchId(slotB) == 4);
+    REQUIRE(renderWorld.slotsForBatch(4).size() == 1);
+    CHECK(renderWorld.slotsForBatch(4)[0] == slotB);
 
     CHECK(renderWorld.remove(b));
     REQUIRE(renderWorld.retiredBatchSlots().size() == 1);
@@ -73,6 +83,7 @@ TEST_CASE("RenderWorld stores and clears batch mappings") {
     CHECK(renderWorld.retiredBatchSlots()[0].slot == 2);
     CHECK(renderWorld.retiredBatchSlots()[0].renderSlot == slotB);
     CHECK(renderWorld.batchId(slotB) == kInvalidBatch);
+    CHECK(renderWorld.slotsForBatch(4).empty());
 
     CHECK(renderWorld.add(b) == slotB);
     CHECK(renderWorld.batchId(slotB) == kInvalidBatch);

@@ -101,13 +101,14 @@ struct PassUniforms {
     Vec4 lightListParams2;
     Vec4 lightScreenSize;
     Vec4 cookieAtlasParams;
+    Vec4 lightmapParams;
 };
 
 class PassUniformBinder {
   public:
     static constexpr std::string_view kPrefix = "u_pass_";
 
-    inline static const std::array<UniformDesc, 12> kDescriptors = {
+    inline static const std::array<UniformDesc, 13> kDescriptors = {
         UniformDesc{"u_pass_shadowMatrix", UniformType::Mat4, 1},
         UniformDesc{"u_pass_shadowViewProj", UniformType::Mat4, 1},
         UniformDesc{"u_pass_shadowParams", UniformType::Vec4, 1},
@@ -120,6 +121,7 @@ class PassUniformBinder {
         UniformDesc{"u_pass_lightListParams2", UniformType::Vec4, 1},
         UniformDesc{"u_pass_lightScreenSize", UniformType::Vec4, 1},
         UniformDesc{"u_pass_cookieAtlasParams", UniformType::Vec4, 1},
+        UniformDesc{"u_pass_lightmapParams", UniformType::Vec4, 1},
     };
 
     bool init(ResourceManager& resources) { return m_block.init(resources, kDescriptors, kPrefix); }
@@ -140,6 +142,7 @@ class PassUniformBinder {
         m_block.set(9, uniforms.lightListParams2);
         m_block.set(10, uniforms.lightScreenSize);
         m_block.set(11, uniforms.cookieAtlasParams);
+        m_block.set(12, uniforms.lightmapParams);
     }
 
   private:

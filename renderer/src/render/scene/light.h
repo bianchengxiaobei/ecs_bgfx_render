@@ -50,6 +50,10 @@ struct Light {
     bool castShadows = false;
     bool shadowConfigured = false;
     uint16_t lightLayerMask = 0xffffu;
+    // Baked shadow-mask channel in [0, 3]; -1 means the light is not baked
+    // into a shadow mask. Matches Unity's visibleLightBakingOutput
+    // occlusionMaskChannel.
+    int32_t occlusionMaskChannel = -1;
     LightCookieMode cookieMode = LightCookieMode::None;
     LightCookieType cookieType = LightCookieType::None;
     Vec2 cookieScale{1.0f, 1.0f};

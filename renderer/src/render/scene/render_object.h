@@ -1,5 +1,6 @@
 #pragma once
 
+#include "asset/skin.h"
 #include "core/bounds.h"
 #include "core/math.h"
 
@@ -35,6 +36,7 @@ struct RenderObject {
     MotionVectorGenerationMode motionMode = MotionVectorGenerationMode::Object;
     bool receiveShadows = true;
     bool staticShadowCaster = false;
+    asset::Skin skin;
 };
 
 } // namespace hbg::render

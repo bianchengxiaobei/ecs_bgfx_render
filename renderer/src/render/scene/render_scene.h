@@ -1,5 +1,6 @@
 #pragma once
 
+#include "asset/lightmap.h"
 #include "asset/material.h"
 #include "asset/mesh.h"
 #include "asset/texture_loader.h"
@@ -42,6 +43,7 @@ struct RenderScene {
     std::vector<Decal> decals;
     std::vector<ReflectionProbe> probes;
     std::vector<Camera> cameras;
+    asset::LightmapSet lightmaps;
     Bounds bounds;
 
     void recomputeBounds();

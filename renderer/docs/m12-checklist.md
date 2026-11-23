@@ -1,7 +1,7 @@
 # hdrp-bgfx M12 边界台账与偿还计划
 
 > 工程根：`E:\Learn\hdrp-bgfx`。
-> 状态：**M12.0 边界台账首版完成**（2026-11-17）；M12.0 的构建/CI/基线收口仍在进行。
+> 状态：**M12.0 边界台账首版完成**（2026-11-17）；2026-11-22 manifest 798/798、CI 已接入 `shader_build.py --check`；全量 clean O3 仍为 opt-in。
 > 前置：M0–M11 主体已完成；M11.5 核心矩阵已跑通，M11.0 全量 clean O3 / fixtures / perf baseline 仍在收口。
 > 原则：先读 HDRP / Core / bgfx 源码再实现；文档只做索引，冲突时以源码为准；不把平台不可行项写成 TODO；每个边界必须有 ID、关闭条件、验证矩阵和目标里程碑。
 
@@ -54,7 +54,7 @@ M12.0 的目标是把 M3–M11 的剩余边界收敛成一份**可执行的台�
 
 ### 2.2 未收口
 
-- **M11.0 全量 clean O3**：M12.1 已完成增量重建：518 variants/0 failed/0 zero-byte；forward 单变体约 **600–1000 秒**，全量仍不适合在 600 秒 shell timeout 内一次跑完，必须分批/增量。非 forward 旧二进制通过时间戳缓存复用，未做 clean 全量重编。
+- **M11.0 全量 clean O3**：M12.1 已完成增量重建：518 variants/0 failed/0 zero-byte；forward 单变体约 **600–1000 秒**，全量仍不适合在 600 秒 shell timeout 内一次跑完，必须分批/增量。2026-11-22 当前 manifest 已扩到 **798/798**（补齐 forward/buffer 与 debug 变体），`shader_build.py --check` 为 0 missing；非 forward 旧二进制通过时间戳缓存复用，仍未做 clean 全量重编。
 - **M11.0 fixtures/perf baseline**：尚未有仓库内脚本；M10 area 36、area16 flags、M9 64/transparent、M8.7 base32 仍靠手工命令。
 - **1080p 性能复测存在波动**：D3D11 deferred cap64 中位数 **59.6 fps**（59.6/62.3/57.9），擦线；Vulkan forward/deferred **51.3/50.8 fps**，明显低于 M11.4 记录的 64.6/63.2，需要排除后台负载、未提交 M11.1c cookie/probe 改动和驱动状态。
 - **未提交改动**：工作区包含 M11.1c cookie atlas / probe array / area context 等改动；在 M11.0 验证通过前不应作为 M12 基线。
@@ -334,7 +334,7 @@ M12 的第一个任务不是新功能，而是 **M12.0：把构建、fixtures、
 
 ## 9. 下一步
 
-1. **M12.0**：完成 A10（构建/CI/基线）+ 第 7 节文档回填；冻结 C 类。
+1. **M12.0**：manifest 798/798 与 CI `--check` 已完成；剩余 A10 的 clean 全量 O3 与 1080p perf 中位数复核，作为 opt-in 收口。
 2. **M12.1**：SSAO + SSR + SSGI temporal 与 raw/history debug 已完成；下一步补显式 resize 与 M11.5 1080p full-post 门禁。
 3. 每个 M12.x 完成后，更新本台账状态列，不把新模块写回旧 checklist。
 
@@ -347,3 +347,4 @@ M12 的第一个任务不是新功能，而是 **M12.0：把构建、fixtures、
 - 2026-11-17：M12.1 temporal SSR 落地：RGBA16F 双缓冲 history、surface motion 重投影、depth 拒绝、current-dominant 0.1、`--ssr-temporal` opt-in；D3D11/Vulkan 静态/orbit/TAA/0.5 scale 0 diff；全量 O3 514/0 zero-byte；详见 `docs/m12.1-checklist.md`。
 - 2026-11-17：M12.1 temporal SSGI 落地：RGBA16F RGB+sample-count history、R32F depth、RGBA8 normal、MRT、surface motion、depth/normal 拒绝、`--ssgi-temporal` opt-in；1080p TAA+DOF+MB 双后端 >100 fps；全量 O3 516/0 zero-byte；详见 `docs/m12.1-checklist.md`。
 - 2026-11-17：M12.1 raw/history debug 落地：SSAO/SSR/SSGI 增加 `-raw` / `-history` / `-denoised`；history 显示上一帧 temporal buffer；D3D11/Vulkan 1280x720 `--no-shadows` 验证；SSGI 新增 `debug_ssgi_raw.fs.sc`；Shader 518/0 zero-byte。
+- 2026-11-22：补齐 `forward.fs.2..7`、`forward_buffer.fs.1..5` 与全部 debug DXBC/SPIR-V；manifest 798/798；新增 `shader_build.py --check` 并接入 `tools/ci_regression.ps1`；D3D11+Vulkan 全量 CI（含 1M benchmark）通过。T2 backlog 见 `docs/16-t2-backlog.md`。

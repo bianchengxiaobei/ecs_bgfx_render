@@ -86,6 +86,7 @@ ecs-graphics/
       lod.h/.cpp
       visibility.h
       culling.h/.cpp
+      culling_views.h/.cpp     # camera/cascade/punctual/probe 多 view
       sort.h/.cpp               # 基数排序
       draw_command.h/.cpp
       material_properties.h/.cpp
@@ -380,6 +381,8 @@ public:
     void cull(const RenderWorld&, const BatchTable&, std::span<CullingView>, VisibilityOutput&);
 };
 ```
+
+当前落地为 `culling_views.h/.cpp` 的 `cullViews`：主相机、shadow cascade/punctual、probe 共用同一 `RenderWorld`/`BatchTable`，每个 view 输出独立 `ViewVisibility`；`CullingPipeline` 的 LOD 状态跨 view 复用。
 
 ### 6.6 `ecs_render/draw_source.h`（与 renderer 的接口）
 

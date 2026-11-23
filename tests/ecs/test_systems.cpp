@@ -1,5 +1,6 @@
 #include "ecs/components.h"
 #include "ecs/systems/bounds.h"
+#include "ecs/systems/frozen.h"
 #include "ecs/systems/lod.h"
 #include "ecs/systems/motion.h"
 #include "ecs/world.h"
@@ -119,4 +120,128 @@ TEST_CASE("Matrix previous initializes from zero and updates from current") {
     updateMatrixPrevious(world.registry());
     CHECK(world.registry().get<BuiltinMaterialPropertyUnity_MatrixPreviousM>(entity).value.values[12] ==
           doctest::Approx(7.0f));
+}
+
+TEST_CASE("freezeStaticRenderScene marks static renderables and forces camera motion") {
+    World world;
+    const entt::entity staticEntity = world.create();
+    const entt::entity dynamicEntity = world.create();
+    const entt::entity staticWithoutMesh = world.create();
+
+    for (const entt::entity entity : {staticEntity, dynamicEntity}) {
+        world.registry().emplace<LocalToWorld>(entity);
+        world.registry().emplace<MaterialMeshInfo>(entity,
+                                                   MaterialMeshInfo::fromArrayIndices(0, 0));
+        world.registry().emplace<RenderFilterSettings>(entity);
+    }
+    world.registry().emplace<LocalToWorld>(staticWithoutMesh);
+    RenderBounds staticBounds;
+    staticBounds.value.min = Vec3(-1.0f, -1.0f, -1.0f);
+    staticBounds.value.max = Vec3(1.0f, 1.0f, 1.0f);
+    world.registry().emplace<RenderBounds>(staticEntity, staticBounds);
+    world.registry().emplace<StaticTag>(staticEntity);
+    world.registry().emplace<StaticTag>(staticWithoutMesh);
+
+    FrozenRenderSceneTag tag;
+    tag.sceneGuid.low = 42;
+    tag.sectionIndex = 3;
+    tag.hasStreamedLOD = 1;
+
+    CHECK(freezeStaticRenderScene(world.registry(), tag) == 1);
+    CHECK(world.registry().all_of<FrozenRenderSceneTag>(staticEntity));
+    CHECK(world.registry().all_of<WorldRenderBounds>(staticEntity));
+    CHECK_FALSE(world.registry().all_of<FrozenRenderSceneTag>(dynamicEntity));
+    CHECK_FALSE(world.registry().all_of<FrozenRenderSceneTag>(staticWithoutMesh));
+    CHECK(world.registry().get<FrozenRenderSceneTag>(staticEntity).sceneGuid.low == 42);
+    CHECK(world.registry().get<FrozenRenderSceneTag>(staticEntity).sectionIndex == 3);
+    CHECK(world.registry().get<FrozenRenderSceneTag>(staticEntity).hasStreamedLOD == 1);
+    CHECK(world.registry().get<RenderFilterSettings>(staticEntity).motionMode ==
+          MotionVectorGenerationMode::Camera);
+    CHECK(world.registry().get<RenderFilterSettings>(dynamicEntity).motionMode ==
+          MotionVectorGenerationMode::Object);
+    CHECK(freezeStaticRenderScene(world.registry(), tag) == 0);
+}
+
+TEST_CASE("frozen static entities skip bounds, LOD and motion updates") {
+    World world;
+    const entt::entity entity = world.create();
+
+    LocalToWorld localToWorld;
+    localToWorld.value.values[12] = 10.0f;
+    world.registry().emplace<LocalToWorld>(entity, localToWorld);
+    RenderBounds bounds;
+    bounds.value.min = Vec3(-1.0f, -1.0f, -1.0f);
+    bounds.value.max = Vec3(1.0f, 1.0f, 1.0f);
+    world.registry().emplace<RenderBounds>(entity, bounds);
+    world.registry().emplace<MaterialMeshInfo>(entity, MaterialMeshInfo::fromArrayIndices(0, 0));
+    world.registry().emplace<StaticTag>(entity);
+    updateWorldRenderBounds(world.registry());
+    const WorldRenderBounds initialBounds = world.registry().get<WorldRenderBounds>(entity);
+
+    MeshLODGroupComponent group;
+    group.lodDistances0 = Vec4(10.0f, 20.0f, 30.0f, 40.0f);
+    const entt::entity groupEntity = world.create();
+    LocalToWorld groupWorld;
+    world.registry().emplace<LocalToWorld>(groupEntity, groupWorld);
+    world.registry().emplace<MeshLODGroupComponent>(groupEntity, group);
+    world.registry().emplace<LODGroupWorldReferencePoint>(groupEntity, LODGroupWorldReferencePoint{});
+    world.registry().emplace<StaticTag>(groupEntity);
+
+    MeshLODComponent lod;
+    lod.group = groupEntity;
+    lod.lodMask = 0x02;
+    world.registry().emplace<MeshLODComponent>(entity, lod);
+    world.registry().emplace<LODRange>(entity);
+    updateLODRanges(world.registry());
+    updateLODGroupWorldReferencePoints(world.registry());
+    const LODRange initialLOD = world.registry().get<LODRange>(entity);
+    const LODGroupWorldReferencePoint initialReference =
+        world.registry().get<LODGroupWorldReferencePoint>(groupEntity);
+
+    FrozenRenderSceneTag tag;
+    world.registry().emplace<FrozenRenderSceneTag>(entity, tag);
+    world.registry().emplace<FrozenRenderSceneTag>(groupEntity, tag);
+
+    world.registry().get<LocalToWorld>(entity).value.values[12] = 20.0f;
+    updateWorldRenderBounds(world.registry());
+    const WorldRenderBounds afterMove = world.registry().get<WorldRenderBounds>(entity);
+    CHECK(afterMove.value.min.x == doctest::Approx(initialBounds.value.min.x));
+    CHECK(afterMove.value.max.x == doctest::Approx(initialBounds.value.max.x));
+
+    world.registry().get<MeshLODGroupComponent>(groupEntity).lodDistances0 =
+        Vec4(100.0f, 200.0f, 300.0f, 400.0f);
+    updateLODRanges(world.registry());
+    CHECK(world.registry().get<LODRange>(entity).minDist == doctest::Approx(initialLOD.minDist));
+    CHECK(world.registry().get<LODRange>(entity).maxDist == doctest::Approx(initialLOD.maxDist));
+
+    world.registry().get<LocalToWorld>(groupEntity).value.values[12] = 50.0f;
+    updateLODGroupWorldReferencePoints(world.registry());
+    CHECK(world.registry().get<LODGroupWorldReferencePoint>(groupEntity).value.x ==
+          doctest::Approx(initialReference.value.x));
+
+    BuiltinMaterialPropertyUnity_MatrixPreviousM previous;
+    previous.value.values[12] = 1.0f;
+    world.registry().emplace<BuiltinMaterialPropertyUnity_MatrixPreviousM>(entity, previous);
+    updateMatrixPrevious(world.registry());
+    CHECK(world.registry().get<BuiltinMaterialPropertyUnity_MatrixPreviousM>(entity)
+              .value.values[12] == doctest::Approx(1.0f));
+}
+
+TEST_CASE("freezeStaticLODObjects removes LOD data from static entities") {
+    World world;
+    const entt::entity staticEntity = world.create();
+    const entt::entity dynamicEntity = world.create();
+
+    for (const entt::entity entity : {staticEntity, dynamicEntity}) {
+        world.registry().emplace<MeshLODComponent>(entity);
+        world.registry().emplace<MeshLODGroupComponent>(entity);
+        world.registry().emplace<LODGroupWorldReferencePoint>(entity);
+    }
+    world.registry().emplace<StaticTag>(staticEntity);
+
+    CHECK(freezeStaticLODObjects(world.registry()) == 1);
+    CHECK_FALSE(world.registry().all_of<MeshLODComponent, MeshLODGroupComponent,
+                                       LODGroupWorldReferencePoint>(staticEntity));
+    CHECK(world.registry().all_of<MeshLODComponent, MeshLODGroupComponent,
+                                  LODGroupWorldReferencePoint>(dynamicEntity));
 }

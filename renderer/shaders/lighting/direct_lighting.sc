@@ -63,8 +63,9 @@ LitResult hbgEvaluateLight(SurfaceData surfaceData, vec3 viewWS, vec3 lightDirec
     return result;
 }
 
-vec3 hbgEvaluateAmbient(SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition, vec3 ambientColor,
-                        float ambientIntensity)
+vec3 hbgEvaluateAmbientSH(SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition,
+                          vec3 ambientColor, float ambientIntensity, vec3 ambientSH,
+                          bool useAmbientSH)
 {
     vec3 N = normalize(surfaceData.normalWS);
     vec3 V = normalize(viewWS);
@@ -80,7 +81,12 @@ vec3 hbgEvaluateAmbient(SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition
                   ambientColor * ambientIntensity;
 
     const bool skyIblEnabled = u_environment_skyParams.z > 0.5;
-    if (skyIblEnabled)
+    if (useAmbientSH)
+    {
+        result = surfaceData.baseColor * (1.0 - surfaceData.metallic) *
+                 surfaceData.ambientOcclusion * ambientSH;
+    }
+    else if (skyIblEnabled)
     {
         const float intensity = u_environment_skyParams.x;
         result = surfaceData.baseColor * (1.0 - surfaceData.metallic) * surfaceData.ambientOcclusion *
@@ -98,6 +104,13 @@ vec3 hbgEvaluateAmbient(SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition
         result += environmentReflection * (f0 * ab.x + ab.y) * surfaceData.ambientOcclusion;
     }
     return result;
+}
+
+vec3 hbgEvaluateAmbient(SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition, vec3 ambientColor,
+                        float ambientIntensity)
+{
+    return hbgEvaluateAmbientSH(surfaceData, viewWS, worldPosition, ambientColor,
+                                ambientIntensity, vec3(0.0, 0.0, 0.0), false);
 }
 
 #endif // HBG_DIRECT_LIGHTING_SC

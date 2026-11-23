@@ -8,17 +8,58 @@
 #include "lighting/shadows.sc"
 #include "lighting/contact_shadow.sc"
 
-vec3 hbgApplyAreaShadow(HbgLightData light, vec3 diffuse, vec3 specular, vec3 worldPosition,
-                         vec3 normalWS)
+// HDRP stores one baked occlusion channel per mixed light
+// (HDGpuLightsBuilder.Jobs.cs: lightData.shadowMaskSelector[channel] = 1).
+// We upload that channel as channel + 1 so zero-initialized texels mean "no mask".
+float hbgSampleStaticShadowMask(HbgLightData light, SurfaceData surfaceData, vec3 lightDirectionWS,
+                                bool useNdotL)
 {
-    float visibility = 1.0;
-    const float shadowDimmer = hbgSaturate(light.shadowTintDimmer.w);
-    if (u_pass_lightListParams2.w > 0.5 && hbgLightCastShadow(light.shadowFlags) &&
-        light.shadowFlags.x >= 0.0 && shadowDimmer > 0.0)
+    const int encodedChannel = int(light.layerCategoryFlags.w + 0.5);
+    const int channel = encodedChannel - 1;
+    if (channel < 0 || channel > 3)
     {
-        visibility = mix(1.0,
-                         hbgSampleAreaShadow(int(light.shadowFlags.x + 0.5), worldPosition, normalWS),
-                         shadowDimmer);
+        return 1.0;
+    }
+    if (useNdotL)
+    {
+        const float NdotL = dot(normalize(surfaceData.normalWS), normalize(lightDirectionWS));
+        if (NdotL <= 0.0)
+        {
+            return 1.0;
+        }
+    }
+
+    const vec4 selector = vec4(channel == 0 ? 1.0 : 0.0, channel == 1 ? 1.0 : 0.0,
+                               channel == 2 ? 1.0 : 0.0, channel == 3 ? 1.0 : 0.0);
+    return dot(surfaceData.shadowMask, selector);
+}
+
+// HDRP ShadowMask mode: dynamic shadow is min(staticMask, dynamicShadow), then
+// blended by shadowDimmer. Distance ShadowMask mode is not implemented yet.
+float hbgCombineDynamicShadowMask(float staticVisibility, float dynamicVisibility,
+                                  float shadowDimmer, bool hasDynamicShadow)
+{
+    if (!hasDynamicShadow || shadowDimmer <= 0.0)
+    {
+        return staticVisibility;
+    }
+    return mix(staticVisibility, min(staticVisibility, dynamicVisibility), shadowDimmer);
+}
+
+vec3 hbgApplyAreaShadow(HbgLightData light, vec3 diffuse, vec3 specular, vec3 worldPosition,
+                         vec3 normalWS, float staticVisibility)
+{
+    float visibility = staticVisibility;
+    const float shadowDimmer = hbgSaturate(light.shadowTintDimmer.w);
+    const bool hasDynamicShadow = u_pass_lightListParams2.w > 0.5 &&
+                                  hbgLightCastShadow(light.shadowFlags) &&
+                                  light.shadowFlags.x >= 0.0 && shadowDimmer > 0.0;
+    if (hasDynamicShadow)
+    {
+        const float dynamicVisibility =
+            hbgSampleAreaShadow(int(light.shadowFlags.x + 0.5), worldPosition, normalWS);
+        visibility = hbgCombineDynamicShadowMask(staticVisibility, dynamicVisibility, shadowDimmer,
+                                                 true);
     }
     const vec3 shadowColor = hbgComputeShadowColor(visibility, light.shadowTintDimmer.rgb,
                                                    light.shadowFadeFlags.y);
@@ -50,6 +91,8 @@ vec3 hbgEvaluateAreaLightData(int index, HbgLightData light, SurfaceData surface
     const float rangeAttenuation = attenuation * light.colorIntensity.w;
 
     vec3 normalWS = normalize(surfaceData.normalWS);
+    const float staticVisibility =
+        hbgSampleStaticShadowMask(light, surfaceData, normalWS, false);
     const vec3 viewDirection = normalize(viewWS);
     const float ndotV = max(dot(normalWS, viewDirection), 1.0e-4);
     vec3 tangent = viewDirection - normalWS * ndotV;
@@ -90,7 +133,7 @@ vec3 hbgEvaluateAreaLightData(int index, HbgLightData light, SurfaceData surface
         const vec3 fresnel = hbgF_Schlick(f0, ndotV);
         const vec3 diffuse = diffuseColor * diffuseIrradiance * radiance;
         const vec3 specular = fresnel * specularIrradiance * radiance;
-        return hbgApplyAreaShadow(light, diffuse, specular, worldPosition, normalWS);
+        return hbgApplyAreaShadow(light, diffuse, specular, worldPosition, normalWS, staticVisibility);
     }
 
     // Disc has no real-time HDRP raster path; do not render it as a rectangle.
@@ -123,7 +166,7 @@ vec3 hbgEvaluateAreaLightData(int index, HbgLightData light, SurfaceData surface
     const vec3 fresnel = hbgF_Schlick(f0, ndotV);
     const vec3 diffuse = diffuseColor * diffuseIrradiance * radiance * HBG_INV_PI;
     const vec3 specular = fresnel * specularIrradiance * radiance;
-    return hbgApplyAreaShadow(light, diffuse, specular, worldPosition, normalWS);
+    return hbgApplyAreaShadow(light, diffuse, specular, worldPosition, normalWS, staticVisibility);
 }
 
 vec3 hbgEvaluateLightData(int index, SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition,
@@ -148,7 +191,8 @@ vec3 hbgEvaluateLightData(int index, SurfaceData surfaceData, vec3 viewWS, vec3 
     const float shadowDimmer = hbgSaturate(light.shadowTintDimmer.w);
     vec3 lightDirection;
     vec3 radiance;
-    float visibility = 1.0;
+    float dynamicVisibility = 1.0;
+    bool hasDynamicShadow = false;
 
     if (lightType == 0)
     {
@@ -165,13 +209,8 @@ vec3 hbgEvaluateLightData(int index, SurfaceData surfaceData, vec3 viewWS, vec3 
         }
         if (light.shadowFlags.x >= 0.0 && shadowDimmer > 0.0)
         {
-            visibility = mix(1.0, directionalShadowVisibility, shadowDimmer);
-        }
-        if (u_pass_shadowParams.y > 0.0)
-        {
-            const float NdotL = dot(normalize(surfaceData.normalWS), lightDirection);
-            visibility *= hbgComputeMicroShadowing(surfaceData.materialAmbientOcclusion, NdotL,
-                                                   u_pass_shadowParams.y);
+            dynamicVisibility = directionalShadowVisibility;
+            hasDynamicShadow = true;
         }
     }
     else
@@ -221,15 +260,25 @@ vec3 hbgEvaluateLightData(int index, SurfaceData surfaceData, vec3 viewWS, vec3 
         }
         if (hbgLightCastShadow(light.shadowFlags) && light.shadowFlags.x >= 0.0 && shadowDimmer > 0.0)
         {
-            visibility = mix(1.0,
-                             hbgSamplePunctualShadow(int(light.shadowFlags.x + 0.5), lightType,
-                                                     light.positionRange.xyz, light.directionCone.xyz,
-                                                     worldPosition, surfaceData.normalWS),
-                             shadowDimmer);
+            dynamicVisibility =
+                hbgSamplePunctualShadow(int(light.shadowFlags.x + 0.5), lightType,
+                                        light.positionRange.xyz, light.directionCone.xyz,
+                                        worldPosition, surfaceData.normalWS);
+            hasDynamicShadow = true;
         }
         radiance = light.colorIntensity.rgb * light.colorIntensity.w * attenuation;
     }
 
+    const float staticVisibility =
+        hbgSampleStaticShadowMask(light, surfaceData, lightDirection, true);
+    float visibility = hbgCombineDynamicShadowMask(staticVisibility, dynamicVisibility,
+                                                   shadowDimmer, hasDynamicShadow);
+    if (lightType == 0 && u_pass_shadowParams.y > 0.0)
+    {
+        const float NdotL = dot(normalize(surfaceData.normalWS), lightDirection);
+        visibility *= hbgComputeMicroShadowing(surfaceData.materialAmbientOcclusion, NdotL,
+                                               u_pass_shadowParams.y);
+    }
     visibility *= hbgContactShadowVisibility(surfaceData.contactShadowMask, surfaceData.contactShadowFade,
                                              light.shadowFlags.z);
 
@@ -239,11 +288,13 @@ vec3 hbgEvaluateLightData(int index, SurfaceData surfaceData, vec3 viewWS, vec3 
     return direct.diffuse + direct.specular;
 }
 
-vec3 hbgEvaluateLightLoop(SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition,
-                          float directionalShadowVisibility)
+vec3 hbgEvaluateLightLoopSH(SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition,
+                            float directionalShadowVisibility, vec3 ambientSH,
+                            bool useAmbientSH)
 {
-    vec3 color = hbgEvaluateAmbient(surfaceData, viewWS, worldPosition, u_pass_ambientColor.rgb,
-                                    u_pass_ambientColor.w);
+    vec3 color = hbgEvaluateAmbientSH(surfaceData, viewWS, worldPosition,
+                                      u_pass_ambientColor.rgb, u_pass_ambientColor.w,
+                                      ambientSH, useAmbientSH);
 
     const int lightCount = min(int(u_pass_lightCounts.x + 0.5), hbgLightListCapacity());
     const int directionalCount = min(int(u_pass_lightCounts.y + 0.5), lightCount);
@@ -335,6 +386,13 @@ vec3 hbgEvaluateLightLoop(SurfaceData surfaceData, vec3 viewWS, vec3 worldPositi
     }
 
     return color;
+}
+
+vec3 hbgEvaluateLightLoop(SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition,
+                          float directionalShadowVisibility)
+{
+    return hbgEvaluateLightLoopSH(surfaceData, viewWS, worldPosition,
+                                  directionalShadowVisibility, vec3(0.0, 0.0, 0.0), false);
 }
 
 #endif // HBG_LIGHT_LOOP_SC

@@ -10,6 +10,15 @@ enum class PassId : uint8_t {
     ForwardInstanced,
     ForwardUnlit,
     ForwardUnlitInstanced,
+    ForwardBaseColorInstanced,
+    ForwardUnlitBaseColorInstanced,
+    ForwardPropertyAlphaClipInstanced,
+    ForwardUnlitPropertyAlphaClipInstanced,
+    ForwardPropertyTextureInstanced,
+    ForwardUnlitPropertyTextureInstanced,
+    ForwardPropertyAlphaClipTextureInstanced,
+    ForwardUnlitPropertyAlphaClipTextureInstanced,
+    ForwardLightmapTextureInstanced,
     Tonemap,
     PostProcessExposure,
     PostProcessExposurePrepass,
@@ -39,14 +48,20 @@ enum class PassId : uint8_t {
     MotionBlur,
     Shadow,
     ShadowInstanced,
+    ShadowPropertyInstanced,
+    ShadowPropertyTextureInstanced,
     ShadowCull,
     Prepass,
     PrepassInstanced,
+    PrepassPropertyInstanced,
+    PrepassPropertyTextureInstanced,
     MotionVectors,
+    MotionVectorsCompute,
     MotionVectorsInstanced,
     CameraMotionVectors,
     DepthPyramidCopy,
     DepthPyramidDownsample,
+    DepthPyramidMaxDownsample,
     Sky,
     VolumetricFog,
     VolumetricFogComposite,
@@ -64,6 +79,10 @@ enum class PassId : uint8_t {
     Wireframe,
     GBuffer,
     GBufferInstanced,
+    GBufferPropertyInstanced,
+    GBufferPropertyAlphaClipInstanced,
+    GBufferPropertyTextureInstanced,
+    GBufferPropertyAlphaClipTextureInstanced,
     GBufferClear,
     GBufferDecals,
     Decal,
@@ -95,10 +114,19 @@ enum class PassId : uint8_t {
     LightFptlBuffer,
     LightClusterBuffer,
     LightIndirectArgs,
+    EcsIndirectArgs,
+    EcsCompactInstances,
+    EcsShadowCull,
+    EcsDeformSkin,
+    EcsDeformSkin1,
+    EcsDeformSkin2,
+    EcsDeformSkinSparse,
     DebugContactShadows,
     DebugShadowCascade,
     DebugShadowFilter,
     Ui,
+    Picking,
+    SelectionOutline,
 };
 
 enum MaterialVariant : uint32_t {
@@ -112,6 +140,21 @@ enum MaterialVariant : uint32_t {
 
 constexpr uint32_t kMaterialVariantMask =
     MaterialVariantNormalMap | MaterialVariantMaskMap | MaterialVariantAlphaClip | MaterialVariantDoubleSided;
+
+constexpr uint32_t kInstancePropertyVariantCount = 8;
+
+constexpr uint32_t instancePropertyVariant(uint64_t materialKey) {
+    const uint32_t key = static_cast<uint32_t>(materialKey);
+    return (key & (MaterialVariantNormalMap | MaterialVariantMaskMap)) |
+           ((key & MaterialVariantDoubleSided) >> 1);
+}
+
+static_assert(instancePropertyVariant(MaterialVariantNone) == 0);
+static_assert(instancePropertyVariant(MaterialVariantNormalMap) == 1);
+static_assert(instancePropertyVariant(MaterialVariantMaskMap) == 2);
+static_assert(instancePropertyVariant(MaterialVariantDoubleSided) == 4);
+static_assert(instancePropertyVariant(MaterialVariantNormalMap | MaterialVariantMaskMap |
+                                      MaterialVariantDoubleSided | MaterialVariantAlphaClip) == 7);
 
 constexpr uint64_t kLightListBufferProgramKey = 1ull << 63;
 constexpr uint64_t kLightLayersProgramKey = 1ull << 62;

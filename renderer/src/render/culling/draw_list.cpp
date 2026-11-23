@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 namespace hbg::render {
 namespace {
@@ -35,31 +36,43 @@ float itemDistance(const Vec3& cameraPosition, const Mat4& world, const Bounds& 
     return length(cameraPosition - center);
 }
 
+struct SortItem {
+    const DrawItem* item = nullptr;
+    DrawSortKey key;
+};
+
 } // namespace
 
 void DrawList::clear() {
-    m_items.clear();
+    m_ownedItems.clear();
+    m_itemPointers.clear();
     m_batches.clear();
     m_filteredCount = 0;
     m_culledCount = 0;
 }
 
-void DrawList::buildCulled(const DrawList& source, const std::array<Vec4, 6>& planes) {
-    clear();
-    m_items.reserve(source.m_items.size());
-    for (const DrawItem& item : source.m_items) {
-        if (intersectsFrustum(planes, item.worldBounds)) {
-            m_items.push_back(item);
+void DrawList::buildBatches() {
+    m_batches.reserve(m_itemPointers.size());
+    for (std::size_t index = 0; index < m_itemPointers.size(); ++index) {
+        const DrawItem& item = *m_itemPointers[index];
+        const DrawItem* previous =
+            m_batches.empty() ? nullptr : m_itemPointers[m_batches.back().firstItem];
+        const DrawItem* last = index == 0 ? nullptr : m_itemPointers[index - 1];
+        bool newBatch = m_batches.empty() || m_batches.back().stateKey != item.batchKey ||
+                        m_batches.back().filterKey != item.filterKey ||
+                        item.forceSeparateBatch ||
+                        (previous != nullptr && previous->forceSeparateBatch);
+        if (!newBatch && item.persistentInstances) {
+            const DrawItem& first = *previous;
+            newBatch = first.firstInstance + first.instanceCount != item.firstInstance;
         }
-    }
-    m_filteredCount = source.m_filteredCount;
-    m_culledCount = static_cast<uint32_t>(source.m_items.size() - m_items.size());
-
-    m_batches.reserve(m_items.size());
-    for (std::size_t index = 0; index < m_items.size(); ++index) {
-        const DrawItem& item = m_items[index];
-        if (m_batches.empty() || m_batches.back().stateKey != item.batchKey ||
-            m_batches.back().filterKey != item.filterKey) {
+        if (!newBatch && item.skin != nullptr) {
+            newBatch = last == nullptr || last->skin == nullptr || last->transparent ||
+                        item.transparent || last->meshIndex != item.meshIndex ||
+                        item.firstInstance == UINT32_MAX ||
+                        last->firstInstance + last->instanceCount != item.firstInstance;
+        }
+        if (newBatch) {
             DrawBatch batch;
             batch.firstItem = static_cast<uint32_t>(index);
             batch.itemCount = 1;
@@ -74,11 +87,25 @@ void DrawList::buildCulled(const DrawList& source, const std::array<Vec4, 6>& pl
     }
 }
 
+void DrawList::buildCulled(const DrawList& source, const std::array<Vec4, 6>& planes) {
+    clear();
+    m_itemPointers.reserve(source.m_itemPointers.size());
+    for (const DrawItem* item : source.m_itemPointers) {
+        if (intersectsFrustum(planes, item->worldBounds)) {
+            m_itemPointers.push_back(item);
+        }
+    }
+    m_filteredCount = source.m_filteredCount;
+    m_culledCount = static_cast<uint32_t>(source.m_itemPointers.size() - m_itemPointers.size());
+    buildBatches();
+}
+
 void DrawList::buildFromSource(const EcsDrawSource& source, const ViewState& viewState,
                                const DrawListDesc& desc) {
     clear();
     const auto sourceItems = source.items();
-    m_items.reserve(sourceItems.size());
+    std::vector<SortItem> sortItems;
+    sortItems.reserve(sourceItems.size());
 
     const Vec3 cameraPosition = viewState.cameraPosition();
     const std::array<Vec4, 6>& planes = viewState.constants().frustumPlanes;
@@ -98,46 +125,83 @@ void DrawList::buildFromSource(const EcsDrawSource& source, const ViewState& vie
             continue;
         }
 
+        const uint32_t sequence = static_cast<uint32_t>(sortItems.size());
+        const float distance = itemDistance(cameraPosition, sourceItem.world, sourceItem.worldBounds);
+        SortItem sortItem;
+        sortItem.item = &sourceItem;
+        sortItem.key = sourceItem.sortKey;
+        sortItem.key.distance = distance;
+        sortItem.key.quantizedDistance = quantizeDrawDistance(distance);
+        sortItem.key.stateKey = sourceItem.batchKey;
+        sortItem.key.sequence = sequence;
+        sortItems.push_back(sortItem);
+    }
+
+    std::stable_sort(sortItems.begin(), sortItems.end(), [&desc](const SortItem& lhs, const SortItem& rhs) {
+        return drawSortKeyLess(lhs.key, rhs.key, desc.sortingCriteria);
+    });
+
+    m_itemPointers.reserve(sortItems.size());
+    for (const SortItem& sortItem : sortItems) {
+        m_itemPointers.push_back(sortItem.item);
+    }
+    buildBatches();
+}
+
+void DrawList::buildFromCommands(const EcsDrawSource& source, const ViewState& viewState,
+                                 const DrawListDesc& desc) {
+    clear();
+    const auto sourceItems = source.items();
+    const auto commands = source.commands();
+    m_ownedItems.reserve(commands.size());
+    m_itemPointers.reserve(commands.size());
+
+    const Vec3 cameraPosition = viewState.cameraPosition();
+    for (std::size_t commandIndex = 0; commandIndex < commands.size(); ++commandIndex) {
+        const EcsDrawCommand& command = commands[commandIndex];
+        if (command.itemIndex >= sourceItems.size() || command.instanceCount == 0) {
+            ++m_filteredCount;
+            continue;
+        }
+        const DrawItem& sourceItem = sourceItems[command.itemIndex];
+        if (sourceItem.meshIndex == UINT32_MAX || sourceItem.indexCount == 0) {
+            ++m_filteredCount;
+            continue;
+        }
+        if ((sourceItem.passMask & desc.passTags) == 0 ||
+            !desc.queueRange.contains(sourceItem.sortKey.renderQueue)) {
+            ++m_filteredCount;
+            continue;
+        }
+
         DrawItem item = sourceItem;
+        item.persistentInstances = true;
+        item.compactedInstances = command.compactedInstances;
+        item.forceSeparateBatch = true;
+        item.commandIndex = static_cast<uint32_t>(commandIndex);
+        item.firstInstance = command.firstInstance;
+        item.instanceCount = command.instanceCount;
         item.distance = itemDistance(cameraPosition, item.world, item.worldBounds);
         item.sortKey.distance = item.distance;
         item.sortKey.quantizedDistance = quantizeDrawDistance(item.distance);
         item.sortKey.stateKey = item.batchKey;
-        item.sortKey.sequence = static_cast<uint32_t>(m_items.size());
-        m_items.push_back(item);
+        item.sortKey.sequence = static_cast<uint32_t>(m_ownedItems.size());
+        m_ownedItems.push_back(item);
     }
 
-    std::stable_sort(m_items.begin(), m_items.end(), [&desc](const DrawItem& lhs, const DrawItem& rhs) {
-        return drawSortKeyLess(lhs.sortKey, rhs.sortKey, desc.sortingCriteria);
-    });
-
-    m_batches.reserve(m_items.size());
-    for (std::size_t index = 0; index < m_items.size(); ++index) {
-        const DrawItem& item = m_items[index];
-        bool newBatch = m_batches.empty() || m_batches.back().stateKey != item.batchKey ||
-                        m_batches.back().filterKey != item.filterKey;
-        if (!newBatch && item.persistentInstances) {
-            const DrawItem& first = m_items[m_batches.back().firstItem];
-            newBatch = first.firstInstance + first.instanceCount != item.firstInstance;
-        }
-        if (newBatch) {
-            DrawBatch batch;
-            batch.firstItem = static_cast<uint32_t>(index);
-            batch.itemCount = 1;
-            batch.stateKey = item.batchKey;
-            batch.filterKey = item.filterKey;
-            batch.meshIndex = item.meshIndex;
-            batch.materialIndex = item.materialIndex;
-            m_batches.push_back(batch);
-        } else {
-            ++m_batches.back().itemCount;
-        }
+    for (const DrawItem& item : m_ownedItems) {
+        m_itemPointers.push_back(&item);
     }
+    std::stable_sort(m_itemPointers.begin(), m_itemPointers.end(),
+                     [&desc](const DrawItem* lhs, const DrawItem* rhs) {
+                         return drawSortKeyLess(lhs->sortKey, rhs->sortKey, desc.sortingCriteria);
+                     });
+    buildBatches();
 }
 
 void DrawList::build(const RenderScene& scene, const ViewState& viewState, const DrawListDesc& desc) {
     clear();
-    m_items.reserve(scene.objects.size());
+    m_ownedItems.reserve(scene.objects.size());
 
     const Vec3 cameraPosition = viewState.cameraPosition();
     const std::array<Vec4, 6>& planes = viewState.constants().frustumPlanes;
@@ -197,6 +261,7 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
             item.indexCount = subMesh.indexCount;
             item.world = object.world;
             item.prevWorld = object.prevWorld;
+            item.localBounds = subMesh.bounds;
             item.worldBounds = worldBounds;
             item.distance = itemDistance(cameraPosition, object.world, worldBounds);
             item.queueType = queueType;
@@ -207,6 +272,10 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
             item.receiveShadows = object.receiveShadows;
             item.staticShadowCaster = object.staticShadowCaster;
             item.transparent = isTransparentQueue(queueType);
+            if (object.skin.valid()) {
+                item.skin = &object.skin;
+                item.forceSeparateBatch = true;
+            }
             item.batchKey = stateKey;
             item.filterKey = filterKey;
             item.sortKey.sortingLayer = object.sortingLayer;
@@ -216,32 +285,20 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
             item.sortKey.distance = item.distance;
             item.sortKey.quantizedDistance = quantizeDrawDistance(item.distance);
             item.sortKey.stateKey = stateKey;
-            item.sortKey.sequence = static_cast<uint32_t>(m_items.size());
-            m_items.push_back(item);
+            item.sortKey.sequence = static_cast<uint32_t>(m_ownedItems.size());
+            m_ownedItems.push_back(item);
         }
     }
 
-    std::stable_sort(m_items.begin(), m_items.end(), [&desc](const DrawItem& lhs, const DrawItem& rhs) {
-        return drawSortKeyLess(lhs.sortKey, rhs.sortKey, desc.sortingCriteria);
-    });
-
-    m_batches.reserve(m_items.size());
-    for (std::size_t index = 0; index < m_items.size(); ++index) {
-        const DrawItem& item = m_items[index];
-        if (m_batches.empty() || m_batches.back().stateKey != item.batchKey ||
-            m_batches.back().filterKey != item.filterKey) {
-            DrawBatch batch;
-            batch.firstItem = static_cast<uint32_t>(index);
-            batch.itemCount = 1;
-            batch.stateKey = item.batchKey;
-            batch.filterKey = item.filterKey;
-            batch.meshIndex = item.meshIndex;
-            batch.materialIndex = item.materialIndex;
-            m_batches.push_back(batch);
-        } else {
-            ++m_batches.back().itemCount;
-        }
+    m_itemPointers.reserve(m_ownedItems.size());
+    for (const DrawItem& item : m_ownedItems) {
+        m_itemPointers.push_back(&item);
     }
+    std::stable_sort(m_itemPointers.begin(), m_itemPointers.end(),
+                     [&desc](const DrawItem* lhs, const DrawItem* rhs) {
+                         return drawSortKeyLess(lhs->sortKey, rhs->sortKey, desc.sortingCriteria);
+                     });
+    buildBatches();
 }
 
 } // namespace hbg::render

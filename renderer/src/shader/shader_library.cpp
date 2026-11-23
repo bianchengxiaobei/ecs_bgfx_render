@@ -132,6 +132,22 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto forwardInstanced = backend->find("forwardInstanced");
     const auto forwardUnlit = backend->find("forwardUnlit");
     const auto forwardUnlitInstanced = backend->find("forwardUnlitInstanced");
+    const auto forwardBaseColorInstanced = backend->find("forwardBaseColorInstanced");
+    const auto forwardUnlitBaseColorInstanced = backend->find("forwardUnlitBaseColorInstanced");
+    const auto forwardPropertyAlphaClipInstanced =
+        backend->find("forwardPropertyAlphaClipInstanced");
+    const auto forwardUnlitPropertyAlphaClipInstanced =
+        backend->find("forwardUnlitPropertyAlphaClipInstanced");
+    const auto forwardPropertyTextureInstanced =
+        backend->find("forwardPropertyTextureInstanced");
+    const auto forwardUnlitPropertyTextureInstanced =
+        backend->find("forwardUnlitPropertyTextureInstanced");
+    const auto forwardPropertyAlphaClipTextureInstanced =
+        backend->find("forwardPropertyAlphaClipTextureInstanced");
+    const auto forwardUnlitPropertyAlphaClipTextureInstanced =
+        backend->find("forwardUnlitPropertyAlphaClipTextureInstanced");
+    const auto forwardLightmapTextureInstanced =
+        backend->find("forwardLightmapTextureInstanced");
     const auto tonemap = backend->find("tonemap");
     const auto postProcessExposure = backend->find("postProcessExposure");
     const auto exposurePrepass = backend->find("postProcessExposurePrepass");
@@ -161,14 +177,22 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto motionBlurPass = backend->find("motionBlur");
     const auto shadow = backend->find("shadow");
     const auto shadowInstanced = backend->find("shadowInstanced");
+    const auto shadowPropertyInstanced = backend->find("shadowPropertyInstanced");
+    const auto shadowPropertyTextureInstanced =
+        backend->find("shadowPropertyTextureInstanced");
     const auto shadowCull = backend->find("shadowCull");
     const auto prepass = backend->find("prepass");
     const auto prepassInstanced = backend->find("prepassInstanced");
+    const auto prepassPropertyInstanced = backend->find("prepassPropertyInstanced");
+    const auto prepassPropertyTextureInstanced =
+        backend->find("prepassPropertyTextureInstanced");
     const auto motionVectors = backend->find("motionVectors");
+    const auto motionVectorsCompute = backend->find("motionVectorsCompute");
     const auto motionVectorsInstanced = backend->find("motionVectorsInstanced");
     const auto cameraMotionVectors = backend->find("cameraMotionVectors");
     const auto depthPyramidCopy = backend->find("depthPyramidCopy");
     const auto depthPyramidDownsample = backend->find("depthPyramidDownsample");
+    const auto depthPyramidMaxDownsample = backend->find("depthPyramidMaxDownsample");
     const auto sky = backend->find("sky");
     const auto volumetricFog = backend->find("volumetricFog");
     const auto volumetricFogComposite = backend->find("volumetricFogComposite");
@@ -186,6 +210,20 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto wireframe = backend->find("wireframe");
     const auto gbuffer = backend->find("gbuffer");
     const auto gbufferInstanced = backend->find("gbufferInstanced");
+    const auto gbufferPropertyInstanced = backend->find("gbufferPropertyInstanced");
+    const auto gbufferPropertyAlphaClipInstanced = backend->find("gbufferPropertyAlphaClipInstanced");
+    const auto gbufferPropertyTextureInstanced =
+        backend->find("gbufferPropertyTextureInstanced");
+    const auto gbufferPropertyAlphaClipTextureInstanced =
+        backend->find("gbufferPropertyAlphaClipTextureInstanced");
+    const auto gbufferPropertyInstancedLightLayers =
+        backend->find("gbufferPropertyInstancedLightLayers");
+    const auto gbufferPropertyAlphaClipInstancedLightLayers =
+        backend->find("gbufferPropertyAlphaClipInstancedLightLayers");
+    const auto gbufferPropertyTextureInstancedLightLayers =
+        backend->find("gbufferPropertyTextureInstancedLightLayers");
+    const auto gbufferPropertyAlphaClipTextureInstancedLightLayers =
+        backend->find("gbufferPropertyAlphaClipTextureInstancedLightLayers");
     const auto gbufferClear = backend->find("gbufferClear");
     const auto gbufferDecals = backend->find("gbufferDecals");
     const auto decal = backend->find("decal");
@@ -217,24 +255,57 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto lightFptlBuffer = backend->find("lightFptlBuffer");
     const auto lightClusterBuffer = backend->find("lightClusterBuffer");
     const auto lightIndirectArgs = backend->find("lightIndirectArgs");
+    const auto ecsIndirectArgs = backend->find("ecsIndirectArgs");
+    const auto ecsCompactInstances = backend->find("ecsCompactInstances");
+    const auto ecsShadowCull = backend->find("ecsShadowCull");
+    const auto ecsDeformSkin = backend->find("ecsDeformSkin");
+    const auto ecsDeformSkin1 = backend->find("ecsDeformSkin1");
+    const auto ecsDeformSkin2 = backend->find("ecsDeformSkin2");
+    const auto ecsDeformSkinSparse = backend->find("ecsDeformSkinSparse");
     const auto debugContactShadows = backend->find("debugContactShadows");
     const auto debugShadowCascade = backend->find("debugShadowCascade");
     const auto debugShadowFilter = backend->find("debugShadowFilter");
     const auto ui = backend->find("ui");
+    const auto picking = backend->find("picking");
+    const auto selectionOutline = backend->find("selectionOutline");
     if (forward == backend->end() || forwardInstanced == backend->end() ||
-        forwardUnlit == backend->end() || forwardUnlitInstanced == backend->end() || tonemap == backend->end() ||
-        shadow == backend->end() || shadowInstanced == backend->end() || shadowCull == backend->end() ||
+        forwardUnlit == backend->end() || forwardUnlitInstanced == backend->end() ||
+        forwardBaseColorInstanced == backend->end() || forwardUnlitBaseColorInstanced == backend->end() ||
+        forwardPropertyAlphaClipInstanced == backend->end() ||
+        forwardUnlitPropertyAlphaClipInstanced == backend->end() ||
+        forwardPropertyTextureInstanced == backend->end() ||
+        forwardUnlitPropertyTextureInstanced == backend->end() ||
+        forwardPropertyAlphaClipTextureInstanced == backend->end() ||
+        forwardUnlitPropertyAlphaClipTextureInstanced == backend->end() ||
+        forwardLightmapTextureInstanced == backend->end() ||
+        tonemap == backend->end() ||
+        shadow == backend->end() || shadowInstanced == backend->end() ||
+        shadowPropertyInstanced == backend->end() ||
+        shadowPropertyTextureInstanced == backend->end() || shadowCull == backend->end() ||
         prepass == backend->end() || prepassInstanced == backend->end() ||
-        motionVectors == backend->end() || motionVectorsInstanced == backend->end() ||
+        prepassPropertyInstanced == backend->end() ||
+        prepassPropertyTextureInstanced == backend->end() ||
+        motionVectors == backend->end() || motionVectorsCompute == backend->end() ||
+        motionVectorsInstanced == backend->end() ||
         cameraMotionVectors == backend->end() ||
-        depthPyramidCopy == backend->end() || depthPyramidDownsample == backend->end() || sky == backend->end() ||
+        depthPyramidCopy == backend->end() || depthPyramidDownsample == backend->end() ||
+        depthPyramidMaxDownsample == backend->end() || sky == backend->end() ||
         volumetricFog == backend->end() || volumetricFogComposite == backend->end() ||
         debugLightData == backend->end() ||
         debugNormal == backend->end() || debugMotionVectors == backend->end() ||
         debugDepth == backend->end() || debugDepthPyramid == backend->end() || debugLightCluster == backend->end() ||
         debugShadowAtlas == backend->end() || debugColor == backend->end() || debugAlbedo == backend->end() ||
         debugRoughness == backend->end() || debugGbuffer == backend->end() || wireframe == backend->end() ||
-        gbuffer == backend->end() || gbufferInstanced == backend->end() || gbufferDecals == backend->end() ||
+        gbuffer == backend->end() || gbufferInstanced == backend->end() ||
+        gbufferPropertyInstanced == backend->end() ||
+        gbufferPropertyAlphaClipInstanced == backend->end() ||
+        gbufferPropertyTextureInstanced == backend->end() ||
+        gbufferPropertyAlphaClipTextureInstanced == backend->end() ||
+        gbufferPropertyInstancedLightLayers == backend->end() ||
+        gbufferPropertyAlphaClipInstancedLightLayers == backend->end() ||
+        gbufferPropertyTextureInstancedLightLayers == backend->end() ||
+        gbufferPropertyAlphaClipTextureInstancedLightLayers == backend->end() ||
+        gbufferDecals == backend->end() ||
         decal == backend->end() || decalClear == backend->end() || deferredLighting == backend->end() ||
         ssao == backend->end() || ssaoBlur == backend->end() || ssaoTemporal == backend->end() ||
         ssaoUpsample == backend->end() || debugSsao == backend->end() || ssrTrace == backend->end() ||
@@ -251,7 +322,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
         debugTaaHistoryPass == backend->end() || dofCocPass == backend->end() ||
         dofGatherPass == backend->end() || dofCombinePass == backend->end() ||
         debugDofCocPass == backend->end() || debugFxaaPass == backend->end() ||
-        motionBlurPass == backend->end() || ui == backend->end()) {
+        motionBlurPass == backend->end() || ui == backend->end() ||
+        picking == backend->end() || selectionOutline == backend->end()) {
         HBG_LOGE("shader manifest backend '{}' is incomplete", m_backend);
         return false;
     }
@@ -260,6 +332,22 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.forwardInstanced = readFiles(*forwardInstanced, true);
     m_files.forwardUnlit = readFiles(*forwardUnlit, true);
     m_files.forwardUnlitInstanced = readFiles(*forwardUnlitInstanced, true);
+    m_files.forwardBaseColorInstanced = readFiles(*forwardBaseColorInstanced, true);
+    m_files.forwardUnlitBaseColorInstanced = readFiles(*forwardUnlitBaseColorInstanced, true);
+    m_files.forwardPropertyAlphaClipInstanced =
+        readFiles(*forwardPropertyAlphaClipInstanced, true);
+    m_files.forwardUnlitPropertyAlphaClipInstanced =
+        readFiles(*forwardUnlitPropertyAlphaClipInstanced, true);
+    m_files.forwardPropertyTextureInstanced =
+        readFiles(*forwardPropertyTextureInstanced, true);
+    m_files.forwardUnlitPropertyTextureInstanced =
+        readFiles(*forwardUnlitPropertyTextureInstanced, true);
+    m_files.forwardPropertyAlphaClipTextureInstanced =
+        readFiles(*forwardPropertyAlphaClipTextureInstanced, true);
+    m_files.forwardUnlitPropertyAlphaClipTextureInstanced =
+        readFiles(*forwardUnlitPropertyAlphaClipTextureInstanced, true);
+    m_files.forwardLightmapTextureInstanced =
+        readFiles(*forwardLightmapTextureInstanced, true);
     m_files.tonemap = readFiles(*tonemap, false);
     if (postProcessExposure != backend->end()) {
         m_files.postProcessExposure = readCompute(*postProcessExposure);
@@ -341,14 +429,20 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     }
     m_files.shadow = readFiles(*shadow, true);
     m_files.shadowInstanced = readFiles(*shadowInstanced, true);
+    m_files.shadowPropertyInstanced = readFiles(*shadowPropertyInstanced, true);
+    m_files.shadowPropertyTextureInstanced = readFiles(*shadowPropertyTextureInstanced, true);
     m_files.shadowCull = readCompute(*shadowCull);
     m_files.prepass = readFiles(*prepass, true);
     m_files.prepassInstanced = readFiles(*prepassInstanced, true);
+    m_files.prepassPropertyInstanced = readFiles(*prepassPropertyInstanced, true);
+    m_files.prepassPropertyTextureInstanced = readFiles(*prepassPropertyTextureInstanced, true);
     m_files.motionVectors = readFiles(*motionVectors, false);
+    m_files.motionVectorsCompute = readFiles(*motionVectorsCompute, false);
     m_files.motionVectorsInstanced = readFiles(*motionVectorsInstanced, false);
     m_files.cameraMotionVectors = readFiles(*cameraMotionVectors, false);
     m_files.depthPyramidCopy = readFiles(*depthPyramidCopy, false);
     m_files.depthPyramidDownsample = readFiles(*depthPyramidDownsample, false);
+    m_files.depthPyramidMaxDownsample = readFiles(*depthPyramidMaxDownsample, false);
     m_files.sky = readFiles(*sky, false);
     m_files.volumetricFog = readFiles(*volumetricFog, false);
     m_files.volumetricFogComposite = readFiles(*volumetricFogComposite, false);
@@ -366,6 +460,20 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.wireframe = readFiles(*wireframe, false);
     m_files.gbuffer = readFiles(*gbuffer, true);
     m_files.gbufferInstanced = readFiles(*gbufferInstanced, true);
+    m_files.gbufferPropertyInstanced = readFiles(*gbufferPropertyInstanced, true);
+    m_files.gbufferPropertyAlphaClipInstanced = readFiles(*gbufferPropertyAlphaClipInstanced, true);
+    m_files.gbufferPropertyTextureInstanced =
+        readFiles(*gbufferPropertyTextureInstanced, true);
+    m_files.gbufferPropertyAlphaClipTextureInstanced =
+        readFiles(*gbufferPropertyAlphaClipTextureInstanced, true);
+    m_files.gbufferPropertyInstancedLightLayers =
+        readFiles(*gbufferPropertyInstancedLightLayers, true);
+    m_files.gbufferPropertyAlphaClipInstancedLightLayers =
+        readFiles(*gbufferPropertyAlphaClipInstancedLightLayers, true);
+    m_files.gbufferPropertyTextureInstancedLightLayers =
+        readFiles(*gbufferPropertyTextureInstancedLightLayers, true);
+    m_files.gbufferPropertyAlphaClipTextureInstancedLightLayers =
+        readFiles(*gbufferPropertyAlphaClipTextureInstancedLightLayers, true);
     if (gbufferClear != backend->end()) {
         m_files.gbufferClear = readFiles(*gbufferClear, false);
     }
@@ -407,10 +515,33 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.lightFptlBuffer = readCompute(*lightFptlBuffer);
     m_files.lightClusterBuffer = readCompute(*lightClusterBuffer);
     m_files.lightIndirectArgs = readCompute(*lightIndirectArgs);
+    if (ecsIndirectArgs != backend->end()) {
+        m_files.ecsIndirectArgs = readCompute(*ecsIndirectArgs);
+    }
+    if (ecsCompactInstances != backend->end()) {
+        m_files.ecsCompactInstances = readCompute(*ecsCompactInstances);
+    }
+    if (ecsShadowCull != backend->end()) {
+        m_files.ecsShadowCull = readCompute(*ecsShadowCull);
+    }
+    if (ecsDeformSkin != backend->end()) {
+        m_files.ecsDeformSkin = readCompute(*ecsDeformSkin);
+    }
+    if (ecsDeformSkin1 != backend->end()) {
+        m_files.ecsDeformSkin1 = readCompute(*ecsDeformSkin1);
+    }
+    if (ecsDeformSkin2 != backend->end()) {
+        m_files.ecsDeformSkin2 = readCompute(*ecsDeformSkin2);
+    }
+    if (ecsDeformSkinSparse != backend->end()) {
+        m_files.ecsDeformSkinSparse = readCompute(*ecsDeformSkinSparse);
+    }
     m_files.debugContactShadows = readFiles(*debugContactShadows, false);
     m_files.debugShadowCascade = readFiles(*debugShadowCascade, false);
     m_files.debugShadowFilter = readFiles(*debugShadowFilter, false);
     m_files.ui = readFiles(*ui, false);
+    m_files.picking = readFiles(*picking, false);
+    m_files.selectionOutline = readFiles(*selectionOutline, false);
     m_valid = !m_files.forward.vertex.empty() && !m_files.forward.fragments.empty() &&
               !m_files.forwardInstanced.vertex.empty() && !m_files.forwardInstanced.fragments.empty() &&
               !m_files.forwardUnlit.vertex.empty() && !m_files.forwardUnlit.fragments.empty() &&
@@ -420,11 +551,15 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.shadowInstanced.fragments.empty() && !m_files.prepass.vertex.empty() &&
               !m_files.prepass.fragments.empty() && !m_files.prepassInstanced.vertex.empty() &&
               !m_files.prepassInstanced.fragments.empty() && !m_files.motionVectors.vertex.empty() &&
-              !m_files.motionVectors.fragments.empty() && !m_files.motionVectorsInstanced.vertex.empty() &&
+              !m_files.motionVectors.fragments.empty() && !m_files.motionVectorsCompute.vertex.empty() &&
+              !m_files.motionVectorsCompute.fragments.empty() &&
+              !m_files.motionVectorsInstanced.vertex.empty() &&
               !m_files.motionVectorsInstanced.fragments.empty() && !m_files.cameraMotionVectors.vertex.empty() &&
               !m_files.cameraMotionVectors.fragments.empty() && !m_files.depthPyramidCopy.vertex.empty() &&
               !m_files.depthPyramidCopy.fragments.empty() && !m_files.depthPyramidDownsample.vertex.empty() &&
-              !m_files.depthPyramidDownsample.fragments.empty() && !m_files.sky.vertex.empty() &&
+              !m_files.depthPyramidDownsample.fragments.empty() &&
+              !m_files.depthPyramidMaxDownsample.vertex.empty() &&
+              !m_files.depthPyramidMaxDownsample.fragments.empty() && !m_files.sky.vertex.empty() &&
               !m_files.sky.fragments.empty() && !m_files.volumetricFog.vertex.empty() &&
               !m_files.volumetricFog.fragments.empty() && !m_files.volumetricFogComposite.vertex.empty() &&
               !m_files.volumetricFogComposite.fragments.empty() && !m_files.debugLightData.vertex.empty() &&
@@ -477,7 +612,10 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.debugDofCoc.fragments.empty() && !m_files.debugFxaa.vertex.empty() &&
               !m_files.debugFxaa.fragments.empty() && !m_files.motionBlur.vertex.empty() &&
               !m_files.motionBlur.fragments.empty() &&
-              !m_files.ui.vertex.empty() && !m_files.ui.fragments.empty();
+              !m_files.ui.vertex.empty() && !m_files.ui.fragments.empty() &&
+              !m_files.picking.vertex.empty() && !m_files.picking.fragments.empty() &&
+              !m_files.selectionOutline.vertex.empty() &&
+              !m_files.selectionOutline.fragments.empty();
     if (!m_valid) {
         HBG_LOGE("shader manifest backend '{}' has invalid pass entries", m_backend);
     }
@@ -537,6 +675,7 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
 
     const bool bufferPath = (pipelineKey & kLightListBufferProgramKey) != 0;
     const bool lightLayersPath = (pipelineKey & kLightLayersProgramKey) != 0;
+    bool filesLightLayers = lightLayersPath;
     uint32_t variant = static_cast<uint32_t>(materialKey) & kMaterialVariantMask;
     const PassFiles* files = &m_files.forward;
     switch (pass) {
@@ -550,6 +689,42 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::ForwardUnlitInstanced:
         files = &m_files.forwardUnlitInstanced;
+        break;
+    case PassId::ForwardBaseColorInstanced:
+        files = &m_files.forwardBaseColorInstanced;
+        variant = instancePropertyVariant(materialKey);
+        break;
+    case PassId::ForwardUnlitBaseColorInstanced:
+        files = &m_files.forwardUnlitBaseColorInstanced;
+        variant = 0;
+        break;
+    case PassId::ForwardPropertyAlphaClipInstanced:
+        files = &m_files.forwardPropertyAlphaClipInstanced;
+        variant = instancePropertyVariant(materialKey);
+        break;
+    case PassId::ForwardUnlitPropertyAlphaClipInstanced:
+        files = &m_files.forwardUnlitPropertyAlphaClipInstanced;
+        variant = 0;
+        break;
+    case PassId::ForwardPropertyTextureInstanced:
+        files = &m_files.forwardPropertyTextureInstanced;
+        variant = 0;
+        break;
+    case PassId::ForwardUnlitPropertyTextureInstanced:
+        files = &m_files.forwardUnlitPropertyTextureInstanced;
+        variant = 0;
+        break;
+    case PassId::ForwardPropertyAlphaClipTextureInstanced:
+        files = &m_files.forwardPropertyAlphaClipTextureInstanced;
+        variant = 0;
+        break;
+    case PassId::ForwardUnlitPropertyAlphaClipTextureInstanced:
+        files = &m_files.forwardUnlitPropertyAlphaClipTextureInstanced;
+        variant = 0;
+        break;
+    case PassId::ForwardLightmapTextureInstanced:
+        files = &m_files.forwardLightmapTextureInstanced;
+        variant = 0;
         break;
     case PassId::Tonemap:
         files = &m_files.tonemap;
@@ -661,6 +836,14 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
     case PassId::ShadowInstanced:
         files = &m_files.shadowInstanced;
         break;
+    case PassId::ShadowPropertyInstanced:
+        files = &m_files.shadowPropertyInstanced;
+        variant = 0;
+        break;
+    case PassId::ShadowPropertyTextureInstanced:
+        files = &m_files.shadowPropertyTextureInstanced;
+        variant = 0;
+        break;
     case PassId::ShadowCull:
         files = &m_files.shadowCull;
         variant = 0;
@@ -671,8 +854,20 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
     case PassId::PrepassInstanced:
         files = &m_files.prepassInstanced;
         break;
+    case PassId::PrepassPropertyInstanced:
+        files = &m_files.prepassPropertyInstanced;
+        variant = instancePropertyVariant(materialKey);
+        break;
+    case PassId::PrepassPropertyTextureInstanced:
+        files = &m_files.prepassPropertyTextureInstanced;
+        variant = instancePropertyVariant(materialKey);
+        break;
     case PassId::MotionVectors:
         files = &m_files.motionVectors;
+        variant = 0;
+        break;
+    case PassId::MotionVectorsCompute:
+        files = &m_files.motionVectorsCompute;
         variant = 0;
         break;
     case PassId::MotionVectorsInstanced:
@@ -689,6 +884,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::DepthPyramidDownsample:
         files = &m_files.depthPyramidDownsample;
+        variant = 0;
+        break;
+    case PassId::DepthPyramidMaxDownsample:
+        files = &m_files.depthPyramidMaxDownsample;
         variant = 0;
         break;
     case PassId::Sky:
@@ -754,6 +953,30 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::GBufferInstanced:
         files = &m_files.gbufferInstanced;
+        break;
+    case PassId::GBufferPropertyInstanced:
+        files = lightLayersPath ? &m_files.gbufferPropertyInstancedLightLayers
+                                : &m_files.gbufferPropertyInstanced;
+        variant = instancePropertyVariant(materialKey);
+        filesLightLayers = false;
+        break;
+    case PassId::GBufferPropertyAlphaClipInstanced:
+        files = lightLayersPath ? &m_files.gbufferPropertyAlphaClipInstancedLightLayers
+                                : &m_files.gbufferPropertyAlphaClipInstanced;
+        variant = instancePropertyVariant(materialKey);
+        filesLightLayers = false;
+        break;
+    case PassId::GBufferPropertyTextureInstanced:
+        files = lightLayersPath ? &m_files.gbufferPropertyTextureInstancedLightLayers
+                                : &m_files.gbufferPropertyTextureInstanced;
+        variant = instancePropertyVariant(materialKey);
+        filesLightLayers = false;
+        break;
+    case PassId::GBufferPropertyAlphaClipTextureInstanced:
+        files = lightLayersPath ? &m_files.gbufferPropertyAlphaClipTextureInstancedLightLayers
+                                : &m_files.gbufferPropertyAlphaClipTextureInstanced;
+        variant = instancePropertyVariant(materialKey);
+        filesLightLayers = false;
         break;
     case PassId::GBufferClear:
         files = &m_files.gbufferClear;
@@ -878,6 +1101,34 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         files = &m_files.lightIndirectArgs;
         variant = 0;
         break;
+    case PassId::EcsIndirectArgs:
+        files = &m_files.ecsIndirectArgs;
+        variant = 0;
+        break;
+    case PassId::EcsCompactInstances:
+        files = &m_files.ecsCompactInstances;
+        variant = 0;
+        break;
+    case PassId::EcsShadowCull:
+        files = &m_files.ecsShadowCull;
+        variant = 0;
+        break;
+    case PassId::EcsDeformSkin:
+        files = &m_files.ecsDeformSkin;
+        variant = 0;
+        break;
+    case PassId::EcsDeformSkin1:
+        files = &m_files.ecsDeformSkin1;
+        variant = 0;
+        break;
+    case PassId::EcsDeformSkin2:
+        files = &m_files.ecsDeformSkin2;
+        variant = 0;
+        break;
+    case PassId::EcsDeformSkinSparse:
+        files = &m_files.ecsDeformSkinSparse;
+        variant = 0;
+        break;
     case PassId::DebugContactShadows:
         files = &m_files.debugContactShadows;
         variant = 0;
@@ -894,6 +1145,14 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         files = &m_files.ui;
         variant = 0;
         break;
+    case PassId::Picking:
+        files = &m_files.picking;
+        variant = 0;
+        break;
+    case PassId::SelectionOutline:
+        files = &m_files.selectionOutline;
+        variant = 0;
+        break;
     }
 
     const uint64_t key = cacheKey(pass, variant,
@@ -908,10 +1167,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
     if (!files->compute.empty() || !files->bufferCompute.empty()) {
         program = createComputeProgram(*files, bufferPath);
     } else {
-        program = createProgram(*files, variant, bufferPath, lightLayersPath);
+        program = createProgram(*files, variant, bufferPath, filesLightLayers);
         if (!program.valid() && variant != 0 && !bufferPath) {
             HBG_LOGW("falling back to shader variant 0 for pass {}", static_cast<int>(pass));
-            program = createProgram(*files, 0, false, lightLayersPath);
+            program = createProgram(*files, 0, false, filesLightLayers);
         }
     }
     if (program.valid()) {

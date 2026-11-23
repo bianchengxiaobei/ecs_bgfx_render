@@ -20,7 +20,8 @@
 | 同上 | 1018-1115 | 常量缓冲/SSBO 模式、`RegisterMaterialPropertyType`、`InitializeMaterialProperties` | `ecs_render/material_properties.*` |
 | 同上 | 1120-1191 | `OnDestroy`、`UpdateFilterSettings`、`MakeFilterSettings` | `ecs_render/render_system.cpp` |
 | 同上 | 1193-1246 | `OnUpdate` 主流程：完成旧 Job、更新 filter、`UpdateEntitiesGraphicsBatches`、EndUpdate | `ecs_render/frame.cpp` |
-| 同上 | 1343-1392 | Picking/SelectionOutline 的 include/exclude 过滤 | `ecs_debug/picking.*` |
+| 同上 | 1343-1392 | Picking/SelectionOutline 的 include/exclude 过滤 | `render/culling/draw_source.h`、`ecs_render/ecs_batch_draw_source.*`、`ForwardRenderer` picking/selection |
+| `$HDRP/Editor/Material/BRGPicking.shader`、`Runtime/ShaderLibrary/PickingSpaceTransforms.hlsl` | 20-78、99-110 | `ScenePickingPass` 输出 `unity_SelectionID`；picking 使用自定义/非 jitter VP | `shaders/passes/picking.*`、`ForwardRenderer::renderPickingPass` |
 | 同上 | 1394-1653 | `OnPerformCulling`：LOD → 视锥 → 遮挡 → DrawCommand 作业链 | `ecs_render/culling_pipeline.*` |
 | 同上 | 1699-1927 | `UpdateAllBatches`：分类新 chunk、更新旧 chunk、GPU upload、flags、global AABB | `ecs_render/frame.cpp`、`dirty_tracker.*` |
 | 同上 | 1929-1967 | `UpdateGlobalAABB`、上传尺寸统计 | `ecs_render/culling_pipeline.*` |
@@ -69,6 +70,7 @@
 | 同上 | 267-514 | `CullingSplits`：split/receiver 平面、SOA 包、sphere culler | `ecs_render/culling_splits.*` |
 | 同上 | 621-925 | `FrustumCullingJob`：chunk 级/实例级剔除、receiver/splits | `ecs_render/culling.*` |
 | 同上 | 927-1293 | `ReceiverSphereCuller`（方向光/聚光阴影接收者球测试） | T1 可选 |
+| 同上 | 1394-1500 | 每个 `BatchCullingContext` 独立剔除，LOD 状态跨 view 复用 | `ecs_render/culling_views.*` |
 | `$EG/Unity.Entities.Graphics/FrustumPlanes.cs` | 12-238 | `Intersect2`、`Intersect2NoPartial`、`PlanePacket4` SOA 平面包 | `ecs_render/frustum_planes.*`（AVX2） |
 | `$EG/Unity.Entities.Graphics/LODGroupExtensions.cs` | 17-246 | `LODParams`、`CalculateLODParams`、世界空间尺寸、切换距离 | `ecs_render/lod.*` |
 | `$EG/Unity.Entities.Graphics/MeshLODComponent.cs` | 12-78 | `MeshLODGroupComponent`、`MeshLODComponent` | `ecs/components.h` |
@@ -119,6 +121,7 @@
 | `$EG/Unity.Entities.Graphics/RenderMeshBakingContext.cs` | 13-270 | Lightmap 烘焙上下文 | `ecs_lighting/lightmap_import.*` |
 | `$EG/Unity.Entities.Graphics/EntitiesGraphicsConversion.cs` | 20-278 | Light/Camera/ReflectionProbe/Decal/Volume 等 companion 烘焙 | `ecs_asset/scene_importer.*`（映射到 hdrp-bgfx 的 scene 对象） |
 | `$EG/Unity.Entities.Graphics/FrozenStaticRendererSystem.cs` | 8-36 | FrozenRenderSceneTag + Static 标记 | `ecs/systems/frozen.*` |
+| `$EG/Unity.Entities.Graphics/FreezeStaticLODObjects.cs` | 15-22 | 移除静态实体的 LOD 组件 | `ecs/systems/frozen.*` |
 | `$EG/Unity.Entities.Graphics/FrozenRenderSceneTagProxy.cs` | 11-50 | FrozenRenderSceneTag | `ecs/components.h` |
 | `$EG/Unity.Entities.Graphics/DisableRenderingComponent.cs` | 9 | DisableRendering | 同上 |
 | `$EG/Unity.Entities.Graphics/RemoveLocalBounds.cs` | 9-21 | 移除本地 bounds 的优化 | `ecs/systems/bounds.*` |
@@ -161,7 +164,7 @@
 | `$EG/Unity.Entities.Graphics/EntitiesGraphicsStats.cs` | 7-236 | 每线程/汇总统计 | `ecs_debug/stats.*` |
 | `$EG/Unity.Entities.Graphics/EntitiesGraphicsStatsDrawer.cs` | 19-53 | OnGUI 统计面板 | `ecs_debug/debug_ui.*` |
 | `$EG/Unity.Entities.Graphics/EntitiesGraphicsEditorTools.cs` | 1-38 | DebugSettings（ForceInstanceDataUpload 等） | `ecs_debug/debug_settings.*` |
-| `$EG/Editor/MaterialOverrideAssetEditor.cs`、`MaterialOverrideEditor.cs` | 全部 | 材质覆盖编辑 | T2 / JSON 工具替代 |
+| `$EG/Editor/MaterialOverrideAssetEditor.cs`、`MaterialOverrideEditor.cs` | 全部 | 材质覆盖编辑 | `--material-editor` DebugUI + JSON |
 | `$EG/Unity.Entities.Graphics/Occlusion/OcclusionMenu.cs`、`OcclusionBrowseWindow.cs`、`UI/OcclusionBrowserView.cs` | 全部 | 遮挡菜单/调试 UI | `ecs_debug` 替代 |
 
 ### A11. 文档参考

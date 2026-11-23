@@ -24,6 +24,16 @@ MaterialHandle AssetRegistry::addMaterial(std::string name, asset::Material mate
     return MaterialHandle{index};
 }
 
+SkinHandle AssetRegistry::addSkin(std::string name, asset::Skin skin) {
+    const std::uint32_t index = static_cast<std::uint32_t>(m_skins.size());
+    m_skins.push_back(std::move(skin));
+    if (!name.empty()) {
+        m_skinByName.emplace(name, index);
+    }
+    m_skinNames.push_back(std::move(name));
+    return SkinHandle{index};
+}
+
 TextureHandle AssetRegistry::addImage(std::string name, asset::ImageAsset image) {
     const std::uint32_t index = static_cast<std::uint32_t>(m_images.size());
     m_images.push_back(std::move(image));
@@ -49,6 +59,11 @@ TextureHandle AssetRegistry::findImage(std::string_view name) const {
     return it == m_imageByName.end() ? TextureHandle{} : TextureHandle{it->second};
 }
 
+SkinHandle AssetRegistry::findSkin(std::string_view name) const {
+    const auto it = m_skinByName.find(std::string(name));
+    return it == m_skinByName.end() ? SkinHandle{} : SkinHandle{it->second};
+}
+
 void AssetRegistry::clear() noexcept {
     m_meshes.clear();
     m_meshNames.clear();
@@ -59,6 +74,9 @@ void AssetRegistry::clear() noexcept {
     m_images.clear();
     m_imageNames.clear();
     m_imageByName.clear();
+    m_skins.clear();
+    m_skinNames.clear();
+    m_skinByName.clear();
 }
 
 } // namespace hbg::ecs_asset

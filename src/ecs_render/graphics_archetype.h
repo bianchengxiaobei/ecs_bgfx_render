@@ -18,6 +18,15 @@ struct InstanceProperty {
     bool operator==(const InstanceProperty&) const = default;
 };
 
+struct PropertyStream {
+    std::uint32_t nameId = 0;
+    std::uint32_t typeId = 0;
+    std::uint64_t offset = 0;
+    std::uint64_t sizeBytes = 0;
+
+    bool operator==(const PropertyStream&) const = default;
+};
+
 class GraphicsArchetype {
 public:
     explicit GraphicsArchetype(std::vector<InstanceProperty> properties = {},
@@ -31,6 +40,11 @@ public:
     }
 
     std::uint32_t maxEntitiesPerBatch(std::uint32_t maxBytes = kMaxBytesPerBatch) const noexcept;
+    std::uint32_t maxEntitiesForBatchBytes(
+        std::uint32_t maxBytes = kMaxBytesPerBatch) const noexcept;
+    std::vector<PropertyStream> propertyStreams(std::uint32_t numInstances) const;
+    std::uint64_t batchPropertyBytes(std::uint32_t numInstances) const noexcept;
+    std::uint64_t batchBytes(std::uint32_t numInstances) const noexcept;
     std::uint32_t layoutId() const noexcept { return m_layoutId; }
 
     bool operator==(const GraphicsArchetype&) const = default;

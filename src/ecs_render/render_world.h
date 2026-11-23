@@ -19,6 +19,7 @@ enum class RenderEntityFlag : std::uint32_t {
     Motion = 1u << 1,
     DepthSorted = 1u << 2,
     Disabled = 1u << 3,
+    Frozen = 1u << 4,
 };
 
 struct RetiredBatchSlot {
@@ -66,14 +67,36 @@ public:
     std::span<const ecs::RenderFilterSettings> filterSettings() const noexcept { return m_filterSettings; }
     std::span<ecs::LODRange> lodRanges() noexcept { return m_lodRanges; }
     std::span<const ecs::LODRange> lodRanges() const noexcept { return m_lodRanges; }
+    std::span<Vec3> lodWorldReferencePoints() noexcept { return m_lodWorldReferencePoints; }
+    std::span<const Vec3> lodWorldReferencePoints() const noexcept {
+        return m_lodWorldReferencePoints;
+    }
+    std::span<ecs::LODRange> rootLodRanges() noexcept { return m_rootLodRanges; }
+    std::span<const ecs::LODRange> rootLodRanges() const noexcept { return m_rootLodRanges; }
+    std::span<Vec3> rootLodWorldReferencePoints() noexcept {
+        return m_rootLodWorldReferencePoints;
+    }
+    std::span<const Vec3> rootLodWorldReferencePoints() const noexcept {
+        return m_rootLodWorldReferencePoints;
+    }
     std::span<std::uint16_t> lodMasks() noexcept { return m_lodMasks; }
     std::span<const std::uint16_t> lodMasks() const noexcept { return m_lodMasks; }
     std::span<std::uint32_t> flags() noexcept { return m_flags; }
     std::span<const std::uint32_t> flags() const noexcept { return m_flags; }
+    std::span<std::uint32_t> skinHandles() noexcept { return m_skinHandles; }
+    std::span<const std::uint32_t> skinHandles() const noexcept { return m_skinHandles; }
+    std::span<ecs::BlendShapeWeights> blendShapeWeights() noexcept { return m_blendShapeWeights; }
+    std::span<const ecs::BlendShapeWeights> blendShapeWeights() const noexcept {
+        return m_blendShapeWeights;
+    }
     std::span<BatchId> slotToBatch() noexcept { return m_slotToBatch; }
     std::span<const BatchId> slotToBatch() const noexcept { return m_slotToBatch; }
     std::span<std::uint32_t> slotInBatch() noexcept { return m_slotInBatch; }
     std::span<const std::uint32_t> slotInBatch() const noexcept { return m_slotInBatch; }
+    std::span<const std::uint32_t> slotsForBatch(BatchId batch) const noexcept {
+        return batch < m_slotsByBatch.size() ? std::span<const std::uint32_t>(m_slotsByBatch[batch])
+                                             : std::span<const std::uint32_t>{};
+    }
     std::span<const RetiredBatchSlot> retiredBatchSlots() const noexcept {
         return m_retiredBatchSlots;
     }
@@ -82,6 +105,7 @@ public:
 private:
     void pushSlot();
     void reserveSlot(std::uint32_t slot);
+    void detachBatchSlot(std::uint32_t slot);
 
     std::vector<entt::entity> m_entities;
     std::vector<Mat4> m_localToWorld;
@@ -90,10 +114,17 @@ private:
     std::vector<ecs::MaterialMeshInfo> m_materialMeshInfo;
     std::vector<ecs::RenderFilterSettings> m_filterSettings;
     std::vector<ecs::LODRange> m_lodRanges;
+    std::vector<Vec3> m_lodWorldReferencePoints;
+    std::vector<ecs::LODRange> m_rootLodRanges;
+    std::vector<Vec3> m_rootLodWorldReferencePoints;
     std::vector<std::uint16_t> m_lodMasks;
     std::vector<std::uint32_t> m_flags;
+    std::vector<std::uint32_t> m_skinHandles;
+    std::vector<ecs::BlendShapeWeights> m_blendShapeWeights;
     std::vector<BatchId> m_slotToBatch;
     std::vector<std::uint32_t> m_slotInBatch;
+    std::vector<std::uint32_t> m_slotListIndex;
+    std::vector<std::vector<std::uint32_t>> m_slotsByBatch;
     std::vector<RetiredBatchSlot> m_retiredBatchSlots;
     std::vector<std::uint32_t> m_freeSlots;
     entt::dense_map<entt::entity, std::uint32_t> m_slots;

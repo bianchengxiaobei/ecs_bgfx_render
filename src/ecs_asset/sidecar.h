@@ -1,6 +1,8 @@
 #pragma once
 
+#include "asset/lightmap.h"
 #include "ecs/components.h"
+#include "ecs_lighting/probes.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -19,6 +21,12 @@ struct InstanceGroup {
     bool isStatic = false;
     std::string lodGroup;
     ecs::RenderFilterSettings filter{};
+    bool hasLightmap = false;
+    std::uint32_t lightmapIndex = 0;
+    Vec4 lightmapST{1.0f, 1.0f, 0.0f, 0.0f};
+    ecs_lighting::ProbeUsage probeUsage = ecs_lighting::ProbeUsage::Off;
+    bool hasCustomSH = false;
+    ecs::SHCoefficients customSH{};
 };
 
 struct LODLevel {
@@ -34,6 +42,8 @@ struct LODGroup {
 struct EcsSidecar {
     std::vector<InstanceGroup> instanceGroups;
     std::vector<LODGroup> lodGroups;
+    std::vector<asset::LightmapSource> lightmaps;
+    ecs_lighting::ProbeSet probes;
 };
 
 bool loadEcsSidecar(const std::filesystem::path& path, EcsSidecar& sidecar,

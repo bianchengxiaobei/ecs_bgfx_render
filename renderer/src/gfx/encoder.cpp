@@ -149,6 +149,7 @@ void Encoder::setVertexBuffer(uint8_t stream, BufferHandle buffer) {
         bgfx::setVertexBuffer(stream, bgfx::VertexBufferHandle{resource->nativeIndex()});
         break;
     case BufferType::DynamicVertex:
+    case BufferType::StorageVertex:
         bgfx::setVertexBuffer(stream, bgfx::DynamicVertexBufferHandle{resource->nativeIndex()});
         break;
     default:
@@ -169,6 +170,7 @@ void Encoder::setVertexBuffer(uint8_t stream, BufferHandle buffer, uint32_t star
         bgfx::setVertexBuffer(stream, bgfx::VertexBufferHandle{resource->nativeIndex()}, startVertex, numVertices);
         break;
     case BufferType::DynamicVertex:
+    case BufferType::StorageVertex:
         bgfx::setVertexBuffer(stream, bgfx::DynamicVertexBufferHandle{resource->nativeIndex()}, startVertex,
                               numVertices);
         break;
@@ -258,6 +260,10 @@ void Encoder::setStorageBuffer(uint8_t stage, BufferHandle buffer, bgfx::Access:
     case BufferType::Storage:
         bgfx::setBuffer(stage, bgfx::DynamicIndexBufferHandle{resource->nativeIndex()}, access, offset, size);
         break;
+    case BufferType::Vertex:
+        bgfx::setBuffer(stage, bgfx::VertexBufferHandle{resource->nativeIndex()}, access, offset, size);
+        break;
+    case BufferType::DynamicVertex:
     case BufferType::StorageVertex:
         bgfx::setBuffer(stage, bgfx::DynamicVertexBufferHandle{resource->nativeIndex()}, access, offset, size);
         break;

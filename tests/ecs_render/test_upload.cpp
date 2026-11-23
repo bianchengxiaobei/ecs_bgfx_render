@@ -118,6 +118,22 @@ TEST_CASE("UploadQueue validates stride alignment and destination range") {
     CHECK(queue.flush());
 }
 
+TEST_CASE("UploadQueue accepts four-byte-aligned raw property ranges") {
+    InstanceStore store;
+    const gfx::VertexLayout layout = makeLayout();
+    REQUIRE(store.initialize(nullptr, layout, storeConfig()));
+
+    UploadQueue queue(store);
+    const auto data = bytes(16, 0x77);
+    CHECK_FALSE(queue.enqueueRaw(18, data.data(), data.size()));
+    CHECK_FALSE(queue.enqueueRaw(16, data.data(), 6));
+    REQUIRE(queue.enqueueRaw(16, data.data(), data.size()));
+    REQUIRE(queue.flush());
+    CHECK(store.cpuData()[16] == std::byte{0x77});
+    CHECK(store.cpuData()[31] == std::byte{0x77});
+    CHECK(queue.stats().uploadedBytes == 16);
+}
+
 TEST_CASE("UploadQueue recycles staged frames after the configured delay") {
     InstanceStore store;
     const gfx::VertexLayout layout = makeLayout();
@@ -151,4 +167,29 @@ TEST_CASE("UploadQueue does nothing for an empty flush") {
     CHECK(queue.stats().uploadedBytes == 0);
     CHECK(queue.stats().uploadedRanges == 0);
     CHECK(queue.stats().inFlightFrames == 0);
+}
+
+TEST_CASE("UploadQueue coalesces contiguous builder ranges at enqueue") {
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeLayout(), storeConfig()));
+
+    UploadQueue queue(store, 3);
+    const auto first = bytes(64, 0x11);
+    const auto second = bytes(64, 0x22);
+    const auto third = bytes(64, 0x33);
+    REQUIRE(queue.enqueueCoalesced(0, first.data(), first.size()));
+    REQUIRE(queue.enqueueCoalesced(64, second.data(), second.size()));
+    REQUIRE(queue.enqueueCoalesced(128, third.data(), third.size()));
+
+    UploadStats stats = queue.stats();
+    CHECK(stats.pendingBytes == 192);
+    CHECK(stats.pendingRanges == 1);
+
+    REQUIRE(queue.flush());
+    stats = queue.stats();
+    CHECK(stats.uploadedBytes == 192);
+    CHECK(stats.uploadedRanges == 1);
+    CHECK(store.cpuData()[0] == std::byte{0x11});
+    CHECK(store.cpuData()[64] == std::byte{0x22});
+    CHECK(store.cpuData()[128] == std::byte{0x33});
 }

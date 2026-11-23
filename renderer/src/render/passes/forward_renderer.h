@@ -7,7 +7,9 @@
 #include "render/atmosphere/volumetric_fog_settings.h"
 #include "render/camera/view_state.h"
 #include "render/culling/draw_list.h"
+#include "render/culling/draw_source.h"
 #include "render/debug/debug_display.h"
+#include "render/deformation/deformation_buffers.h"
 #include "render/graph/render_graph.h"
 #include "render/lighting/cookie_atlas.h"
 #include "render/lighting/light_builder.h"
@@ -81,8 +83,28 @@ class ForwardRenderer {
         uint32_t shadowDrawnItems = 0;
         uint32_t shadowCulledItems = 0;
         bool ecsDrawSource = false;
+        bool ecsCommandPath = false;
+        uint32_t ecsDrawCommands = 0;
+        uint32_t ecsDrawRanges = 0;
+        uint32_t ecsCompactedInstances = 0;
+        bool ecsGpuCompaction = false;
+        uint32_t ecsGpuCompactionInstances = 0;
+        bool ecsIndirect = false;
+        uint32_t ecsIndirectDraws = 0;
+        bool ecsOcclusionActive = false;
+        bool ecsOcclusionReadbackPending = false;
+        uint16_t ecsOcclusionWidth = 0;
+        uint16_t ecsOcclusionHeight = 0;
+        uint64_t ecsOcclusionTested = 0;
+        uint64_t ecsOcclusionOccluded = 0;
+        bool ecsPickRequested = false;
+        bool ecsPickReadbackPending = false;
+        bool ecsPickReady = false;
+        uint32_t ecsPickSlot = UINT32_MAX;
         uint32_t ecsDrawBatches = 0;
         uint32_t ecsTransparentItems = 0;
+        bool skinComputeActive = false;
+        uint32_t skinComputeDispatches = 0;
         uint64_t opaqueInstances = 0;
         bool shadowCacheActive = false;
         uint32_t shadowCachedRequests = 0;
@@ -123,6 +145,12 @@ class ForwardRenderer {
         uint32_t clusterStatsFeatureFlagMismatch = 0;
     };
 
+    struct PickResult {
+        bool ready = false;
+        uint32_t slot = UINT32_MAX;
+        uint64_t sequence = 0;
+    };
+
     struct ClusterStats {
         bool valid = false;
         bool gpu = false;
@@ -149,8 +177,18 @@ class ForwardRenderer {
 
     void render(const RenderScene& scene, uint16_t width, uint16_t height, float time);
     bool valid() const { return m_valid; }
-    void setDrawSource(const EcsDrawSource* source) { m_ecsDrawSource = source; }
+    void setDrawSource(const EcsDrawSource* source);
     const EcsDrawSource* drawSource() const { return m_ecsDrawSource; }
+    void setEcsOcclusionEnabled(bool enabled);
+    bool ecsOcclusionEnabled() const { return m_ecsOcclusionEnabled; }
+    void requestPick(float normalizedX, float normalizedY);
+    void clearPickResult();
+    const PickResult& pickResult() const { return m_pickResult; }
+    bool pickPending() const { return m_pickRequested || m_pickPassRecorded || m_pickReadbackPending; }
+    bool pickRequested() const { return m_pickRequested || m_pickQueued; }
+    bool pickReadbackPending() const { return m_pickPassRecorded || m_pickReadbackPending; }
+    void setSelectedPickSlot(uint32_t slot);
+    uint32_t selectedPickSlot() const { return m_selectedPickSlot; }
     void setDebugLightData(bool enabled) {
         m_debugDisplayMode = enabled ? DebugDisplayMode::LightData : DebugDisplayMode::None;
     }
@@ -168,6 +206,7 @@ class ForwardRenderer {
     bool clusterStatsReadbackPending() const { return m_clusterStatsReadbackPending; }
     bool gpuLightListBufferActive() const { return m_gpuLightListBufferActive; }
     void setShadowsEnabled(bool enabled) { m_shadowsEnabled = enabled; }
+    void setSkinComputeEnabled(bool enabled);
     void setWireframe(bool enabled) { m_wireframe = enabled; }
     void setRenderScale(float scale);
     float renderScale() const { return m_renderScale; }
@@ -188,6 +227,7 @@ class ForwardRenderer {
     const SsgiSettings& ssgiSettings() const { return m_ssgiSettings; }
     const VolumetricFogSettings& volumetricFogSettings() const { return m_volumetricFogSettings; }
     const ViewState& viewState() const { return m_viewState; }
+    const std::vector<ShadowRequest>& shadowRequests() const { return m_shadowManager.requests(); }
     FrameDiagnostics frameDiagnostics() const;
 
     shader::ShaderLibrary& shaderLibrary() { return m_shaderLibrary; }
@@ -214,9 +254,16 @@ class ForwardRenderer {
         RenderGraphBufferHandle shadowRequestBuffer;
         RenderGraphBufferHandle shadowCasterBuffer;
         RenderGraphBufferHandle shadowBatchBuffer;
+        RenderGraphBufferHandle shadowBatchBoundsBuffer;
         RenderGraphBufferHandle shadowInstanceBuffer;
         RenderGraphBufferHandle shadowIndirectBuffer;
         RenderGraphBufferHandle shadowStatsBuffer;
+        RenderGraphBufferHandle ecsSourceInstanceBuffer;
+        RenderGraphBufferHandle ecsCompactionIndexBuffer;
+        RenderGraphBufferHandle ecsCompactInstanceBuffer;
+        RenderGraphBufferHandle ecsCommandBuffer;
+        RenderGraphBufferHandle ecsIndirectBuffer;
+        RenderGraphBufferHandle ecsIndirectCpuBuffer;
         RenderGraphTextureHandle directionalShadow;
         RenderGraphTextureHandle punctualShadow;
         RenderGraphTextureHandle areaShadow;
@@ -268,10 +315,17 @@ class ForwardRenderer {
     bool ensureClusterLightListTextures(uint16_t renderWidth, uint16_t renderHeight);
     bool ensureLightListBuffers(uint16_t renderWidth, uint16_t renderHeight);
     void releaseLightListBuffers();
-    bool ensureShadowGpuBuffers(uint32_t requestCount, uint32_t casterCount, uint32_t batchCount);
+    bool ensureShadowGpuBuffers(uint32_t requestCount, uint32_t casterCount, uint32_t batchCount,
+                                bool ecsMode);
     void releaseShadowGpuBuffers();
     bool updateShadowGpuData(const RenderScene& scene);
-    void addGpuShadowCullPass(RenderGraph& graph, const FramePassResources& resources);
+    void addGpuShadowCullPass(RenderGraph& graph, const FramePassResources& resources,
+                              uint32_t requestIndex = 0);
+    void prepareEcsGpuCompaction();
+    void addEcsGpuCompactionPass(RenderGraph& graph, const FramePassResources& resources);
+    bool prepareEcsIndirectCommands();
+    void releaseEcsIndirectBuffers();
+    void addEcsIndirectArgsPass(RenderGraph& graph, const FramePassResources& resources);
     void updateLightList();
     void updateCpuLightList();
     void updateLightListFeatureFlags();
@@ -281,6 +335,33 @@ class ForwardRenderer {
     void submitClusterStatsReadback();
     bool ensureClusterStatsReadbackTexture(uint16_t width, uint16_t height);
     void releaseClusterStatsReadbackTexture();
+    void pollHiZReadback();
+    void submitHiZReadback();
+    bool ensureHiZReadbackTexture(uint16_t width, uint16_t height);
+    void releaseHiZReadbackTexture();
+    void addHiZPasses(RenderGraph& graph, RenderGraphTextureHandle depth, uint16_t width,
+                      uint16_t height);
+    void pollPickReadback();
+    void submitPickReadback();
+    bool ensurePickReadbackTexture();
+    void releasePickReadbackTexture();
+    void addPickingPass(RenderGraph& graph, RenderGraphTextureHandle depth, uint16_t width,
+                        uint16_t height);
+    void addSelectionOutlinePass(RenderGraph& graph, RenderGraphTextureHandle color,
+                                 RenderGraphTextureHandle depth, uint16_t width,
+                                 uint16_t height);
+    void updateSelectedPick();
+    void renderPickingPass(gfx::Encoder& encoder, bgfx::ViewId view,
+                           gfx::FrameBufferHandle frameBuffer, uint16_t width, uint16_t height);
+    void renderSelectionOutlinePass(gfx::Encoder& encoder, bgfx::ViewId view,
+                                    gfx::FrameBufferHandle frameBuffer, uint16_t width,
+                                    uint16_t height);
+    void bindPickVertexBuffer(gfx::Encoder& encoder, const EcsPickInstance& instance,
+                              const GpuMesh& mesh) const;
+    void renderDepthPyramidMax(gfx::Encoder& encoder, bgfx::ViewId view,
+                               gfx::FrameBufferHandle frameBuffer, gfx::TextureHandle source,
+                               uint16_t sourceWidth, uint16_t sourceHeight, uint16_t width,
+                               uint16_t height);
     void updateClusterStatsFromCpu();
     void releaseLightListTexture();
     void releaseLightBigTileTexture();
@@ -291,6 +372,13 @@ class ForwardRenderer {
     void bindLightListTexture(gfx::Encoder& encoder, bool cluster) const;
     void updateEnvironmentUniforms();
     void bindProbeTextures(gfx::Encoder& encoder) const;
+    bool ensureLightmapTexture(gfx::ResourceManager& resources, const RenderScene& scene);
+    void bindLightmapTexture(gfx::Encoder& encoder) const;
+    bool bindInstancePropertyTexture(gfx::Encoder& encoder, const DrawItem& item) const;
+    void bindSkinMatrices(gfx::Encoder& encoder, const DrawItem& item, bool includePrevious = false) const;
+    void bindVertexBuffer(gfx::Encoder& encoder, const DrawItem& item, const GpuMesh& mesh) const;
+    void updateDeformation();
+    void addDeformationPass(RenderGraph& graph);
     bool ensureCookieAtlasTexture();
     void uploadCookieAtlas();
     void bindCookieAtlas(gfx::Encoder& encoder) const;
@@ -312,9 +400,9 @@ class ForwardRenderer {
     void releaseSsrHistory();
     bool ensureSsgiHistory(uint16_t width, uint16_t height);
     void releaseSsgiHistory();
-    void addShadowPass(RenderGraph& graph, RenderGraphTextureHandle directionalShadow,
-                       RenderGraphTextureHandle punctualShadow, RenderGraphTextureHandle areaShadow,
-                       const RenderScene& scene);
+    void addShadowPass(RenderGraph& graph, const FramePassResources& resources,
+                       RenderGraphTextureHandle directionalShadow, RenderGraphTextureHandle punctualShadow,
+                       RenderGraphTextureHandle areaShadow, const RenderScene& scene);
     void addGpuLightListPasses(RenderGraph& graph, const FramePassResources& resources);
     RenderGraphTextureHandle addContactShadowPass(RenderGraph& graph, const FramePassResources& resources,
                                                   bool deferred);
@@ -360,10 +448,16 @@ class ForwardRenderer {
                              RenderGraphTextureHandle presentationColor, DebugDisplayMode debugMode,
                              RenderGraphTextureHandle bloomColor = {}, RenderGraphTextureHandle taaHistory = {},
                              RenderGraphTextureHandle dofCoc = {});
+    gfx::BufferHandle instanceBufferFor(const DrawItem& item) const;
     bool drawShadowBatch(gfx::Encoder& encoder, bgfx::ViewId view, const DrawList& list, const DrawBatch& batch,
                          const RenderScene& scene);
+    bool submitEcsIndirect(gfx::Encoder& encoder, bgfx::ViewId view, const DrawItem& item,
+                           const GpuMesh& mesh, gfx::ProgramHandle program,
+                           gfx::BufferHandle instanceBuffer, uint32_t depth = 0);
     bool drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view, const DrawList& list, const DrawBatch& batch,
                           const RenderScene& scene, gfx::TextureHandle contactShadow, bool clusterList);
+    bool bindDeformedInstanceBatch(gfx::Encoder& encoder, const DrawItem& first);
+    void resetDeformDrawParams(gfx::Encoder& encoder) const;
     bool renderGpuShadowPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                              const RenderScene& scene, const ShadowRequest& request, uint32_t requestIndex);
     void renderShadowPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
@@ -460,7 +554,8 @@ class ForwardRenderer {
                             DebugDisplayMode debugMode,
                             gfx::TextureHandle exposureValue = {}, gfx::TextureHandle exposureHistogram = {},
                             gfx::TextureHandle colorGradingLut = {}, gfx::TextureHandle bloom = {},
-                            gfx::TextureHandle taaHistory = {}, gfx::TextureHandle dofCoc = {});
+                            gfx::TextureHandle taaHistory = {}, gfx::TextureHandle dofCoc = {},
+                            gfx::TextureHandle hiZDepth = {});
 
     gfx::ResourceManager* m_resources = nullptr;
     MaterialSystem m_materialSystem;
@@ -500,9 +595,15 @@ class ForwardRenderer {
     gfx::UniformHandle m_hdrSampler;
     gfx::TextureHandle m_environmentFallback;
     gfx::UniformHandle m_environmentSampler;
+    gfx::TextureHandle m_lightmapTexture;
+    gfx::TextureHandle m_lightmapFallback;
+    gfx::UniformHandle m_lightmapSampler;
+    Vec4 m_lightmapParams{};
     gfx::UniformHandle m_probeArraySampler;
     gfx::TextureHandle m_probeArrayFallback;
     gfx::UniformHandle m_cookieAtlasSampler;
+    gfx::UniformHandle m_instancePropertyTextureSampler;
+    gfx::UniformHandle m_instancePropertyTextureParams;
     gfx::TextureHandle m_cookieAtlasTexture;
     gfx::TextureHandle m_cookieAtlasFallback;
     gfx::TextureHandle m_ssaoFallback;
@@ -540,6 +641,17 @@ class ForwardRenderer {
     gfx::UniformHandle m_shadowPointSampler;
     gfx::UniformHandle m_shadowPointPunctualSampler;
     gfx::UniformHandle m_contactShadowSampler;
+    gfx::UniformHandle m_skinMatrices;
+    gfx::UniformHandle m_skinPrevMatrices;
+    gfx::UniformHandle m_deformParams;
+    gfx::UniformHandle m_deformOffsets;
+    gfx::UniformHandle m_morphParams;
+    gfx::UniformHandle m_deformDrawParams;
+    DeformationBuffers m_deformationBuffers;
+    bool m_skinComputeEnabled = false;
+    bool m_skinComputeActive = false;
+    uint32_t m_skinComputeDispatches = 0;
+
     gfx::UniformHandle m_depthSourceSampler;
     gfx::UniformHandle m_normalSampler;
     gfx::UniformHandle m_motionVectorSampler;
@@ -579,6 +691,44 @@ class ForwardRenderer {
     DrawList m_motionVectorDrawList;
     DrawList m_wireframeDrawList;
     const EcsDrawSource* m_ecsDrawSource = nullptr;
+    bool m_ecsOcclusionEnabled = false;
+    gfx::TextureHandle m_hiZReadbackTexture;
+    gfx::TextureHandle m_hiZDebugTexture;
+    gfx::TextureFormat m_hiZReadbackFormat = gfx::TextureFormat::RG32F;
+    uint8_t m_hiZReadbackComponents = 2;
+    uint16_t m_hiZReadbackWidth = 0;
+    uint16_t m_hiZReadbackHeight = 0;
+    uint32_t m_hiZReadbackFrame = 0;
+    bool m_hiZReadbackPending = false;
+    bool m_hiZMaxRecorded = false;
+    bool m_hiZReady = false;
+    bool m_hiZDebugValid = false;
+    bool m_hiZInvalidDepthLogged = false;
+    uint64_t m_hiZSequence = 0;
+    EcsOcclusionSnapshot m_hiZReadbackSnapshot;
+    EcsOcclusionSnapshot m_hiZReadySnapshot;
+    std::vector<float> m_hiZReadbackData;
+    std::vector<float> m_hiZReadyDepth;
+    gfx::UniformHandle m_pickViewProjUniform;
+    gfx::UniformHandle m_pickModelUniform;
+    gfx::UniformHandle m_pickIdUniform;
+    gfx::TextureHandle m_pickReadbackTexture;
+    std::array<uint8_t, 4> m_pickReadbackData{};
+    std::vector<EcsPickInstance> m_pickInstances;
+    EcsPickInstance m_selectedPick;
+    PickResult m_pickResult;
+    float m_pickX = 0.0f;
+    float m_pickY = 0.0f;
+    uint16_t m_pickPixelX = 0;
+    uint16_t m_pickPixelY = 0;
+    uint32_t m_pickReadbackFrame = 0;
+    uint32_t m_selectedPickSlot = UINT32_MAX;
+    uint64_t m_pickSequence = 0;
+    bool m_pickRequested = false;
+    bool m_pickQueued = false;
+    bool m_pickPassRecorded = false;
+    bool m_pickReadbackPending = false;
+    bool m_selectedPickValid = false;
     ViewState m_viewState;
     Camera m_camera;
     Vec3 m_cameraPosition{0.0f, 0.0f, 0.0f};
@@ -648,20 +798,36 @@ class ForwardRenderer {
     uint32_t m_volumetricFogPunctualLights = 0;
     uint32_t m_volumetricFogLocalVolumes = 0;
     uint32_t m_volumetricFogLocalMasks = 0;
+    gfx::UniformHandle m_shadowCullParamsUniform;
     gfx::BufferHandle m_shadowRequestBuffer;
     gfx::BufferHandle m_shadowCasterBuffer;
     gfx::BufferHandle m_shadowBatchBuffer;
+    gfx::BufferHandle m_shadowBatchBoundsBuffer;
     gfx::BufferHandle m_shadowInstanceBuffer;
     gfx::BufferHandle m_shadowIndirectBuffer;
     gfx::BufferHandle m_shadowStatsBuffer;
     uint32_t m_shadowGpuRequestCount = 0;
     uint32_t m_shadowGpuCasterCount = 0;
     uint32_t m_shadowGpuBatchCount = 0;
+    uint32_t m_shadowGpuInstanceStrideVec4 = 4;
+    bool m_shadowGpuEcsMode = false;
+    std::vector<uint32_t> m_shadowGpuBatchFirstCaster;
+    std::vector<uint32_t> m_shadowGpuBatchCasterCounts;
     bool m_shadowGpuCullingActive = false;
     bool m_shadowGpuIndirectActive = false;
     uint32_t m_shadowGpuCullDispatches = 0;
     uint32_t m_shadowIndirectDraws = 0;
     bool m_shadowGpuWarningLogged = false;
+    gfx::BufferHandle m_ecsCommandBuffer;
+    gfx::BufferHandle m_ecsIndirectBuffer;
+    gfx::BufferHandle m_ecsIndirectCpuBuffer;
+    uint32_t m_ecsIndirectRecordCount = 0;
+    bool m_ecsIndirectActive = false;
+    bool m_ecsNonForwardIndirectActive = false;
+    bool m_ecsIndirectCpuUpload = false;
+    uint32_t m_ecsIndirectDraws = 0;
+    uint32_t m_ecsGpuCompactionCount = 0;
+    bool m_ecsGpuCompactionActive = false;
     uint32_t m_shadowDrawnItems = 0;
     uint32_t m_shadowCulledItems = 0;
     uint16_t m_contactShadowWidth = 0;

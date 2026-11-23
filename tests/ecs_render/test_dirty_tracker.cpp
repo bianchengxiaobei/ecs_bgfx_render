@@ -111,6 +111,33 @@ TEST_CASE("DirtyTracker queues structural additions and removals") {
     CHECK(!tracker.any(DirtyFlags::Structural));
 }
 
+TEST_CASE("DirtyObserver marks HDRP material property changes") {
+    entt::registry registry;
+    RenderWorld renderWorld;
+    DirtyTracker tracker;
+    DirtyObserver observer(registry, renderWorld, tracker);
+
+    const entt::entity entity = makeRenderable(registry, 1.0f);
+    extractDirty(registry, renderWorld, tracker, true);
+    const std::uint32_t slot = renderWorld.find(entity);
+    REQUIRE(slot != RenderWorld::kInvalidSlot);
+    tracker.consume(DirtyFlags::All);
+
+    registry.emplace<ecs::HDRPMaterialPropertyBaseColor>(entity);
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Property));
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Structural));
+
+    tracker.consume(DirtyFlags::All);
+    registry.get<ecs::HDRPMaterialPropertyBaseColor>(entity).value.x = 0.5f;
+    registry.patch<ecs::HDRPMaterialPropertyBaseColor>(entity);
+    CHECK(tracker.flags(slot) == DirtyFlags::Property);
+
+    tracker.consume(DirtyFlags::All);
+    registry.remove<ecs::HDRPMaterialPropertyBaseColor>(entity);
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Property));
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Structural));
+}
+
 TEST_CASE("DirtyTracker maps entities to slots and falls back to additions") {
     RenderWorld renderWorld;
     DirtyTracker tracker;

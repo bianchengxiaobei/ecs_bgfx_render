@@ -491,6 +491,18 @@ bool applyLightLayer(render::RenderScene& scene, const nlohmann::json& object, s
         return false;
     }
     target->lightLayerMask = static_cast<uint16_t>(std::min<uint32_t>(mask, 0xffffu));
+
+    const auto occlusionMaskChannel = object.find("occlusionMaskChannel");
+    if (occlusionMaskChannel != object.end()) {
+        if (!occlusionMaskChannel->is_number_integer() || occlusionMaskChannel->get<int>() < -1 ||
+            occlusionMaskChannel->get<int>() > 3) {
+            if (error != nullptr) {
+                *error = "occlusionMaskChannel must be an integer in [-1, 3]";
+            }
+            return false;
+        }
+        target->occlusionMaskChannel = occlusionMaskChannel->get<int>();
+    }
     return true;
 }
 

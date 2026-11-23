@@ -1,38 +1,77 @@
 ﻿#include "app/backend.h"
+#include "app/debug_ui.h"
 #include "app/window.h"
 #include "core/log.h"
 #include "core/math.h"
 #include "ecs/components.h"
+#include "ecs/systems/frozen.h"
 #include "ecs/world.h"
 #include "ecs_asset/asset_registry.h"
 #include "ecs_asset/ecs_render_scene.h"
 #include "ecs_asset/instance_blob.h"
+#include "ecs_asset/material_override.h"
 #include "ecs_asset/scene_importer.h"
+#include "ecs_debug/debug_settings.h"
+#include "ecs_debug/stats.h"
+#include "ecs_lighting/probes.h"
 #include "ecs_render/batch_builder.h"
 #include "ecs_render/batch_table.h"
+#include "ecs_render/culling.h"
+#include "ecs_render/culling_splits.h"
+#include "ecs_render/culling_views.h"
+#include "ecs_render/draw_command.h"
 #include "ecs_render/ecs_batch_draw_source.h"
 #include "ecs_render/extraction.h"
 #include "ecs_render/graphics_archetype.h"
 #include "ecs_render/instance_batch_allocator.h"
 #include "ecs_render/instance_store.h"
+#include "ecs_render/lod.h"
+#include "ecs_render/material_property_registry.h"
 #include "ecs_render/upload.h"
 #include "gfx/device.h"
+#include "render/camera/view_state.h"
 #include "render/passes/forward_renderer.h"
 
 #include <bgfx/bgfx.h>
+#include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <iomanip>
 #include <memory>
+#include <span>
+#include <sstream>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
+
+struct TexturePropertyA {
+    hbg::Vec4 value;
+};
+struct TexturePropertyB {
+    hbg::Vec4 value;
+};
+struct TexturePropertyC {
+    hbg::Vec4 value;
+};
+struct TexturePropertyD {
+    hbg::Vec4 value;
+};
+struct TexturePropertyE {
+    hbg::Vec4 value;
+};
+struct TexturePropertyF {
+    hbg::Vec4 value;
+};
 
 hbg::asset::Mesh makeCubeMesh() {
     hbg::asset::Mesh mesh;
@@ -48,6 +87,14 @@ hbg::asset::Mesh makeCubeMesh() {
     mesh.vertices[7].position = hbg::Vec3(-0.5f, 0.5f, 0.5f);
     mesh.indices = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1,
                     3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2};
+    for (hbg::asset::MeshVertex& vertex : mesh.vertices) {
+        vertex.tangent = hbg::Vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        vertex.texcoord0 = hbg::Vec2(0.5f, 0.5f);
+        vertex.texcoord1 = hbg::Vec2(vertex.position.x + 0.5f, vertex.position.y + 0.5f);
+    }
+    mesh.hasTangents = true;
+    mesh.hasUv0 = true;
+    mesh.hasUv1 = true;
     mesh.bounds.min = hbg::Vec3(-0.5f, -0.5f, -0.5f);
     mesh.bounds.max = hbg::Vec3(0.5f, 0.5f, 0.5f);
 
@@ -56,6 +103,124 @@ hbg::asset::Mesh makeCubeMesh() {
     submesh.bounds = mesh.bounds;
     mesh.submeshes.push_back(submesh);
     return mesh;
+}
+
+hbg::Mat4 translation(float x, float y, float z);
+
+hbg::asset::Mesh makeSkinBarMesh(const bool oneBone, const bool fourBone, const bool sparse,
+                                   const bool morph, const bool skinned,
+                                   const bool sparse12 = false) {
+    hbg::asset::Mesh mesh;
+    mesh.name = "skin_bar";
+    mesh.vertices.resize(6);
+    for (std::uint32_t row = 0; row < 3; ++row) {
+        const float y = static_cast<float>(row);
+        mesh.vertices[row * 2 + 0].position = hbg::Vec3(-0.25f, y, 0.0f);
+        mesh.vertices[row * 2 + 1].position = hbg::Vec3(0.25f, y, 0.0f);
+        mesh.vertices[row * 2 + 0].texcoord0 = hbg::Vec2(0.0f, y * 0.5f);
+        mesh.vertices[row * 2 + 1].texcoord0 = hbg::Vec2(1.0f, y * 0.5f);
+    }
+    mesh.indices = {0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4};
+    mesh.boneWeights.resize(6);
+    for (std::uint32_t row = 0; row < 3; ++row) {
+        const float w1 = row == 0 ? 0.0f : (row == 1 ? 0.5f : 1.0f);
+        const float w0 = 1.0f - w1;
+        for (std::uint32_t column = 0; column < 2; ++column) {
+            const std::uint32_t index = row * 2 + column;
+            const hbg::Vec4 joints = oneBone ? hbg::Vec4(1.0f, 0.0f, 0.0f, 0.0f)
+                                             : (fourBone ? hbg::Vec4(0.0f, 1.0f, 0.0f, 1.0f)
+                                                         : hbg::Vec4(0.0f, 1.0f, 0.0f, 0.0f));
+            const hbg::Vec4 weights = oneBone ? hbg::Vec4(1.0f, 0.0f, 0.0f, 0.0f)
+                                              : (fourBone ? hbg::Vec4(0.4f, 0.3f, 0.2f, 0.1f)
+                                                          : hbg::Vec4(w0, w1, 0.0f, 0.0f));
+            mesh.boneWeights[index].weights = sparse ? hbg::Vec4(0.125f, 0.125f, 0.125f, 0.125f) : weights;
+            mesh.boneWeights[index].extraWeights = sparse ? hbg::Vec4(0.125f, 0.125f, 0.125f, 0.125f)
+                                                          : hbg::Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+            mesh.boneWeights[index].joints = sparse
+                ? std::array<std::uint32_t, 4>{0, 1, 2, 3}
+                : (oneBone ? std::array<std::uint32_t, 4>{1, 0, 0, 0}
+                           : (fourBone ? std::array<std::uint32_t, 4>{0, 1, 0, 1}
+                                       : std::array<std::uint32_t, 4>{0, 1, 0, 0}));
+            mesh.boneWeights[index].extraJoints = sparse
+                ? std::array<std::uint32_t, 4>{4, 5, 6, 7}
+                : std::array<std::uint32_t, 4>{0, 0, 0, 0};
+            mesh.vertices[index].skinJoints = sparse ? hbg::Vec4(0.0f, 1.0f, 2.0f, 3.0f) : joints;
+            mesh.vertices[index].skinWeights = sparse ? mesh.boneWeights[index].weights : weights;
+        }
+    }
+    if (sparse12) {
+        mesh.skinInfluenceRanges.resize(mesh.vertices.size());
+        for (std::size_t vertex = 0; vertex < mesh.vertices.size(); ++vertex) {
+            const std::uint32_t first = static_cast<std::uint32_t>(mesh.skinInfluences.size());
+            for (std::uint32_t influence = 0; influence < 12; ++influence) {
+                mesh.skinInfluences.push_back(
+                    hbg::asset::SkinInfluence{1.0f / 12.0f, influence});
+            }
+            mesh.skinInfluenceRanges[vertex] =
+                hbg::asset::SkinInfluenceRange{
+                    first, static_cast<std::uint32_t>(mesh.skinInfluences.size()) - first};
+            mesh.vertices[vertex].skinJoints = hbg::Vec4(0.0f, 1.0f, 2.0f, 3.0f);
+            mesh.vertices[vertex].skinWeights = hbg::Vec4(0.25f, 0.25f, 0.25f, 0.25f);
+        }
+    }
+    mesh.hasSkin = skinned;
+    mesh.hasTangents = false;
+    mesh.hasUv0 = true;
+    mesh.hasUv1 = true;
+    mesh.recomputeBounds();
+    mesh.generateNormals();
+
+    if (morph) {
+        hbg::asset::MorphTarget target;
+        target.name = "Shift";
+        target.positionDeltas.resize(mesh.vertices.size(), hbg::Vec3(0.35f, 0.0f, 0.0f));
+        mesh.morphTargets.push_back(target);
+        mesh.morphWeights = {1.0f};
+    }
+
+    hbg::asset::SubMesh submesh;
+    submesh.indexCount = static_cast<std::uint32_t>(mesh.indices.size());
+    submesh.bounds = mesh.bounds;
+    mesh.submeshes.push_back(submesh);
+    return mesh;
+}
+
+constexpr float kSkinBoundsTestOffset = 20.0f;
+
+hbg::asset::Skin makeSkinBar(const float angle, const bool sparse = false,
+                             const float offsetX = 0.0f, const bool sparse12 = false) {
+    hbg::asset::Skin skin;
+    skin.boneCount = sparse12 ? 12 : (sparse ? 8 : 2);
+    hbg::Mat4 inverseBind0 = hbg::Mat4::identity();
+    hbg::Mat4 inverseBind1 = translation(0.0f, -1.0f, 0.0f);
+    hbg::Mat4 rotation = hbg::Mat4::identity();
+    rotation.values[0] = std::cos(angle);
+    rotation.values[1] = std::sin(angle);
+    rotation.values[4] = -std::sin(angle);
+    rotation.values[5] = std::cos(angle);
+    const hbg::Mat4 joint1 = translation(0.0f, 1.0f, 0.0f) * rotation;
+    skin.jointWorld = {hbg::Mat4::identity(), joint1};
+    skin.inverseBindMatrices = {inverseBind0, inverseBind1};
+    skin.matrices = {inverseBind0, joint1 * inverseBind1};
+    if (sparse) {
+        for (std::uint32_t index = 2; index < skin.boneCount; ++index) {
+            const float t = static_cast<float>(index) / 7.0f;
+            hbg::Mat4 bone = translation(t * 0.35f, t * 1.4f, 0.0f) * rotation;
+            skin.jointWorld.push_back(bone);
+            skin.inverseBindMatrices.push_back(hbg::Mat4::identity());
+            skin.matrices.push_back(translation(0.0f, 0.0f, 0.0f) * bone);
+        }
+    }
+    if (offsetX != 0.0f) {
+        const hbg::Mat4 offset = translation(offsetX, 0.0f, 0.0f);
+        for (hbg::Mat4& matrix : skin.jointWorld) {
+            matrix = offset * matrix;
+        }
+        for (hbg::Mat4& matrix : skin.matrices) {
+            matrix = offset * matrix;
+        }
+    }
+    return skin;
 }
 
 hbg::Mat4 translation(float x, float y, float z) {
@@ -102,6 +267,21 @@ hbg::Mat4 dynamicTransform(const std::uint32_t index, const std::uint32_t count,
     matrix.values[12] = x;
     matrix.values[13] = y;
     matrix.values[14] = z;
+    return matrix;
+}
+
+hbg::Mat4 skinBenchTransform(const std::uint32_t index, const std::uint32_t count) {
+    constexpr std::uint32_t columns = 50;
+    const std::uint32_t rows = (std::max(count, 1u) + columns - 1u) / columns;
+    const std::uint32_t column = index % columns;
+    const std::uint32_t row = index / columns;
+    hbg::Mat4 matrix = hbg::Mat4::identity();
+    matrix.values[0] = 0.3f;
+    matrix.values[5] = 0.3f;
+    matrix.values[10] = 0.3f;
+    matrix.values[12] = (static_cast<float>(column) - static_cast<float>(columns - 1u) * 0.5f) * 0.1f;
+    matrix.values[13] =
+        (static_cast<float>(row) - static_cast<float>(rows - 1u) * 0.5f) * 0.1f;
     return matrix;
 }
 
@@ -178,6 +358,121 @@ hbg::render::Light makeLight() {
     return light;
 }
 
+hbg::render::Light makePointLight() {
+    hbg::render::Light light;
+    light.name = "point";
+    light.type = hbg::render::LightType::Point;
+    light.color = hbg::Vec3(0.85f, 0.9f, 1.0f);
+    light.intensity = 20.0f;
+    light.range = 8.0f;
+    light.castShadows = true;
+    light.shadowConfigured = true;
+    light.shadow.resolution = 512;
+    light.world = translation(1.0f, 2.0f, 1.0f);
+    return light;
+}
+
+hbg::asset::ImageAsset makeLightmapImage() {
+    hbg::asset::ImageAsset image;
+    image.name = "smoke_lightmap";
+    image.width = 8;
+    image.height = 8;
+    image.format = hbg::gfx::TextureFormat::RGBA32F;
+    image.pixels.resize(static_cast<std::size_t>(image.width) * image.height * 16u);
+    auto* texels = reinterpret_cast<float*>(image.pixels.data());
+    for (std::uint32_t y = 0; y < image.height; ++y) {
+        for (std::uint32_t x = 0; x < image.width; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / image.width;
+            const float v = (static_cast<float>(y) + 0.5f) / image.height;
+            const std::size_t offset =
+                (static_cast<std::size_t>(y) * image.width + x) * 4u;
+            texels[offset + 0] = 0.25f + 0.75f * u;
+            texels[offset + 1] = 0.15f + 0.70f * v;
+            texels[offset + 2] = 0.10f + 0.35f * (1.0f - u);
+            texels[offset + 3] = 1.0f;
+        }
+    }
+    return image;
+}
+
+hbg::asset::ImageAsset makeLightmapDirectionImage() {
+    hbg::asset::ImageAsset image;
+    image.name = "smoke_lightmap_direction";
+    image.width = 8;
+    image.height = 8;
+    image.format = hbg::gfx::TextureFormat::RGBA32F;
+    image.pixels.resize(static_cast<std::size_t>(image.width) * image.height * 16u);
+    auto* texels = reinterpret_cast<float*>(image.pixels.data());
+    for (std::uint32_t y = 0; y < image.height; ++y) {
+        for (std::uint32_t x = 0; x < image.width; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / image.width;
+            const float v = (static_cast<float>(y) + 0.5f) / image.height;
+            const std::size_t offset =
+                (static_cast<std::size_t>(y) * image.width + x) * 4u;
+            texels[offset + 0] = 0.5f + 0.35f * (u - 0.5f);
+            texels[offset + 1] = 0.5f + 0.25f * (v - 0.5f);
+            texels[offset + 2] = 0.5f - 0.20f * (u - 0.5f);
+            texels[offset + 3] = 0.60f + 0.20f * v;
+        }
+    }
+    return image;
+}
+
+hbg::asset::ImageAsset makeLightmapShadowMaskImage() {
+    hbg::asset::ImageAsset image;
+    image.name = "smoke_lightmap_shadow_mask";
+    image.width = 8;
+    image.height = 8;
+    image.format = hbg::gfx::TextureFormat::RGBA32F;
+    image.pixels.resize(static_cast<std::size_t>(image.width) * image.height * 16u);
+    auto* texels = reinterpret_cast<float*>(image.pixels.data());
+    for (std::uint32_t y = 0; y < image.height; ++y) {
+        for (std::uint32_t x = 0; x < image.width; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / image.width;
+            const float v = (static_cast<float>(y) + 0.5f) / image.height;
+            const std::size_t offset =
+                (static_cast<std::size_t>(y) * image.width + x) * 4u;
+            texels[offset + 0] = 1.0f;
+            texels[offset + 1] = 0.75f + 0.25f * u;
+            texels[offset + 2] = 0.50f + 0.50f * v;
+            texels[offset + 3] = 1.0f;
+        }
+    }
+    return image;
+}
+
+hbg::ecs_lighting::ProbeSet makeProbeSet() {
+    hbg::ecs_lighting::ProbeSet set;
+    const std::array<hbg::Vec3, 8> positions{
+        hbg::Vec3(-4.0f, -4.0f, -4.0f), hbg::Vec3(4.0f, -4.0f, -4.0f),
+        hbg::Vec3(4.0f, 4.0f, -4.0f), hbg::Vec3(-4.0f, 4.0f, -4.0f),
+        hbg::Vec3(-4.0f, -4.0f, 4.0f), hbg::Vec3(4.0f, -4.0f, 4.0f),
+        hbg::Vec3(4.0f, 4.0f, 4.0f), hbg::Vec3(-4.0f, 4.0f, 4.0f)};
+    const std::array<hbg::Vec3, 8> colors{
+        hbg::Vec3(0.20f, 0.35f, 0.90f), hbg::Vec3(0.90f, 0.20f, 0.20f),
+        hbg::Vec3(0.95f, 0.55f, 0.20f), hbg::Vec3(0.20f, 0.90f, 0.30f),
+        hbg::Vec3(0.40f, 0.20f, 0.90f), hbg::Vec3(0.90f, 0.20f, 0.80f),
+        hbg::Vec3(0.95f, 0.95f, 0.70f), hbg::Vec3(0.70f, 0.95f, 0.70f)};
+    for (std::size_t index = 0; index < positions.size(); ++index) {
+        set.probes.push_back(
+            hbg::ecs_lighting::ProbeSample{positions[index],
+                                           hbg::ecs_lighting::makeConstantSH(colors[index])});
+    }
+    set.tetrahedra = {{{0, 1, 2, 6}, {0, 2, 3, 6}, {0, 3, 7, 6},
+                       {0, 7, 4, 6}, {0, 4, 5, 6}, {0, 5, 1, 6}}};
+    return set;
+}
+
+hbg::ecs_asset::TextureHandle addSolidImage(hbg::ecs_asset::AssetRegistry& assets, std::string name,
+                                             const std::array<std::uint8_t, 4>& rgba) {
+    hbg::asset::ImageAsset image;
+    image.name = std::move(name);
+    image.width = 1;
+    image.height = 1;
+    image.pixels.assign(rgba.begin(), rgba.end());
+    return assets.addImage(image.name, std::move(image));
+}
+
 hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry& assets,
                                            const std::vector<hbg::Mat4>& transforms,
                                            const std::vector<hbg::Mat4>& previousTransforms,
@@ -225,7 +520,7 @@ hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry&
     return scene;
 }
 
-hbg::gfx::VertexLayout makeInstanceLayout() {
+hbg::gfx::VertexLayout makeInstanceLayout(const bool materialProperties = false) {
     hbg::gfx::VertexLayout layout;
     layout.add(bgfx::Attrib::TexCoord0, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
@@ -234,8 +529,18 @@ hbg::gfx::VertexLayout makeInstanceLayout() {
         .add(bgfx::Attrib::TexCoord4, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord5, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord6, 4, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord7, 4, bgfx::AttribType::Float)
-        .end();
+        .add(bgfx::Attrib::TexCoord7, 4, bgfx::AttribType::Float);
+    if (materialProperties) {
+        layout.add(bgfx::Attrib::TexCoord8, 4, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord9, 4, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord10, 4, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord11, 4, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord12, 4, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord13, 4, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord14, 4, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord15, 4, bgfx::AttribType::Float);
+    }
+    layout.end();
     return layout;
 }
 
@@ -276,6 +581,68 @@ bool validateInstanceStore(hbg::gfx::ResourceManager& resources) {
     return true;
 }
 
+std::string describeEntity(hbg::ecs::World& world,
+                           const hbg::ecs_render::RenderWorld& renderWorld,
+                           const std::uint32_t slot) {
+    if (slot >= renderWorld.slotCount() || !renderWorld.validSlot(slot)) {
+        return "No entity selected";
+    }
+    const entt::entity entity = renderWorld.entity(slot);
+    entt::registry& registry = world.registry();
+    if (!registry.valid(entity)) {
+        return "No entity selected";
+    }
+
+    std::ostringstream text;
+    text << std::fixed << std::setprecision(3);
+    text << "slot " << slot << "  entity " << static_cast<std::uint32_t>(entity) << '\n';
+    text << "batch " << static_cast<std::uint32_t>(renderWorld.batchId(slot))
+         << "  slot-in-batch " << renderWorld.slotInBatch(slot) << '\n';
+    if (const auto* transform = registry.try_get<hbg::ecs::LocalToWorld>(entity)) {
+        const float* matrix = transform->value.data();
+        text << "position (" << matrix[12] << ", " << matrix[13] << ", " << matrix[14] << ")\n";
+    }
+    if (const auto* bounds = registry.try_get<hbg::ecs::WorldRenderBounds>(entity)) {
+        text << "world bounds min (" << bounds->value.min.x << ", " << bounds->value.min.y << ", "
+             << bounds->value.min.z << ") max (" << bounds->value.max.x << ", "
+             << bounds->value.max.y << ", " << bounds->value.max.z << ")\n";
+    }
+    if (const auto* info = registry.try_get<hbg::ecs::MaterialMeshInfo>(entity)) {
+        text << "mesh " << info->meshArrayIndex() << "  material " << info->materialArrayIndex()
+             << "  submesh " << static_cast<int>(info->submesh) << '\n';
+    }
+    if (const auto* filter = registry.try_get<hbg::ecs::RenderFilterSettings>(entity)) {
+        text << "layer " << filter->layer << "  shadow "
+             << static_cast<int>(filter->shadowCastingMode) << "  motion "
+             << static_cast<int>(filter->motionMode) << "  receiveShadows "
+             << (filter->receiveShadows ? "true" : "false") << '\n';
+    }
+    if (const auto* lod = registry.try_get<hbg::ecs::LODRange>(entity)) {
+        text << "LOD [" << lod->minDist << ", " << lod->maxDist << "]\n";
+    }
+    if (const auto* skin = registry.try_get<hbg::ecs::SkinAssetHandle>(entity)) {
+        text << "skin " << skin->value << '\n';
+    }
+    text << "tags:";
+        if (registry.all_of<hbg::ecs::StaticTag>(entity)) {
+            text << " static";
+        }
+        if (registry.all_of<hbg::ecs::FrozenRenderSceneTag>(entity)) {
+            text << " frozen";
+        }
+        if (registry.all_of<hbg::ecs::PerInstanceCullingTag>(entity)) {
+        text << " per-instance-culling";
+    }
+    if (registry.all_of<hbg::ecs::DepthSortedTag>(entity)) {
+        text << " depth-sorted";
+    }
+    if (registry.all_of<hbg::ecs::DisableRendering>(entity)) {
+        text << " disabled";
+    }
+    text << '\n';
+    return text.str();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -290,13 +657,64 @@ int main(int argc, char** argv) {
     std::string mode = "ecs";
     std::string screenshot;
     bool shadows = false;
+    bool punctualShadow = false;
+    bool gpuShadow = false;
     bool deferred = false;
     bool motion = false;
     bool transparent = false;
     bool unlit = false;
+    bool materialProperties = false;
+    bool textureProperties = false;
+    bool lightmap = false;
+    bool lightmapDirection = false;
+    bool lightmapShadowMask = false;
+    bool probeOcclusion = false;
+    hbg::ecs_lighting::ProbeUsage probeUsage = hbg::ecs_lighting::ProbeUsage::Off;
+    std::string materialOverridesPath;
+    std::string materialOverridesOutPath;
+    bool materialEditor = false;
+    bool materialOverridesRuntime = false;
+    bool alphaClip = false;
+    bool normalMap = false;
+    bool maskMap = false;
+    bool doubleSided = false;
     bool toggleFilter = false;
     bool toggleShadows = false;
     bool ecsBench = false;
+    bool cullBench = false;
+    bool commandPath = true;
+    bool hiZ = false;
+    bool hiZScene = false;
+    bool hiZView = false;
+    bool multiView = false;
+    bool multiViewBench = false;
+    bool freezeStatic = false;
+    float pickX = 0.5f;
+    float pickY = 0.5f;
+    bool pickArgPending = false;
+    std::uint32_t selectSlot = UINT32_MAX;
+    std::uint32_t pickIncludeSlot = UINT32_MAX;
+    std::uint32_t pickExcludeSlot = UINT32_MAX;
+    std::uint32_t pickIncludeEntity = UINT32_MAX;
+    std::uint32_t pickExcludeEntity = UINT32_MAX;
+    bool ecsStats = false;
+    std::uint32_t statsInterval = 1;
+    bool statsUi = false;
+    bool forceInstanceDataUpload = false;
+    bool skin = false;
+    bool skinCompute = false;
+    bool skinCpu = false;
+    bool skinOneBone = false;
+    bool skinFourBone = false;
+    bool skinSparse = false;
+    bool skinSparse12 = false;
+    bool skinMorph = false;
+    bool skinBounds = false;
+    bool skinBoundsTest = false;
+    bool morphOnly = false;
+    float morphWeight = 1.0f;
+    std::uint32_t skinInstances = 0;
+    std::uint32_t cullThreads = 0;
     bool staticExplicit = false;
     bgfx::RendererType::Enum backend = bgfx::RendererType::Direct3D11;
 
@@ -316,6 +734,12 @@ int main(int argc, char** argv) {
             screenshot = argument.substr(13);
         } else if (argument == "--shadows") {
             shadows = true;
+        } else if (argument == "--punctual-shadow") {
+            shadows = true;
+            punctualShadow = true;
+        } else if (argument == "--gpu-shadow") {
+            shadows = true;
+            gpuShadow = true;
         } else if (argument == "--deferred") {
             deferred = true;
         } else if (argument == "--motion") {
@@ -324,12 +748,208 @@ int main(int argc, char** argv) {
             transparent = true;
         } else if (argument == "--unlit") {
             unlit = true;
+        } else if (argument == "--material-properties") {
+            materialProperties = true;
+        } else if (argument == "--lightmap") {
+            lightmap = true;
+        } else if (argument == "--lightmap-direction") {
+            lightmap = true;
+            lightmapDirection = true;
+        } else if (argument == "--lightmap-shadow-mask") {
+            lightmap = true;
+            lightmapShadowMask = true;
+        } else if (argument == "--probe-occlusion") {
+            probeOcclusion = true;
+        } else if (argument.rfind("--probe=", 0) == 0) {
+            const std::string value = argument.substr(8);
+            if (value == "off" || value == "none") {
+                probeUsage = hbg::ecs_lighting::ProbeUsage::Off;
+            } else if (value == "ambient") {
+                probeUsage = hbg::ecs_lighting::ProbeUsage::Ambient;
+            } else if (value == "custom") {
+                probeUsage = hbg::ecs_lighting::ProbeUsage::Custom;
+            } else if (value == "blend") {
+                probeUsage = hbg::ecs_lighting::ProbeUsage::Blend;
+            } else {
+                std::fprintf(stderr, "unknown --probe value: %s\n", value.c_str());
+                return 2;
+            }
+        } else if (argument == "--texture-properties") {
+            materialProperties = true;
+            textureProperties = true;
+        } else if (argument.rfind("--material-overrides=", 0) == 0) {
+            materialOverridesPath = argument.substr(21);
+            if (materialOverridesPath.empty()) {
+                std::fprintf(stderr, "--material-overrides requires a JSON path\n");
+                return 2;
+            }
+            materialProperties = true;
+        } else if (argument.rfind("--material-overrides-out=", 0) == 0) {
+            materialOverridesOutPath = argument.substr(25);
+            if (materialOverridesOutPath.empty()) {
+                std::fprintf(stderr, "--material-overrides-out requires a JSON path\n");
+                return 2;
+            }
+        } else if (argument == "--material-editor") {
+            materialEditor = true;
+            materialProperties = true;
+        } else if (argument == "--material-overrides-runtime") {
+            materialOverridesRuntime = true;
+            materialProperties = true;
+        } else if (argument == "--alpha-clip") {
+            alphaClip = true;
+        } else if (argument == "--normal-map") {
+            normalMap = true;
+        } else if (argument == "--mask-map") {
+            maskMap = true;
+        } else if (argument == "--double-sided") {
+            doubleSided = true;
         } else if (argument == "--dynamic") {
             dynamic = 10000;
         } else if (argument.rfind("--dynamic=", 0) == 0) {
             dynamic = static_cast<std::uint32_t>(std::strtoul(argument.c_str() + 10, nullptr, 10));
         } else if (argument == "--ecs-bench") {
             ecsBench = true;
+        } else if (argument == "--cull-bench") {
+            cullBench = true;
+        } else if (argument == "--ecs-stats") {
+            ecsStats = true;
+        } else if (argument.rfind("--ecs-stats=", 0) == 0) {
+            statsInterval = static_cast<std::uint32_t>(
+                std::strtoul(argument.c_str() + 12, nullptr, 10));
+            ecsStats = true;
+        } else if (argument == "--stats-ui") {
+            ecsStats = true;
+            statsUi = true;
+        } else if (argument == "--force-instance-upload") {
+            forceInstanceDataUpload = true;
+        } else if (argument == "--skin") {
+            skin = true;
+        } else if (argument == "--skin-one-bone") {
+            skin = true;
+            skinOneBone = true;
+        } else if (argument == "--skin-four-bone") {
+            skin = true;
+            skinFourBone = true;
+        } else if (argument == "--skin-sparse") {
+            skin = true;
+            skinCompute = true;
+            skinSparse = true;
+        } else if (argument == "--skin-sparse-12") {
+            skin = true;
+            skinCompute = true;
+            skinSparse = true;
+            skinSparse12 = true;
+        } else if (argument == "--skin-compute") {
+            skin = true;
+            skinCompute = true;
+        } else if (argument == "--skin-cpu") {
+            skin = true;
+            skinCompute = true;
+            skinCpu = true;
+        } else if (argument == "--skin-bounds") {
+            skin = true;
+            skinCompute = true;
+            skinBounds = true;
+        } else if (argument == "--skin-bounds-test") {
+            skin = true;
+            skinCompute = true;
+            skinOneBone = true;
+            skinBoundsTest = true;
+        } else if (argument == "--skin-morph") {
+            skin = true;
+            skinCompute = true;
+            skinMorph = true;
+        } else if (argument == "--morph-only") {
+            skin = true;
+            skinCompute = true;
+            skinMorph = true;
+            morphOnly = true;
+        } else if (argument.rfind("--morph-weight=", 0) == 0) {
+            skin = true;
+            skinCompute = true;
+            skinMorph = true;
+            morphWeight = std::strtof(argument.c_str() + 15, nullptr);
+        } else if (argument.rfind("--skin-instances=", 0) == 0) {
+            skin = true;
+            skinInstances = static_cast<std::uint32_t>(
+                std::strtoul(argument.c_str() + 17, nullptr, 10));
+            if (skinInstances == 0) {
+                std::fprintf(stderr, "--skin-instances requires a positive count\n");
+                return 2;
+            }
+        } else if (argument == "--no-command-path") {
+            commandPath = false;
+        } else if (argument == "--hi-z") {
+            hiZ = true;
+        } else if (argument == "--hi-z-scene") {
+            hiZ = true;
+            hiZScene = true;
+        } else if (argument == "--hi-z-view") {
+            hiZ = true;
+            hiZView = true;
+        } else if (argument == "--multi-view") {
+            multiView = true;
+        } else if (argument == "--multi-view-bench") {
+            multiView = true;
+            multiViewBench = true;
+        } else if (argument == "--freeze-static") {
+            freezeStatic = true;
+        } else if (argument.rfind("--pick=", 0) == 0) {
+            const char* value = argument.c_str() + 7;
+            char* endX = nullptr;
+            char* endY = nullptr;
+            pickX = std::strtof(value, &endX);
+            pickY = endX != nullptr && *endX == ',' ? std::strtof(endX + 1, &endY) : 0.0f;
+            if (endX == value || endX == nullptr || *endX != ',' || endY == nullptr ||
+                endY == endX + 1 || *endY != '\0' || !std::isfinite(pickX) ||
+                !std::isfinite(pickY)) {
+                std::fprintf(stderr, "--pick requires normalized x,y coordinates\n");
+                return 2;
+            }
+            pickArgPending = true;
+        } else if (argument.rfind("--select=", 0) == 0) {
+            selectSlot = static_cast<std::uint32_t>(
+                std::strtoul(argument.c_str() + 9, nullptr, 10));
+        } else if (argument.rfind("--pick-include=", 0) == 0) {
+            const char* value = argument.c_str() + 15;
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(value, &end, 10);
+            if (end == value || end == nullptr || *end != '\0' || parsed >= UINT32_MAX) {
+                std::fprintf(stderr, "--pick-include requires a slot index\n");
+                return 2;
+            }
+            pickIncludeSlot = static_cast<std::uint32_t>(parsed);
+        } else if (argument.rfind("--pick-exclude=", 0) == 0) {
+            const char* value = argument.c_str() + 15;
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(value, &end, 10);
+            if (end == value || end == nullptr || *end != '\0' || parsed >= UINT32_MAX) {
+                std::fprintf(stderr, "--pick-exclude requires a slot index\n");
+                return 2;
+            }
+            pickExcludeSlot = static_cast<std::uint32_t>(parsed);
+        } else if (argument.rfind("--pick-include-entity=", 0) == 0) {
+            const char* value = argument.c_str() + 22;
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(value, &end, 10);
+            if (end == value || end == nullptr || *end != '\0' || parsed >= UINT32_MAX) {
+                std::fprintf(stderr, "--pick-include-entity requires an entity index\n");
+                return 2;
+            }
+            pickIncludeEntity = static_cast<std::uint32_t>(parsed);
+        } else if (argument.rfind("--pick-exclude-entity=", 0) == 0) {
+            const char* value = argument.c_str() + 22;
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(value, &end, 10);
+            if (end == value || end == nullptr || *end != '\0' || parsed >= UINT32_MAX) {
+                std::fprintf(stderr, "--pick-exclude-entity requires an entity index\n");
+                return 2;
+            }
+            pickExcludeEntity = static_cast<std::uint32_t>(parsed);
+        } else if (argument.rfind("--cull-threads=", 0) == 0) {
+            cullThreads = static_cast<std::uint32_t>(
+                std::strtoul(argument.c_str() + 15, nullptr, 10));
         } else if (argument.rfind("--static=", 0) == 0) {
             staticCount = static_cast<std::uint32_t>(std::strtoul(argument.c_str() + 9, nullptr, 10));
             staticExplicit = true;
@@ -349,9 +969,13 @@ int main(int argc, char** argv) {
         } else {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
                                  "[--frames=N] [--width=N] [--height=N] [--dynamic[=N]] "
-                                 "[--ecs-bench] [--static=N] [--visible=N] [--screenshot=path] "
-                                 "[--shadows] [--toggle-shadows] [--toggle-filter] [--deferred] "
-                                 "[--motion] [--transparent] [--unlit]\n",
+                                 "[--ecs-bench] [--cull-bench] [--no-command-path] [--hi-z] [--hi-z-scene] [--hi-z-view] [--freeze-static] [--pick=x,y] [--select=slot] [--pick-include=slot] [--pick-exclude=slot] [--pick-include-entity=ID] [--pick-exclude-entity=ID] [--cull-threads=N] [--static=N] [--visible=N] [--screenshot=path] "
+                                 "[--shadows] [--punctual-shadow] [--gpu-shadow] [--toggle-shadows] [--toggle-filter] [--deferred] "
+                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend] "
+                                 "[--ecs-stats[=N]] [--stats-ui] [--force-instance-upload] "
+                                 "[--texture-properties] [--material-overrides=path] [--material-overrides-out=path] [--material-overrides-runtime] [--material-editor] [--alpha-clip] "
+                                 "[--normal-map] [--mask-map] [--double-sided] [--multi-view] [--multi-view-bench] [--skin] [--skin-compute] "
+                                 "[--skin-instances=N] [--skin-one-bone|--skin-four-bone|--skin-sparse|--skin-sparse-12] [--skin-compute] [--skin-cpu] [--skin-bounds] [--skin-bounds-test] [--skin-morph|--morph-only] [--morph-weight=W]\n",
                          argv[0]);
             return 2;
         }
@@ -364,8 +988,85 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--static/--ecs-bench supports only --mode=ecs\n");
         return 2;
     }
+    if (cullBench && mode != "ecs") {
+        std::fprintf(stderr, "--cull-bench supports only --mode=ecs\n");
+        return 2;
+    }
+    if ((pickArgPending || selectSlot != UINT32_MAX || pickIncludeSlot != UINT32_MAX ||
+         pickExcludeSlot != UINT32_MAX || pickIncludeEntity != UINT32_MAX ||
+         pickExcludeEntity != UINT32_MAX) &&
+        mode != "ecs") {
+        std::fprintf(stderr, "--pick/--select/--pick-include/--pick-exclude support only --mode=ecs\n");
+        return 2;
+    }
+    if (freezeStatic && mode != "ecs") {
+        std::fprintf(stderr, "--freeze-static supports only --mode=ecs\n");
+        return 2;
+    }
+    if (multiView && mode != "ecs") {
+        std::fprintf(stderr, "--multi-view supports only --mode=ecs\n");
+        return 2;
+    }
+    if (mode == "reference" && !materialOverridesPath.empty()) {
+        std::fprintf(stderr, "--material-overrides supports only --mode=ecs\n");
+        return 2;
+    }
+    if (mode == "reference" &&
+        (!materialOverridesOutPath.empty() || materialEditor || materialOverridesRuntime)) {
+        std::fprintf(stderr,
+                     "--material-overrides-out/--material-editor/--material-overrides-runtime "
+                     "support only --mode=ecs\n");
+        return 2;
+    }
+    if (materialEditor && !statsUi) {
+        std::fprintf(stderr, "--material-editor requires --stats-ui\n");
+        return 2;
+    }
+    if (!materialOverridesOutPath.empty() && materialOverridesPath.empty() && !materialEditor) {
+        std::fprintf(stderr, "--material-overrides-out requires --material-overrides or --material-editor\n");
+        return 2;
+    }
+    if (materialOverridesRuntime && materialOverridesPath.empty() && !materialEditor) {
+        std::fprintf(stderr, "--material-overrides-runtime requires --material-overrides or --material-editor\n");
+        return 2;
+    }
+    if (mode == "reference" && textureProperties) {
+        std::fprintf(stderr, "--texture-properties supports only --mode=ecs\n");
+        return 2;
+    }
+    if (mode == "reference" && lightmap) {
+        std::fprintf(stderr, "--lightmap supports only --mode=ecs\n");
+        return 2;
+    }
+    if (mode == "reference" && probeUsage != hbg::ecs_lighting::ProbeUsage::Off) {
+        std::fprintf(stderr, "--probe supports only --mode=ecs\n");
+        return 2;
+    }
+    if (probeOcclusion && probeUsage != hbg::ecs_lighting::ProbeUsage::Custom) {
+        std::fprintf(stderr, "--probe-occlusion requires --probe=custom\n");
+        return 2;
+    }
+    if (skin && (staticCount > 0 || dynamic > 0)) {
+        std::fprintf(stderr, "--skin supports only the default scene\n");
+        return 2;
+    }
+    std::vector<hbg::ecs_asset::MaterialOverride> materialOverrides;
+    if (!materialOverridesPath.empty()) {
+        std::string overrideError;
+        if (!hbg::ecs_asset::loadMaterialOverrides(materialOverridesPath, materialOverrides,
+                                                   &overrideError)) {
+            std::fprintf(stderr, "material override load failed: %s\n", overrideError.c_str());
+            return 1;
+        }
+        if (materialOverrides.empty()) {
+            std::fprintf(stderr, "material override file contains no overrides\n");
+            return 1;
+        }
+    }
+    const std::uint32_t skinInstanceCount = skinInstances > 0 ? skinInstances : 3u;
     const std::uint32_t instanceCount =
-        staticCount > 0 ? staticCount + dynamic : (dynamic > 0 ? dynamic : 3u);
+        staticCount > 0 ? staticCount + dynamic
+                        : (dynamic > 0 ? dynamic : (skin ? skinInstanceCount : 3u));
     visibleCount = std::min(visibleCount, instanceCount);
     const std::uint32_t staticVisibleCount =
         staticCount > 0 ? std::min(staticCount, visibleCount > dynamic ? visibleCount - dynamic : 0u)
@@ -373,6 +1074,17 @@ int main(int argc, char** argv) {
 
     hbg::ecs::World world;
     hbg::ecs_asset::AssetRegistry assets;
+    const hbg::ecs_lighting::ProbeSet probeSet = makeProbeSet();
+    hbg::ecs::SHCoefficients customProbeSH =
+        hbg::ecs_lighting::makeConstantSH(hbg::Vec3(0.55f, 0.80f, 0.65f));
+    if (probeOcclusion) {
+        customProbeSH.sh[7] = hbg::Vec4(1.0f, 1.0f, 0.5f, 1.0f);
+    }
+    std::string probeError;
+    if (!hbg::ecs_lighting::validateProbeSet(probeSet, &probeError)) {
+        std::fprintf(stderr, "probe set validation failed: %s\n", probeError.c_str());
+        return 1;
+    }
     hbg::asset::Material material;
     std::string materialName = "default";
     if (transparent) {
@@ -388,9 +1100,103 @@ int main(int argc, char** argv) {
         material.baseColorFactor = hbg::Vec4(0.85f, 0.2f, 0.1f, 1.0f);
         materialName = "unlit";
     }
-    const hbg::ecs_asset::MeshHandle meshHandle = assets.addMesh("cube", makeCubeMesh());
+    if (alphaClip) {
+        material.name = "alpha_clip";
+        material.alphaMode = hbg::asset::AlphaMode::Mask;
+        material.alphaCutoff = 0.5f;
+        materialName = "alpha_clip";
+    }
+    if (lightmap) {
+        material.metallic = 0.0f;
+        material.roughness = 0.85f;
+    }
+    if (probeUsage != hbg::ecs_lighting::ProbeUsage::Off) {
+        material.metallic = 0.0f;
+        material.roughness = 0.85f;
+    }
+    if (normalMap) {
+        const hbg::ecs_asset::TextureHandle normalHandle =
+            addSolidImage(assets, "smoke_normal", {192, 192, 255, 255});
+        if (!normalHandle.valid()) {
+            std::fprintf(stderr, "failed to create normal map image\n");
+            return 1;
+        }
+        material.normalTexture.imageIndex = static_cast<int>(normalHandle.value);
+        materialName += "_normal";
+    }
+    if (maskMap) {
+        const hbg::ecs_asset::TextureHandle maskHandle =
+            addSolidImage(assets, "smoke_mask", {255, 96, 32, 255});
+        if (!maskHandle.valid()) {
+            std::fprintf(stderr, "failed to create mask map image\n");
+            return 1;
+        }
+        material.metallicRoughnessTexture.imageIndex = static_cast<int>(maskHandle.value);
+        material.occlusionTexture.imageIndex = static_cast<int>(maskHandle.value);
+        materialName += "_mask";
+    }
+    if (doubleSided) {
+        material.doubleSided = true;
+        materialName += "_double";
+    }
+    const hbg::ecs_asset::MeshHandle meshHandle =
+        skin ? assets.addMesh("skin_bar", makeSkinBarMesh(skinOneBone, skinFourBone, skinSparse,
+                                                           skinMorph, !morphOnly, skinSparse12))
+             : assets.addMesh("cube", makeCubeMesh());
+    const hbg::ecs_asset::SkinHandle skinHandle =
+        skin ? assets.addSkin("skin_bar.skin",
+                              makeSkinBar(0.55f, skinSparse,
+                                          skinBoundsTest ? kSkinBoundsTestOffset : 0.0f,
+                                          skinSparse12))
+             : hbg::ecs_asset::SkinHandle{};
     const hbg::ecs_asset::MaterialHandle materialHandle =
         assets.addMaterial(materialName, material);
+    if (materialEditor && materialOverrides.empty()) {
+        hbg::ecs_asset::MaterialOverride custom;
+        custom.name = "Custom";
+        custom.baseMaterial = materialName;
+        custom.properties = {
+            {"_BaseColor", material.baseColorFactor, 4},
+            {"_EmissiveColor",
+             hbg::Vec4(material.emissiveFactor.x * material.emissiveStrength,
+                       material.emissiveFactor.y * material.emissiveStrength,
+                       material.emissiveFactor.z * material.emissiveStrength, 0.0f),
+             3},
+            {"_AlphaCutoff", hbg::Vec4(material.alphaCutoff, 0.0f, 0.0f, 0.0f), 1},
+            {"_Metallic", hbg::Vec4(material.metallic, 0.0f, 0.0f, 0.0f), 1},
+            {"_Smoothness", hbg::Vec4(1.0f - material.roughness, 0.0f, 0.0f, 0.0f), 1},
+        };
+        materialOverrides.push_back(std::move(custom));
+    }
+    if (!materialOverrides.empty()) {
+        std::string overrideValidationError;
+        if (!hbg::ecs_asset::validateMaterialOverrides(materialOverrides, assets,
+                                                       &overrideValidationError)) {
+            std::fprintf(stderr, "material override validation failed: %s\n",
+                         overrideValidationError.c_str());
+            return 1;
+        }
+        for (const hbg::ecs_asset::MaterialOverride& materialOverride : materialOverrides) {
+            if (materialOverride.baseMaterial != materialName) {
+                std::fprintf(stderr,
+                             "material override '%s' baseMaterial '%s' does not match '%s'\n",
+                             materialOverride.name.c_str(),
+                             materialOverride.baseMaterial.c_str(), materialName.c_str());
+                return 1;
+            }
+        }
+        if (!materialOverridesOutPath.empty()) {
+            std::string overrideSaveError;
+            if (!hbg::ecs_asset::saveMaterialOverrides(
+                    materialOverridesOutPath, materialOverrides, &overrideSaveError)) {
+                std::fprintf(stderr, "material override save failed: %s\n",
+                             overrideSaveError.c_str());
+                return 1;
+            }
+            HBG_LOGI("saved material overrides to {}", materialOverridesOutPath);
+        }
+        HBG_LOGI("loaded {} material overrides", materialOverrides.size());
+    }
 
     hbg::ecs_asset::InstanceGroup staticGroup;
     hbg::ecs_asset::InstanceBlob staticBlob;
@@ -432,12 +1238,25 @@ int main(int argc, char** argv) {
     hbg::ecs_asset::InstanceGroup defaultGroup;
     hbg::ecs_asset::InstanceBlob defaultBlob;
     if (staticCount == 0 && dynamic == 0) {
+        const std::uint32_t defaultCount = skin ? skinInstanceCount : 3u;
         defaultGroup.mesh = assets.meshName(meshHandle);
         defaultGroup.material = assets.materialName(materialHandle);
-        defaultGroup.count = 3;
+        defaultGroup.count = defaultCount;
         defaultGroup.isStatic = true;
-        defaultBlob.count = 3;
-        if (transparent) {
+        defaultBlob.count = defaultCount;
+        if (skin && defaultCount != 3u) {
+            defaultBlob.transforms.reserve(defaultCount);
+            for (std::uint32_t index = 0; index < defaultCount; ++index) {
+                defaultBlob.transforms.push_back(skinBenchTransform(index, defaultCount));
+            }
+        } else if (hiZScene) {
+            hbg::Mat4 occluder = translation(0.0f, 0.0f, 0.0f);
+            occluder.values[0] = 4.0f;
+            occluder.values[5] = 4.0f;
+            occluder.values[10] = 4.0f;
+            defaultBlob.transforms = {occluder, translation(0.0f, 0.0f, -5.0f),
+                                      translation(2.0f, 0.0f, 0.0f)};
+        } else if (transparent) {
             defaultBlob.transforms = {translation(0.0f, 0.0f, 0.8f),
                                       translation(0.0f, 0.0f, 0.0f),
                                       translation(0.0f, 0.0f, -0.8f)};
@@ -468,21 +1287,61 @@ int main(int argc, char** argv) {
     double averageFrameMs = 0.0;
     double steadyFrameMs = 0.0;
     std::string error;
+    if (lightmap) {
+        const auto assignLightmap = [](hbg::ecs_asset::InstanceGroup& group) {
+            group.hasLightmap = true;
+            group.lightmapIndex = 0;
+            group.lightmapST = hbg::Vec4(1.0f, 1.0f, 0.0f, 0.0f);
+        };
+        assignLightmap(staticGroup);
+        assignLightmap(dynamicGroup);
+        assignLightmap(defaultGroup);
+    }
+    if (probeUsage != hbg::ecs_lighting::ProbeUsage::Off) {
+        const auto assignProbe = [&](hbg::ecs_asset::InstanceGroup& group) {
+            group.probeUsage = probeUsage;
+            if (probeUsage == hbg::ecs_lighting::ProbeUsage::Custom) {
+                group.hasCustomSH = true;
+                group.customSH = customProbeSH;
+            }
+        };
+        assignProbe(staticGroup);
+        assignProbe(dynamicGroup);
+        assignProbe(defaultGroup);
+    }
     const auto importBegin = std::chrono::steady_clock::now();
     if (staticCount > 0 &&
-        !hbg::ecs_asset::importInstanceGroup(world, assets, staticGroup, staticBlob, &error)) {
+        !hbg::ecs_asset::importInstanceGroup(world, assets, staticGroup, staticBlob, &error, &probeSet)) {
         std::fprintf(stderr, "ecs static import failed: %s\n", error.c_str());
         return 1;
     }
     if (dynamic > 0 &&
-        !hbg::ecs_asset::importInstanceGroup(world, assets, dynamicGroup, dynamicBlob, &error)) {
+        !hbg::ecs_asset::importInstanceGroup(world, assets, dynamicGroup, dynamicBlob, &error, &probeSet)) {
         std::fprintf(stderr, "ecs dynamic import failed: %s\n", error.c_str());
         return 1;
     }
     if (staticCount == 0 && dynamic == 0 &&
-        !hbg::ecs_asset::importInstanceGroup(world, assets, defaultGroup, defaultBlob, &error)) {
+        !hbg::ecs_asset::importInstanceGroup(world, assets, defaultGroup, defaultBlob, &error, &probeSet)) {
         std::fprintf(stderr, "ecs default import failed: %s\n", error.c_str());
         return 1;
+    }
+    if (skinMorph) {
+        auto morphView =
+            world.registry().view<hbg::ecs::LocalToWorld, hbg::ecs::MaterialMeshInfo>();
+        for (const entt::entity entity : morphView) {
+            hbg::ecs::BlendShapeWeights weights;
+            weights.count = 1;
+            weights.values[0] = morphWeight;
+            world.registry().emplace_or_replace<hbg::ecs::BlendShapeWeights>(entity, weights);
+        }
+    }
+    if (skin && !morphOnly && skinHandle.valid()) {
+        auto skinView =
+            world.registry().view<hbg::ecs::LocalToWorld, hbg::ecs::MaterialMeshInfo>();
+        for (const entt::entity entity : skinView) {
+            world.registry().emplace_or_replace<hbg::ecs::SkinAssetHandle>(
+                entity, hbg::ecs::SkinAssetHandle{skinHandle.value});
+        }
     }
     const auto importEnd = std::chrono::steady_clock::now();
     importMs = milliseconds(importBegin, importEnd);
@@ -522,21 +1381,95 @@ int main(int argc, char** argv) {
 
     const hbg::Mat4 groundMatrix = dynamic > 0 ? dynamicGroundTransform() : groundTransform();
     if (shadows) {
+        const hbg::ecs_asset::MeshHandle groundMeshHandle =
+            skin ? assets.addMesh("ground_cube", makeCubeMesh()) : meshHandle;
         hbg::ecs_asset::InstanceGroup groundGroup;
-        groundGroup.mesh = assets.meshName(meshHandle);
+        groundGroup.mesh = assets.meshName(groundMeshHandle);
         groundGroup.material = assets.materialName(materialHandle);
         groundGroup.count = 1;
         groundGroup.isStatic = true;
+        if (lightmap) {
+            groundGroup.hasLightmap = true;
+            groundGroup.lightmapIndex = 0;
+            groundGroup.lightmapST = hbg::Vec4(1.0f, 1.0f, 0.0f, 0.0f);
+        }
+        groundGroup.probeUsage = probeUsage;
+        if (probeUsage == hbg::ecs_lighting::ProbeUsage::Custom) {
+            groundGroup.hasCustomSH = true;
+            groundGroup.customSH = customProbeSH;
+        }
         hbg::ecs_asset::InstanceBlob groundBlob;
         groundBlob.count = 1;
         groundBlob.transforms = {groundMatrix};
         if (motion) {
             groundBlob.previousTransforms = groundBlob.transforms;
         }
-        if (!hbg::ecs_asset::importInstanceGroup(world, assets, groundGroup, groundBlob, &error)) {
+        if (!hbg::ecs_asset::importInstanceGroup(world, assets, groundGroup, groundBlob, &error, &probeSet)) {
             std::fprintf(stderr, "ecs ground import failed: %s\n", error.c_str());
             return 1;
         }
+    }
+
+    if (!materialOverrides.empty()) {
+        if (!materialOverridesRuntime) {
+            std::size_t overrideIndex = 0;
+            auto view = world.registry().view<hbg::ecs::LocalToWorld>();
+            for (const entt::entity entity : view) {
+                hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
+                const hbg::ecs_asset::MaterialOverride& materialOverride =
+                    materialOverrides[overrideIndex % materialOverrides.size()];
+                if (!hbg::ecs_asset::applyMaterialOverride(world, entity, materialOverride,
+                                                           &error)) {
+                    std::fprintf(stderr, "material override apply failed: %s\n",
+                                 error.c_str());
+                    return 1;
+                }
+                ++overrideIndex;
+            }
+        }
+    } else if (materialProperties) {
+        const std::array<hbg::Vec4, 6> colors = {
+            hbg::Vec4(0.95f, 0.18f, 0.12f, 1.0f), hbg::Vec4(0.18f, 0.82f, 0.24f, 1.0f),
+            hbg::Vec4(0.16f, 0.36f, 0.95f, 1.0f), hbg::Vec4(0.95f, 0.76f, 0.16f, 1.0f),
+            hbg::Vec4(0.82f, 0.18f, 0.86f, 1.0f), hbg::Vec4(0.16f, 0.82f, 0.86f, 1.0f)};
+        const std::array<float, 6> alphaValues = {0.2f, 0.95f, 0.4f,
+                                                  0.85f, 0.15f, 0.7f};
+        std::uint32_t colorIndex = 0;
+        auto view = world.registry().view<hbg::ecs::LocalToWorld>();
+        for (const entt::entity entity : view) {
+            const std::size_t paletteIndex = colorIndex % colors.size();
+            hbg::Vec4 color = colors[paletteIndex];
+            if (alphaClip) {
+                color.w = alphaValues[paletteIndex];
+            }
+            world.registry().emplace_or_replace<hbg::ecs::HDRPMaterialPropertyBaseColor>(entity).value =
+                color;
+            world.registry().emplace_or_replace<hbg::ecs::HDRPMaterialPropertyEmissiveColor>(entity).value =
+                hbg::Vec3(color.x, color.y, color.z) * 0.04f;
+            world.registry().emplace_or_replace<hbg::ecs::HDRPMaterialPropertyAlphaCutoff>(entity).value =
+                0.5f;
+            world.registry().emplace_or_replace<hbg::ecs::HDRPMaterialPropertyMetallic>(entity).value =
+                (colorIndex & 1u) != 0 ? 0.85f : 0.05f;
+            world.registry().emplace_or_replace<hbg::ecs::HDRPMaterialPropertySmoothness>(entity).value =
+                std::min(0.95f, 0.15f + 0.12f * static_cast<float>(colorIndex % 6));
+            if (textureProperties) {
+                world.registry().emplace_or_replace<TexturePropertyA>(entity).value = color;
+                world.registry().emplace_or_replace<TexturePropertyB>(entity).value = color;
+                world.registry().emplace_or_replace<TexturePropertyC>(entity).value = color;
+                world.registry().emplace_or_replace<TexturePropertyD>(entity).value = color;
+                world.registry().emplace_or_replace<TexturePropertyE>(entity).value = color;
+                world.registry().emplace_or_replace<TexturePropertyF>(entity).value = color;
+            }
+            ++colorIndex;
+        }
+    }
+
+    if (freezeStatic) {
+        const std::size_t frozen =
+            hbg::ecs::freezeStaticRenderScene(world.registry());
+        const std::size_t lodFrozen =
+            hbg::ecs::freezeStaticLODObjects(world.registry());
+        HBG_LOGI("frozen static entities: {} (LOD objects: {})", frozen, lodFrozen);
     }
 
     hbg::ecs_render::RenderWorld renderWorld;
@@ -561,7 +1494,32 @@ int main(int argc, char** argv) {
 
     hbg::render::RenderScene templateScene;
     templateScene.cameras.push_back(makeCamera(width, height));
-    templateScene.lights.push_back(makeLight());
+    if (skinBoundsTest) {
+        templateScene.cameras.front().world = hbg::inverse(hbg::lookAtRH(
+            hbg::Vec3(kSkinBoundsTestOffset, 1.5f, 6.0f),
+            hbg::Vec3(kSkinBoundsTestOffset, 0.5f, 0.0f), hbg::Vec3(0.0f, 1.0f, 0.0f)));
+    }
+    if (lightmap) {
+        templateScene.lightmaps.colors.push_back(makeLightmapImage());
+        if (lightmapDirection) {
+            templateScene.lightmaps.directions.push_back(makeLightmapDirectionImage());
+        }
+        if (lightmapShadowMask) {
+            templateScene.lightmaps.shadowMasks.push_back(makeLightmapShadowMaskImage());
+        }
+    }
+    hbg::render::Light sun = makeLight();
+    if (lightmapShadowMask || probeOcclusion) {
+        sun.occlusionMaskChannel = 2;
+    }
+    templateScene.lights.push_back(sun);
+    if (punctualShadow) {
+        hbg::render::Light point = makePointLight();
+        if (lightmapShadowMask || probeOcclusion) {
+            point.occlusionMaskChannel = 2;
+        }
+        templateScene.lights.push_back(point);
+    }
 
     hbg::ecs_asset::EcsRenderSceneBridge bridge;
     if (!bridge.init(assets, &templateScene, &error) ||
@@ -642,14 +1600,32 @@ int main(int argc, char** argv) {
     if (deferred) {
         pipelineSettings.supportedLitShaderMode = hbg::render::SupportedLitShaderMode::Both;
     }
+    if (gpuShadow) {
+        pipelineSettings.supportGpuShadowCulling = true;
+        pipelineSettings.supportGpuShadowIndirect = true;
+    }
     if (motion) {
         frameSettings.setEnabled(hbg::render::FrameSettingsField::MotionVectors, true);
         frameSettings.setEnabled(hbg::render::FrameSettingsField::ObjectMotionVectors, true);
     }
     renderer.setSettings(pipelineSettings, frameSettings);
+    renderer.setSkinComputeEnabled(skinCompute);
     renderer.setShadowsEnabled(shadows);
-    renderer.setDebugDisplayMode(motion ? hbg::render::DebugDisplayMode::MotionVectors
-                                        : hbg::render::DebugDisplayMode::None);
+    renderer.setDebugDisplayMode(hiZView
+                                     ? hbg::render::DebugDisplayMode::HiZ
+                                     : (motion ? hbg::render::DebugDisplayMode::MotionVectors
+                                               : hbg::render::DebugDisplayMode::None));
+
+    std::unique_ptr<hbg::DebugUI> debugUi;
+    if (statsUi) {
+        debugUi = std::make_unique<hbg::DebugUI>();
+        if (!debugUi->init(device.resources(), renderer.shaderLibrary())) {
+            std::fprintf(stderr, "debug ui initialization failed\n");
+            debugUi.reset();
+        } else {
+            debugUi->settings().hiZOcclusion = hiZ;
+        }
+    }
 
     if (!validateInstanceStore(device.resources())) {
         std::fprintf(stderr, "instance store validation failed\n");
@@ -663,22 +1639,51 @@ int main(int argc, char** argv) {
     std::unique_ptr<hbg::ecs_render::GraphicsArchetypeRegistry> ecsArchetypes;
     std::unique_ptr<hbg::ecs_render::InstanceStoreBatchAllocator> ecsAllocator;
     std::unique_ptr<hbg::ecs_render::BatchTable> ecsBatches;
+    std::unique_ptr<hbg::ecs_render::MaterialPropertyRegistry> ecsProperties;
     std::unique_ptr<hbg::ecs_render::EcsBatchBuilder> ecsBuilder;
     std::unique_ptr<hbg::ecs_render::EcsBatchDrawSource> ecsSource;
     std::unique_ptr<hbg::ecs_render::DirtyTracker> ecsDirty;
     std::unique_ptr<hbg::ecs_render::DirtyObserver> ecsObserver;
 
+    hbg::ecs_render::CullingStats lastCullingStats;
+    const auto buildStats = [&](const hbg::render::ForwardRenderer::FrameDiagnostics& diagnostics) {
+        hbg::ecs_debug::StatsInput input;
+        input.culling = lastCullingStats;
+        if (ecsBatches) {
+            input.batches = ecsBatches->stats();
+        }
+        if (ecsStore) {
+            input.store = ecsStore->stats();
+        }
+        if (ecsBuilder) {
+            input.upload = ecsBuilder->uploads().stats();
+        }
+        input.renderedInstanceCount = diagnostics.opaqueInstances + diagnostics.ecsTransparentItems;
+        input.visibleInstances = input.renderedInstanceCount;
+        input.culledInstances =
+            input.batches.liveInstances > input.renderedInstanceCount
+                ? input.batches.liveInstances - input.renderedInstanceCount
+                : 0;
+        input.occludedInstances = diagnostics.ecsOcclusionOccluded;
+        input.drawCommandCount = diagnostics.ecsDrawCommands;
+        input.drawRangeCount = diagnostics.ecsDrawRanges;
+        input.viewCount = diagnostics.ecsDrawSource ? 1u : 0u;
+        input.cullingMs = lastCullingStats.cullMs;
+        return hbg::ecs_debug::computeRenderStats(input);
+    };
+
     if (mode == "ecs") {
         ecsStore = std::make_unique<hbg::ecs_render::InstanceStore>();
         hbg::ecs_render::InstanceStoreConfig storeConfig;
+        const hbg::gfx::VertexLayout instanceLayout = makeInstanceLayout(materialProperties);
         const std::uint64_t instanceBytes =
-            static_cast<std::uint64_t>(instanceCount) * 128ull;
-        storeConfig.allocatorBytes = std::max(8ull << 20, instanceBytes * 2ull);
+            static_cast<std::uint64_t>(instanceCount) * instanceLayout.stride();
+        storeConfig.allocatorBytes = std::max(16ull << 20, instanceBytes * 4ull);
         storeConfig.initialBufferBytes = std::max(64ull << 10, instanceBytes);
-        storeConfig.maxBufferBytes = std::max(1ull << 20, instanceBytes * 2ull);
+        storeConfig.maxBufferBytes = std::max(8ull << 20, instanceBytes * 4ull);
         storeConfig.copyChunkBytes = 16ull << 10;
         storeConfig.name = "ecs.smoke.instanceStore";
-        if (!ecsStore->initialize(&device.resources(), makeInstanceLayout(), storeConfig)) {
+        if (!ecsStore->initialize(&device.resources(), instanceLayout, storeConfig)) {
             std::fprintf(stderr, "ecs instance store initialization failed\n");
             renderer.shutdown(device.resources());
             device.shutdown();
@@ -695,6 +1700,20 @@ int main(int argc, char** argv) {
             hbg::ecs_render::BatchTableConfig{65536, 2, ecsAllocator.get()});
         ecsBuilder = std::make_unique<hbg::ecs_render::EcsBatchBuilder>(
             *ecsBatches, *ecsStore, archetype, staticCount > 0 ? 1000u : 1024u);
+        if (materialProperties || lightmap ||
+            probeUsage != hbg::ecs_lighting::ProbeUsage::Off) {
+            ecsProperties = std::make_unique<hbg::ecs_render::MaterialPropertyRegistry>();
+            if (textureProperties) {
+                ecsProperties->registerProperty<TexturePropertyA>("_TexturePropertyA");
+                ecsProperties->registerProperty<TexturePropertyB>("_TexturePropertyB");
+                ecsProperties->registerProperty<TexturePropertyC>("_TexturePropertyC");
+                ecsProperties->registerProperty<TexturePropertyD>("_TexturePropertyD");
+                ecsProperties->registerProperty<TexturePropertyE>("_TexturePropertyE");
+                ecsProperties->registerProperty<TexturePropertyF>("_TexturePropertyF");
+            }
+            ecsBuilder->setMaterialPropertySource(world.registry(), *ecsProperties,
+                                                  *ecsArchetypes);
+        }
         const auto batchBegin = std::chrono::steady_clock::now();
         const bool built = ecsBuilder->rebuild(renderWorld, &error);
         batchMs = milliseconds(batchBegin, std::chrono::steady_clock::now());
@@ -712,13 +1731,115 @@ int main(int argc, char** argv) {
         }
 
         ecsSource = std::make_unique<hbg::ecs_render::EcsBatchDrawSource>(
-            *ecsBatches, *ecsStore, renderWorld, bridge, scene);
+            *ecsBatches, *ecsStore, renderWorld, bridge, scene, ecsBuilder.get(), &assets);
         const auto sourceBegin = std::chrono::steady_clock::now();
         ecsSource->rebuild();
+        ecsSource->setCommandPathEnabled(commandPath);
+        ecsSource->setCpuSkinningEnabled(skinCpu);
+        ecsSource->setDeformedBoundsEnabled(skinBounds);
         sourceMs = milliseconds(sourceBegin, std::chrono::steady_clock::now());
         renderer.setDrawSource(ecsSource.get());
+        if (pickIncludeSlot != UINT32_MAX) {
+            const std::array<std::uint32_t, 1> slots{pickIncludeSlot};
+            ecsSource->setPickIncludeSlots(slots);
+        }
+        if (pickExcludeSlot != UINT32_MAX) {
+            const std::array<std::uint32_t, 1> slots{pickExcludeSlot};
+            ecsSource->setPickExcludeSlots(slots);
+        }
+        if (pickIncludeEntity != UINT32_MAX) {
+            const std::array<std::uint32_t, 1> entities{pickIncludeEntity};
+            ecsSource->setPickIncludeEntities(entities);
+        }
+        if (pickExcludeEntity != UINT32_MAX) {
+            const std::array<std::uint32_t, 1> entities{pickExcludeEntity};
+            ecsSource->setPickExcludeEntities(entities);
+        }
+        renderer.setEcsOcclusionEnabled(hiZ);
 
-        if (dynamic > 0 || staticCount > 0) {
+
+
+        if (cullBench) {
+            hbg::render::ViewState cullViewState;
+            cullViewState.update(templateScene.cameras.front(), width, height, 1.0f, false,
+                                 false);
+            const hbg::render::Camera& camera = templateScene.cameras.front();
+            const hbg::Vec3 cameraPosition(camera.world.values[12], camera.world.values[13],
+                                           camera.world.values[14]);
+            const hbg::Vec3 viewDirection = hbg::normalize(
+                hbg::transformDirection(camera.world, hbg::Vec3(0.0f, 0.0f, -1.0f)));
+            const std::array<hbg::Vec4, 6> basePlanes =
+                cullViewState.constants().frustumPlanes;
+            const float shadowDistance = camera.farClip;
+
+            hbg::ecs_render::CullingView cullingView;
+            cullingView.type = hbg::ecs_render::CullingViewType::Light;
+            cullingView.cameraPosition = cameraPosition;
+            float previousFar = camera.nearClip;
+            for (std::uint32_t splitIndex = 0; splitIndex < 4; ++splitIndex) {
+                const float fraction = static_cast<float>(splitIndex + 1) * 0.25f;
+                const float farPlane =
+                    camera.nearClip + (shadowDistance - camera.nearClip) * fraction;
+                hbg::ecs_render::CullingSplit split;
+                split.mask = static_cast<std::uint8_t>(1u << splitIndex);
+                split.cullingPlanes.reserve(6);
+                split.cullingPlanes.push_back(basePlanes[0]);
+                split.cullingPlanes.push_back(basePlanes[1]);
+                split.cullingPlanes.push_back(basePlanes[2]);
+                split.cullingPlanes.push_back(basePlanes[3]);
+                split.cullingPlanes.push_back(hbg::Vec4(
+                    viewDirection.x, viewDirection.y, viewDirection.z,
+                    -hbg::dot(viewDirection, cameraPosition) - previousFar));
+                split.cullingPlanes.push_back(hbg::Vec4(
+                    -viewDirection.x, -viewDirection.y, -viewDirection.z,
+                    hbg::dot(viewDirection, cameraPosition) + farPlane));
+                cullingView.splits.push_back(std::move(split));
+                previousFar = farPlane;
+            }
+
+            const hbg::ecs_render::CullingSplits cullingSplits(cullingView);
+            const hbg::ecs_render::LODParams lodParams = hbg::ecs_render::calculateLODParams(
+                camera.yfov * (180.0f / 3.14159265358979323846f), 1.0f,
+                camera.projection == hbg::render::Camera::Projection::Orthographic,
+                camera.ymag, cameraPosition);
+            hbg::ecs_render::CullingPipeline cullingPipeline;
+            hbg::ecs_render::CullingOptions cullingOptions;
+            cullingOptions.workerCount = cullThreads;
+            hbg::ecs_render::ViewVisibility visibility;
+            hbg::ecs_render::CullingStats cullingStats;
+            hbg::ecs_render::DrawCommandOutput drawCommands;
+            double cullTotalMs = 0.0;
+            double commandTotalMs = 0.0;
+            constexpr std::uint32_t kCullIterations = 4;
+            for (std::uint32_t iteration = 0; iteration < kCullIterations; ++iteration) {
+                cullingPipeline.cull(renderWorld, *ecsBatches, cullingSplits, cullingView,
+                                     lodParams, visibility, &cullingStats, cullingOptions);
+                const auto commandBegin = std::chrono::steady_clock::now();
+                drawCommands = hbg::ecs_render::generateDrawCommands(visibility, *ecsBatches,
+                                                                     renderWorld);
+                commandTotalMs +=
+                    milliseconds(commandBegin, std::chrono::steady_clock::now());
+                cullTotalMs += cullingStats.cullMs;
+            }
+            lastCullingStats = cullingStats;
+            std::printf("cull-bench instances=%u splits=%llu visible=%llu batches=%llu "
+                        "batch_in=%llu partial=%llu out=%llu instance_tests=%llu "
+                        "workers=%u cull_ms=%.3f command_ms=%.3f draw_commands=%zu "
+                        "ranges=%zu visible_instances=%u\n",
+                        instanceCount,
+                        static_cast<unsigned long long>(cullingSplits.splitCount()),
+                        static_cast<unsigned long long>(visibility.visibleCount()),
+                        static_cast<unsigned long long>(cullingStats.batches),
+                        static_cast<unsigned long long>(cullingStats.batchesBatchIn),
+                        static_cast<unsigned long long>(cullingStats.batchesPartial),
+                        static_cast<unsigned long long>(cullingStats.batchesOut),
+                        static_cast<unsigned long long>(cullingStats.instancesTested),
+                        cullingStats.workers, cullTotalMs / kCullIterations, commandTotalMs / kCullIterations,
+                        drawCommands.drawCommands.size(), drawCommands.drawRanges.size(),
+                        drawCommands.visibleInstanceCount());
+        }
+
+        if (dynamic > 0 || staticCount > 0 || materialEditor || materialOverridesRuntime) {
             ecsDirty = std::make_unique<hbg::ecs_render::DirtyTracker>();
             ecsDirty->reserve(renderWorld.slotCount());
             if (dynamic > 0) {
@@ -744,9 +1865,397 @@ int main(int argc, char** argv) {
     double sourceRebuildTotalMs = 0.0;
     double renderTotalMs = 0.0;
     std::uint32_t profileFrames = 0;
+    std::string statsText;
+    hbg::WindowInput windowInput;
+    bool pickMouseDown = false;
+    bool pickArgSent = false;
+    bool multiViewReported = false;
+    std::uint64_t lastPickSequence = 0;
+    std::uint32_t selectedSlot = UINT32_MAX;
+
+    const auto applySelection = [&](const std::uint32_t slot) {
+        selectedSlot = slot;
+        renderer.setSelectedPickSlot(slot);
+        if (debugUi) {
+            debugUi->setEntityInspectorText(describeEntity(world, renderWorld, slot));
+        }
+        if (slot == UINT32_MAX) {
+            std::printf("selection: none\n");
+        } else {
+            const entt::entity entity =
+                slot < renderWorld.slotCount() ? renderWorld.entity(slot) : entt::null;
+            std::printf("selection: slot=%u entity=%u\n", slot,
+                        static_cast<std::uint32_t>(entity));
+        }
+    };
+    if (selectSlot != UINT32_MAX) {
+        applySelection(selectSlot);
+    }
+
+    std::string materialEditorStatus = "ready";
+    std::string materialEditorPath = materialOverridesOutPath.empty()
+                                         ? materialOverridesPath
+                                         : materialOverridesOutPath;
+    if (materialEditorPath.empty()) {
+        materialEditorPath = "material_overrides.json";
+    }
+    char materialEditorPathBuffer[260]{};
+    std::snprintf(materialEditorPathBuffer, sizeof(materialEditorPathBuffer), "%s",
+                  materialEditorPath.c_str());
+    int materialEditorSelection = 0;
+    const auto makeOverrideName = [&]() {
+        for (std::size_t suffix = materialOverrides.size();; ++suffix) {
+            std::string name = "Custom" + std::to_string(suffix);
+            const bool used =
+                std::any_of(materialOverrides.begin(), materialOverrides.end(),
+                            [&name](const hbg::ecs_asset::MaterialOverride& overrideEntry) {
+                                return overrideEntry.name == name;
+                            });
+            if (!used) {
+                return name;
+            }
+        }
+    };
+    const auto markMaterialEntity = [&](const entt::entity entity) {
+        if (ecsDirty == nullptr) {
+            return;
+        }
+        const std::uint32_t slot = renderWorld.find(entity);
+        if (slot != hbg::ecs_render::RenderWorld::kInvalidSlot) {
+            ecsDirty->mark(slot, hbg::ecs_render::DirtyFlags::Property |
+                                      hbg::ecs_render::DirtyFlags::Structural);
+        }
+    };
+    const auto updateMaterialBatches = [&]() -> bool {
+        if (ecsBuilder == nullptr || ecsSource == nullptr || ecsDirty == nullptr) {
+            materialEditorStatus = "material update requires ECS dirty tracking";
+            return false;
+        }
+        error.clear();
+        hbg::ecs_render::extractDirty(world.registry(), renderWorld, *ecsDirty);
+        if (!ecsBuilder->update(renderWorld, *ecsDirty, &error)) {
+            materialEditorStatus = "material batch update failed: " + error;
+            return false;
+        }
+        ecsSource->rebuild();
+        ecsDirty->endFrame();
+        return true;
+    };
+    const auto selectedEntity = [&]() -> entt::entity {
+        if (selectedSlot >= renderWorld.slotCount() || !renderWorld.validSlot(selectedSlot)) {
+            return entt::null;
+        }
+        return renderWorld.entity(selectedSlot);
+    };
+    if (materialOverridesRuntime && !materialOverrides.empty()) {
+        std::size_t overrideIndex = 0;
+        for (const entt::entity entity : world.registry().view<hbg::ecs::LocalToWorld>()) {
+            hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
+            if (!hbg::ecs_asset::applyMaterialOverride(
+                    world, entity, materialOverrides[overrideIndex % materialOverrides.size()],
+                    &error)) {
+                std::fprintf(stderr, "runtime material override apply failed: %s\n",
+                             error.c_str());
+                return 1;
+            }
+            markMaterialEntity(entity);
+            ++overrideIndex;
+        }
+        if (!updateMaterialBatches()) {
+            std::fprintf(stderr, "runtime material override update failed: %s\n",
+                         materialEditorStatus.c_str());
+            return 1;
+        }
+        HBG_LOGI("reapplied {} material overrides after initial extraction",
+                 materialOverrides.size());
+    }
+    if (debugUi && materialEditor) {
+        debugUi->setEditorPanel([&]() {
+            if (!ImGui::Begin("Material Overrides", nullptr,
+                              ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::End();
+                return;
+            }
+            ImGui::TextDisabled("EG MaterialOverrideAssetEditor equivalent");
+            if (materialOverrides.empty()) {
+                ImGui::TextUnformatted("No material overrides loaded.");
+                if (ImGui::Button("Add Override")) {
+                    hbg::ecs_asset::MaterialOverride custom;
+                    custom.name = "Custom";
+                    custom.baseMaterial = materialName;
+                    custom.properties = {
+                        {"_BaseColor", hbg::Vec4(1.0f, 1.0f, 1.0f, 1.0f), 4},
+                        {"_Metallic", hbg::Vec4(0.0f, 0.0f, 0.0f, 0.0f), 1},
+                        {"_Smoothness", hbg::Vec4(0.5f, 0.0f, 0.0f, 0.0f), 1},
+                    };
+                    materialOverrides.push_back(std::move(custom));
+                    materialEditorSelection = 0;
+                    materialEditorStatus = "added override";
+                }
+            } else {
+                if (ImGui::Button("Add Override")) {
+                    hbg::ecs_asset::MaterialOverride custom;
+                    custom.name = makeOverrideName();
+                    custom.baseMaterial = materialName;
+                    materialOverrides.push_back(std::move(custom));
+                    materialEditorSelection =
+                        static_cast<int>(materialOverrides.size()) - 1;
+                    materialEditorStatus = "added override";
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Remove Override")) {
+                    materialOverrides.erase(materialOverrides.begin() +
+                                            materialEditorSelection);
+                    materialEditorSelection =
+                        std::max(0, std::min(materialEditorSelection,
+                                             static_cast<int>(materialOverrides.size()) - 1));
+                    materialEditorStatus = "removed override";
+                }
+                if (materialOverrides.empty()) {
+                    ImGui::TextUnformatted("No material overrides loaded.");
+                    ImGui::End();
+                    return;
+                }
+                const char* selectedName = materialOverrides[static_cast<std::size_t>(
+                                                               materialEditorSelection)]
+                                               .name.c_str();
+                if (ImGui::BeginCombo("Override", selectedName)) {
+                    for (std::size_t index = 0; index < materialOverrides.size(); ++index) {
+                        const bool selected = static_cast<int>(index) == materialEditorSelection;
+                        if (ImGui::Selectable(materialOverrides[index].name.c_str(), selected)) {
+                            materialEditorSelection = static_cast<int>(index);
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                hbg::ecs_asset::MaterialOverride& materialOverride =
+                    materialOverrides[static_cast<std::size_t>(materialEditorSelection)];
+                ImGui::Text("name: %s", materialOverride.name.c_str());
+                ImGui::Text("baseMaterial: %s", materialOverride.baseMaterial.c_str());
+                ImGui::Separator();
+
+                const auto findProperty =
+                    [](hbg::ecs_asset::MaterialOverride& overrideEntry,
+                       const std::string_view name) -> hbg::ecs_asset::MaterialPropertyOverride* {
+                    for (hbg::ecs_asset::MaterialPropertyOverride& property :
+                         overrideEntry.properties) {
+                        if (std::string_view(property.name) == name) {
+                            return &property;
+                        }
+                    }
+                    return nullptr;
+                };
+                const auto removeProperty =
+                    [&](hbg::ecs_asset::MaterialOverride& overrideEntry,
+                        const std::string_view name) {
+                    std::erase_if(overrideEntry.properties,
+                                  [name](const hbg::ecs_asset::MaterialPropertyOverride& property) {
+                                      return std::string_view(property.name) == name;
+                                  });
+                };
+                const auto addProperty =
+                    [&](hbg::ecs_asset::MaterialOverride& overrideEntry,
+                        const std::string_view name, const hbg::Vec4 value,
+                        const std::uint8_t components) {
+                    hbg::ecs_asset::MaterialPropertyOverride property;
+                    property.name = std::string(name);
+                    property.value = value;
+                    property.componentCount = components;
+                    overrideEntry.properties.push_back(std::move(property));
+                };
+
+                const auto drawColorProperty =
+                    [&](const char* name, const int components, const hbg::Vec4 fallback) {
+                    ImGui::PushID(name);
+                    bool enabled = findProperty(materialOverride, name) != nullptr;
+                    if (ImGui::Checkbox(name, &enabled)) {
+                        if (enabled) {
+                            addProperty(materialOverride, name, fallback,
+                                        static_cast<std::uint8_t>(components));
+                        } else {
+                            removeProperty(materialOverride, name);
+                        }
+                        materialEditorStatus = "property edited; press Apply";
+                    }
+                    hbg::ecs_asset::MaterialPropertyOverride* property =
+                        findProperty(materialOverride, name);
+                    if (property != nullptr) {
+                        float* value = &property->value.x;
+                        const bool edited = components == 4
+                                                ? ImGui::ColorEdit4("##value", value)
+                                                : ImGui::ColorEdit3("##value", value);
+                        if (edited) {
+                            property->componentCount =
+                                static_cast<std::uint8_t>(components);
+                            materialEditorStatus = "edited; press Apply";
+                        }
+                    }
+                    ImGui::PopID();
+                };
+                const auto drawScalarProperty =
+                    [&](const char* name, const float fallback, const float minimum,
+                        const float maximum) {
+                    ImGui::PushID(name);
+                    bool enabled = findProperty(materialOverride, name) != nullptr;
+                    if (ImGui::Checkbox(name, &enabled)) {
+                        if (enabled) {
+                            addProperty(materialOverride, name,
+                                        hbg::Vec4(fallback, 0.0f, 0.0f, 0.0f), 1);
+                        } else {
+                            removeProperty(materialOverride, name);
+                        }
+                        materialEditorStatus = "property edited; press Apply";
+                    }
+                    hbg::ecs_asset::MaterialPropertyOverride* property =
+                        findProperty(materialOverride, name);
+                    if (property != nullptr) {
+                        float value = property->value.x;
+                        if (ImGui::SliderFloat("##value", &value, minimum, maximum, "%.3f")) {
+                            property->value.x = value;
+                            property->componentCount = 1;
+                            materialEditorStatus = "edited; press Apply";
+                        }
+                    }
+                    ImGui::PopID();
+                };
+                drawColorProperty("_BaseColor", 4, hbg::Vec4(1.0f, 1.0f, 1.0f, 1.0f));
+                drawColorProperty("_EmissiveColor", 3,
+                                  hbg::Vec4(0.0f, 0.0f, 0.0f, 0.0f));
+                drawScalarProperty("_AlphaCutoff", 0.5f, 0.0f, 1.0f);
+                drawScalarProperty("_Metallic", 0.0f, 0.0f, 1.0f);
+                drawScalarProperty("_Smoothness", 0.5f, 0.0f, 1.0f);
+
+                ImGui::Separator();
+                const entt::entity entity = selectedEntity();
+                ImGui::BeginDisabled(entity == entt::null);
+                if (ImGui::Button("Apply to Selected") && entity != entt::null) {
+                    hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
+                    if (hbg::ecs_asset::applyMaterialOverride(world, entity, materialOverride,
+                                                               &error)) {
+                        markMaterialEntity(entity);
+                        materialEditorStatus = updateMaterialBatches()
+                                                   ? "applied to selected slot"
+                                                   : materialEditorStatus;
+                    } else {
+                        materialEditorStatus = "apply failed: " + error;
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Clear Selected") && entity != entt::null) {
+                    hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
+                    markMaterialEntity(entity);
+                    materialEditorStatus = updateMaterialBatches()
+                                               ? "cleared selected slot"
+                                               : materialEditorStatus;
+                }
+                ImGui::EndDisabled();
+                if (selectedSlot == UINT32_MAX) {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("select an entity");
+                }
+                if (ImGui::Button("Apply to All")) {
+                    bool applied = true;
+                    for (const entt::entity target :
+                         world.registry()
+                             .view<hbg::ecs::LocalToWorld, hbg::ecs::MaterialMeshInfo>()) {
+                        hbg::ecs_asset::clearMaterialOverrideProperties(world, target);
+                        if (!hbg::ecs_asset::applyMaterialOverride(
+                                world, target, materialOverride, &error)) {
+                            materialEditorStatus = "apply failed: " + error;
+                            applied = false;
+                            break;
+                        }
+                        markMaterialEntity(target);
+                    }
+                    if (applied) {
+                        materialEditorStatus = updateMaterialBatches()
+                                                   ? "applied to all entities"
+                                                   : materialEditorStatus;
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Clear All")) {
+                    for (const entt::entity target :
+                         world.registry()
+                             .view<hbg::ecs::LocalToWorld, hbg::ecs::MaterialMeshInfo>()) {
+                        hbg::ecs_asset::clearMaterialOverrideProperties(world, target);
+                        markMaterialEntity(target);
+                    }
+                    materialEditorStatus = updateMaterialBatches()
+                                               ? "cleared all entities"
+                                               : materialEditorStatus;
+                }
+
+                ImGui::Separator();
+                ImGui::InputText("JSON path", materialEditorPathBuffer,
+                                 sizeof(materialEditorPathBuffer));
+                if (ImGui::Button("Save JSON")) {
+                    materialEditorPath = materialEditorPathBuffer;
+                    std::string saveError;
+                    materialEditorStatus =
+                        hbg::ecs_asset::saveMaterialOverrides(
+                            materialEditorPath, materialOverrides, &saveError)
+                            ? "saved " + materialEditorPath
+                            : "save failed: " + saveError;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Reload JSON")) {
+                    materialEditorPath = materialEditorPathBuffer;
+                    std::vector<hbg::ecs_asset::MaterialOverride> loaded;
+                    std::string loadError;
+                    if (hbg::ecs_asset::loadMaterialOverrides(materialEditorPath, loaded,
+                                                              &loadError) &&
+                        hbg::ecs_asset::validateMaterialOverrides(loaded, assets, &loadError)) {
+                        materialOverrides = std::move(loaded);
+                        materialEditorSelection = 0;
+                        materialEditorStatus = "reloaded " + materialEditorPath;
+                    } else {
+                        materialEditorStatus = "reload failed: " + loadError;
+                    }
+                }
+                if (ImGui::Button("Update Batches")) {
+                    materialEditorStatus = updateMaterialBatches()
+                                               ? "batches updated"
+                                               : materialEditorStatus;
+                }
+            }
+            ImGui::Separator();
+            ImGui::TextWrapped("%s", materialEditorStatus.c_str());
+            ImGui::End();
+        });
+    }
 
     for (std::uint32_t frame = 0; frame < frames; ++frame) {
         const auto currentFrameBegin = std::chrono::steady_clock::now();
+        window.sampleInput(windowInput);
+        if (debugUi) {
+            const hbg::render::ForwardRenderer::FrameDiagnostics diagnostics =
+                renderer.frameDiagnostics();
+            debugUi->setHiZStatus(
+                renderer.ecsOcclusionEnabled(), diagnostics.ecsOcclusionActive,
+                diagnostics.ecsOcclusionReadbackPending, diagnostics.ecsOcclusionWidth,
+                diagnostics.ecsOcclusionHeight, diagnostics.ecsOcclusionTested,
+                diagnostics.ecsOcclusionOccluded);
+            debugUi->setEcsStatsText(statsText);
+            debugUi->setPickStatus(renderer.pickRequested(), renderer.pickReadbackPending(),
+                                   renderer.pickResult().ready, renderer.pickResult().slot);
+            debugUi->beginFrame(windowInput, width, height, 1.0 / 60.0);
+        }
+        if (pickArgPending && !pickArgSent && frame >= 1) {
+            renderer.requestPick(pickX, pickY);
+            pickArgSent = true;
+            pickArgPending = false;
+        }
+        const bool uiCapturesMouse = debugUi && debugUi->wantsMouseCapture();
+        if (!uiCapturesMouse && windowInput.mouseDown[0] && !pickMouseDown &&
+            !renderer.pickPending()) {
+            renderer.requestPick(windowInput.mouseX / static_cast<float>(width),
+                                 windowInput.mouseY / static_cast<float>(height));
+        }
+        pickMouseDown = windowInput.mouseDown[0];
+        if (forceInstanceDataUpload) {
+            hbg::ecs_debug::requestForceInstanceDataUpload();
+        }
         double dynamicPatchMs = 0.0;
         double extractDirtyMs = 0.0;
         double builderUpdateMs = 0.0;
@@ -809,6 +2318,18 @@ int main(int argc, char** argv) {
             dynamicPatchMs =
                 milliseconds(dynamicPatchBegin, std::chrono::steady_clock::now());
 
+            if (probeUsage == hbg::ecs_lighting::ProbeUsage::Blend) {
+                std::string probeUpdateError;
+                hbg::ecs_lighting::updateBlendProbeEntities(world.registry(), probeSet,
+                                                            &probeUpdateError);
+                if (!probeUpdateError.empty()) {
+                    std::fprintf(stderr, "probe update failed: %s\n",
+                                 probeUpdateError.c_str());
+                    exitCode = 1;
+                    break;
+                }
+            }
+
             ++dynamicUpdates;
             if (mode == "reference") {
                 reference.recomputeBounds();
@@ -858,9 +2379,14 @@ int main(int argc, char** argv) {
             }
             const std::uint32_t staticSlots = ecsBuilder->slotsWritten();
             const std::uint64_t staticBytes = ecsBuilder->bytesWritten();
-            if (staticSlots != 0 || staticBytes != 0) {
+            if (!forceInstanceDataUpload && (staticSlots != 0 || staticBytes != 0)) {
                 std::fprintf(stderr, "static scene uploaded data: slots=%u bytes=%llu\n",
                              staticSlots, static_cast<unsigned long long>(staticBytes));
+                exitCode = 1;
+                break;
+            }
+            if (forceInstanceDataUpload && (staticSlots == 0 || staticBytes == 0)) {
+                std::fprintf(stderr, "forced instance upload produced no data\n");
                 exitCode = 1;
                 break;
             }
@@ -871,12 +2397,148 @@ int main(int argc, char** argv) {
             ecsDirty->endFrame();
         }
 
+        if (debugUi && selectedSlot != UINT32_MAX) {
+            debugUi->setEntityInspectorText(describeEntity(world, renderWorld, selectedSlot));
+        }
         if (toggleShadows) {
             renderer.setShadowsEnabled(shadows && (frame % 2u) == 0u);
+        }
+        if (skin && skinHandle.valid()) {
+            const float time = static_cast<float>(frame) / 60.0f;
+            hbg::asset::Skin next = makeSkinBar(
+                0.55f + 0.22f * std::sin(time * 2.0f), skinSparse,
+                skinBoundsTest ? kSkinBoundsTestOffset : 0.0f, skinSparse12);
+            next.previousMatrices = assets.skin(skinHandle).matrices;
+            assets.skin(skinHandle) = std::move(next);
         }
         const auto renderBegin = std::chrono::steady_clock::now();
         renderer.render(scene, width, height, static_cast<float>(frame) / 60.0f);
         renderMs = milliseconds(renderBegin, std::chrono::steady_clock::now());
+        if (multiView && !multiViewReported && ecsSource != nullptr && ecsBatches != nullptr &&
+            frame == 0) {
+            multiViewReported = true;
+            const hbg::render::Camera& camera = templateScene.cameras.front();
+            const bool homogeneousDepth =
+                bgfx::getCaps() != nullptr && bgfx::getCaps()->homogeneousDepth;
+            const hbg::render::ViewState& cullViewState = renderer.viewState();
+            const hbg::Vec3 cameraPosition = cullViewState.cameraPosition();
+            std::vector<hbg::ecs_render::CullingView> cullingViews;
+            cullingViews.push_back(hbg::ecs_render::makeCullingView(
+                hbg::ecs_render::CullingViewType::Camera, cullViewState.constants().viewProj,
+                camera.projection == hbg::render::Camera::Projection::Orthographic,
+                homogeneousDepth, cameraPosition));
+
+            std::uint32_t cascadeViews = 0;
+            std::uint32_t punctualViews = 0;
+            const std::vector<hbg::render::ShadowRequest>& shadowRequests =
+                renderer.shadowRequests();
+            for (std::size_t index = 0; index < shadowRequests.size(); ++index) {
+                const hbg::render::ShadowRequest& request = shadowRequests[index];
+                if (!request.enabled) {
+                    continue;
+                }
+                if (request.type == hbg::render::ShadowRequestType::Directional) {
+                    ++cascadeViews;
+                } else {
+                    ++punctualViews;
+                }
+                cullingViews.push_back(hbg::ecs_render::makeCullingViewFromPlanes(
+                    hbg::ecs_render::CullingViewType::Light,
+                    std::span<const hbg::Vec4>(request.frustumPlanes), request.lightPosition,
+                    request.type == hbg::render::ShadowRequestType::Directional, 0xffffffffu,
+                    static_cast<std::uint8_t>(1u << (index & 7u))));
+            }
+
+            const hbg::Vec3 probePosition = probeSet.probes.empty()
+                                                ? cameraPosition
+                                                : probeSet.probes.front().position;
+            const std::array<hbg::Vec3, 6> probeDirections = {
+                hbg::Vec3(1.0f, 0.0f, 0.0f), hbg::Vec3(-1.0f, 0.0f, 0.0f),
+                hbg::Vec3(0.0f, 1.0f, 0.0f), hbg::Vec3(0.0f, -1.0f, 0.0f),
+                hbg::Vec3(0.0f, 0.0f, 1.0f), hbg::Vec3(0.0f, 0.0f, -1.0f)};
+            const std::array<hbg::Vec3, 6> probeUps = {
+                hbg::Vec3(0.0f, 1.0f, 0.0f), hbg::Vec3(0.0f, 1.0f, 0.0f),
+                hbg::Vec3(0.0f, 0.0f, 1.0f), hbg::Vec3(0.0f, 0.0f, 1.0f),
+                hbg::Vec3(0.0f, 1.0f, 0.0f), hbg::Vec3(0.0f, 1.0f, 0.0f)};
+            const float probeFov = 90.0f * (3.14159265358979323846f / 180.0f);
+            for (std::size_t face = 0; face < probeDirections.size(); ++face) {
+                const hbg::Mat4 viewMatrix = hbg::lookAtRH(
+                    probePosition, probePosition + probeDirections[face], probeUps[face]);
+                const hbg::Mat4 projection =
+                    hbg::perspectiveRH(probeFov, 1.0f, 0.01f, camera.farClip, homogeneousDepth);
+                cullingViews.push_back(hbg::ecs_render::makeCullingView(
+                    hbg::ecs_render::CullingViewType::Probe, projection * viewMatrix, false,
+                    homogeneousDepth, probePosition, 0xffffffffu,
+                    static_cast<std::uint8_t>(1u << (face & 7u))));
+            }
+
+            const hbg::ecs_render::LODParams lodParams = hbg::ecs_render::calculateLODParams(
+                camera.yfov * (180.0f / 3.14159265358979323846f), 1.0f,
+                camera.projection == hbg::render::Camera::Projection::Orthographic,
+                camera.ymag, cameraPosition);
+            hbg::ecs_render::MultiViewCullingResult multiViewResult;
+            hbg::ecs_render::CullingOptions cullingOptions;
+            cullingOptions.workerCount = cullThreads;
+            hbg::ecs_render::cullViews(renderWorld, *ecsBatches,
+                                       std::span<const hbg::ecs_render::CullingView>(cullingViews),
+                                       lodParams, multiViewResult, cullingOptions);
+            std::printf("multi-view views=%zu camera=1 cascade=%u punctual=%u probe=6 "
+                        "visible=%llu instance_tests=%llu batches=%llu split_tests=%llu "
+                        "lod_recompute=%llu lod_reuse=%llu uniform_split_views=%u "
+                        "per_instance_split_views=%u cull_ms=%.3f\n",
+                        cullingViews.size(), cascadeViews, punctualViews,
+                        static_cast<unsigned long long>(
+                            multiViewResult.summary.visibleInstances),
+                        static_cast<unsigned long long>(
+                            multiViewResult.summary.instancesTested),
+                        static_cast<unsigned long long>(multiViewResult.summary.batches),
+                        static_cast<unsigned long long>(multiViewResult.summary.splitTests),
+                        static_cast<unsigned long long>(
+                            multiViewResult.summary.lodRecomputedBatches),
+                        static_cast<unsigned long long>(multiViewResult.summary.lodReusedBatches),
+                        multiViewResult.summary.uniformSplitViews,
+                        multiViewResult.summary.perInstanceSplitViews,
+                        multiViewResult.summary.cullMs);
+            if (multiViewBench) {
+                std::uint64_t drawCommands = 0;
+                std::uint64_t drawRanges = 0;
+                std::uint64_t visibleCommands = 0;
+                const auto commandBegin = std::chrono::steady_clock::now();
+                for (const hbg::ecs_render::ViewVisibility& visibility :
+                     multiViewResult.visibility) {
+                    const hbg::ecs_render::DrawCommandOutput commands =
+                        hbg::ecs_render::generateDrawCommands(visibility, *ecsBatches,
+                                                              renderWorld);
+                    drawCommands += commands.drawCommands.size();
+                    drawRanges += commands.drawRanges.size();
+                    visibleCommands += commands.visibleInstanceCount();
+                }
+                const double commandMs =
+                    milliseconds(commandBegin, std::chrono::steady_clock::now());
+                std::printf("multi-view-bench views=%zu cull_ms=%.3f command_ms=%.3f "
+                            "draw_commands=%llu ranges=%llu visible_commands=%llu\n",
+                            cullingViews.size(), multiViewResult.summary.cullMs, commandMs,
+                            static_cast<unsigned long long>(drawCommands),
+                            static_cast<unsigned long long>(drawRanges),
+                            static_cast<unsigned long long>(visibleCommands));
+            }
+        }
+        const hbg::render::ForwardRenderer::PickResult pickResult = renderer.pickResult();
+        if (pickResult.ready && pickResult.sequence != lastPickSequence) {
+            lastPickSequence = pickResult.sequence;
+            applySelection(pickResult.slot);
+            renderer.clearPickResult();
+        }
+        if (debugUi) {
+            statsText = hbg::ecs_debug::formatRenderStats(
+                buildStats(renderer.frameDiagnostics()));
+            debugUi->endFrame(width, height);
+        }
+        if (ecsStats && !statsUi && statsInterval > 0 && frame % statsInterval == 0) {
+            std::printf("ecs_stats %s\n",
+                        hbg::ecs_debug::formatRenderStatsCsv(
+                            buildStats(renderer.frameDiagnostics())).c_str());
+        }
         if (frame + 1 == frames && !screenshot.empty()) {
             bgfx::requestScreenShot(BGFX_INVALID_HANDLE, screenshot.c_str());
         }
@@ -884,6 +2546,12 @@ int main(int argc, char** argv) {
         device.resources().endFrame();
         if (ecsBuilder) {
             ecsBuilder->endFrame();
+        }
+        if (ecsBatches != nullptr) {
+            ecsBatches->endFrame();
+            if (ecsBatches->collectGarbage() > 0 && ecsSource != nullptr) {
+                ecsSource->rebuild();
+            }
         }
         if (frame >= warmupFrames && !(frame + 1 == frames && !screenshot.empty())) {
             frameDurations.push_back(
@@ -924,12 +2592,22 @@ int main(int argc, char** argv) {
             gpuFrameMs = static_cast<double>(stats->latencyGpu) / 1000000.0;
         }
     }
-    const std::uint32_t visibleTarget = staticCount > 0 ? visibleCount : 0;
+    if (hiZScene && mode == "ecs" && staticCount == 0 && dynamic == 0 && frames >= 8 &&
+        diagnostics.ecsOcclusionOccluded == 0) {
+        std::fprintf(stderr, "Hi-Z scene validation failed: no instances were occluded\n");
+        exitCode = 1;
+    }
+    const std::uint32_t visibleTarget =
+        (staticCount > 0 || skinInstances > 0) ? visibleCount : 0;
     std::printf("mode=%s objects=%zu instances=%u meshes=%zu materials=%zu draws=%u passes=%u "
                 "ecs_source=%d ecs_batches=%u visible_instances=%llu ecs_transparent=%u static=%u "
                 "visible=%u dynamic=%u dynamic_updates=%u ecs_initial_slots=%u "
                 "ecs_initial_bytes=%llu ecs_last_slots=%u ecs_last_bytes=%llu shadows=%d deferred=%d "
-                "deferred_active=%d motion=%d transparent=%d unlit=%d\n",
+                "deferred_active=%d motion=%d transparent=%d unlit=%d command_path=%d ecs_commands=%u "
+                "ecs_compacted=%u ecs_gpu_compaction=%d ecs_gpu_compaction_instances=%u "
+                "ecs_indirect=%d ecs_indirect_draws=%u gpu_shadow=%d gpu_shadow_draws=%u "
+                "ecs_hiz=%d ecs_hiz_pending=%d ecs_hiz_size=%ux%u ecs_hiz_tested=%llu "
+                "ecs_hiz_occluded=%llu skin_compute=%d skin_dispatches=%u skin_bounds=%u skin_bounds_ms=%.3f\n",
                 mode.c_str(), scene.objects.size(), instanceCount, scene.meshes.size(),
                 scene.materials.size(), drawCalls, diagnostics.passCount,
                 diagnostics.ecsDrawSource ? 1 : 0, diagnostics.ecsDrawBatches,
@@ -939,21 +2617,34 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(initialBytesWritten), lastSlotsWritten,
                 static_cast<unsigned long long>(lastBytesWritten), shadows ? 1 : 0,
                 deferred ? 1 : 0, diagnostics.deferred ? 1 : 0, motion ? 1 : 0,
-                transparent ? 1 : 0, unlit ? 1 : 0);
-    if (staticCount > 0) {
+                transparent ? 1 : 0, unlit ? 1 : 0, diagnostics.ecsCommandPath ? 1 : 0,
+                diagnostics.ecsDrawCommands, diagnostics.ecsCompactedInstances,
+                diagnostics.ecsGpuCompaction ? 1 : 0, diagnostics.ecsGpuCompactionInstances,
+                diagnostics.ecsIndirect ? 1 : 0, diagnostics.ecsIndirectDraws,
+                diagnostics.gpuShadowIndirect ? 1 : 0, diagnostics.gpuShadowIndirectDraws,
+                diagnostics.ecsOcclusionActive ? 1 : 0,
+                diagnostics.ecsOcclusionReadbackPending ? 1 : 0,
+                diagnostics.ecsOcclusionWidth, diagnostics.ecsOcclusionHeight,
+                static_cast<unsigned long long>(diagnostics.ecsOcclusionTested),
+                static_cast<unsigned long long>(diagnostics.ecsOcclusionOccluded),
+                diagnostics.skinComputeActive ? 1 : 0, diagnostics.skinComputeDispatches,
+                ecsSource ? ecsSource->deformedBoundsCount() : 0u,
+                ecsSource ? ecsSource->deformedBoundsMs() : 0.0);
+    if (staticCount > 0 || skinInstances > 0) {
         const hbg::ecs_render::BatchTableStats batchStats =
             ecsBatches ? ecsBatches->stats() : hbg::ecs_render::BatchTableStats{};
         const hbg::ecs_render::InstanceStoreStats storeStats =
             ecsStore ? ecsStore->stats() : hbg::ecs_render::InstanceStoreStats{};
         const double profileScale = profileFrames > 0 ? 1.0 / profileFrames : 0.0;
-        std::printf("bench static=%u dynamic=%u instances=%u visible=%u import_ms=%.1f "
+        std::printf("bench static=%u dynamic=%u skin=%u instances=%u visible=%u import_ms=%.1f "
                     "extract_ms=%.1f batch_ms=%.1f source_ms=%.1f avg_frame_ms=%.3f "
                     "steady_frame_ms=%.3f fps=%.1f avg_fps=%.1f cpu_submit_ms=%.3f "
                     "gpu_frame_ms=%.3f patch_ms=%.2f dirty_ms=%.2f update_ms=%.2f rebuild_ms=%.2f "
                     "render_ms=%.2f draw=%u passes=%u ecs_batches=%u visible_instances=%llu "
                     "batch_active=%u batch_capacity=%llu batch_gpu_bytes=%llu store_physical=%llu "
                     "store_used=%llu gpu_memory=%lld rt_memory=%lld\n",
-                    staticCount, dynamic, instanceCount, visibleCount, importMs, extractMs, batchMs,
+                    staticCount, dynamic, skinInstances, instanceCount, visibleCount, importMs,
+                    extractMs, batchMs,
                     sourceMs, averageFrameMs, steadyFrameMs,
                     steadyFrameMs > 0.0 ? 1000.0 / steadyFrameMs : 0.0,
                     averageFrameMs > 0.0 ? 1000.0 / averageFrameMs : 0.0, cpuSubmitMs, gpuFrameMs,
@@ -978,13 +2669,22 @@ int main(int argc, char** argv) {
     ecsBuilder.reset();
     ecsBatches.reset();
     ecsAllocator.reset();
+    if (debugUi) {
+        debugUi->shutdown(device.resources());
+        debugUi.reset();
+    }
     if (ecsStore) {
         ecsStore->shutdown();
     }
     renderer.shutdown(device.resources());
+    device.resources().flushPending(true);
+    const std::size_t liveResources = device.resources().liveResourceCount();
+    std::printf("resource-live live=%zu leaked=%d\n", liveResources, liveResources != 0 ? 1 : 0);
+    if (liveResources != 0) {
+        std::fprintf(stderr, "ResourceManager leak check failed: %zu live resources\n", liveResources);
+        exitCode = 1;
+    }
     device.shutdown();
     window.shutdown();
     return exitCode;
 }
-
-

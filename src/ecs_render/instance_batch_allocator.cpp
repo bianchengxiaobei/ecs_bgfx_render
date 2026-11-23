@@ -21,22 +21,25 @@ BatchGpuAllocation InstanceStoreBatchAllocator::allocate(
 
     const GraphicsArchetype& archetype = m_archetypes->at(graphicsArchetypeId);
     const std::uint32_t stride = m_store->stride();
-    const std::uint32_t bytesPerInstance = archetype.bytesPerInstance();
-    if (stride == 0 || bytesPerInstance == 0 || bytesPerInstance > stride ||
+    if (stride == 0 || archetype.fixedBytesPerInstance() > stride ||
         capacity > std::numeric_limits<std::uint64_t>::max() / stride) {
         return {};
     }
 
-    const std::uint64_t bytes = static_cast<std::uint64_t>(capacity) * stride;
-    if (bytes > kMaxBytesPerBatch) {
+    const std::uint64_t instanceBytes = static_cast<std::uint64_t>(capacity) * stride;
+    const std::uint64_t propertyBytes = archetype.batchPropertyBytes(capacity);
+    if (instanceBytes > kMaxBytesPerBatch ||
+        propertyBytes > kMaxBytesPerBatch - instanceBytes) {
         return {};
     }
+
+    const std::uint64_t bytes = instanceBytes + propertyBytes;
     const GpuAllocation allocation = m_store->allocate(bytes, 16);
     if (allocation.empty()) {
         return {};
     }
 
-    return BatchGpuAllocation{allocation, stride};
+    return BatchGpuAllocation{allocation, stride, instanceBytes, propertyBytes};
 }
 
 std::uint32_t InstanceStoreBatchAllocator::maxEntitiesPerBatch(
@@ -46,7 +49,9 @@ std::uint32_t InstanceStoreBatchAllocator::maxEntitiesPerBatch(
         return 0;
     }
     const std::uint32_t byBytes = kMaxBytesPerBatch / m_store->stride();
-    return std::min(m_archetypes->at(graphicsArchetypeId).maxEntitiesPerBatch(), byBytes);
+    return std::min(
+        m_archetypes->at(graphicsArchetypeId).maxEntitiesForBatchBytes(kMaxBytesPerBatch),
+        byBytes);
 }
 
 void InstanceStoreBatchAllocator::release(const GpuAllocation allocation) {

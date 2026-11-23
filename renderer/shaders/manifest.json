@@ -240,8 +240,35 @@
           "build/dxbc/shadowcaster.fs.15.bin"
         ]
       },
+      "shadowPropertyInstanced": {
+        "vertex": "build/dxbc/shadowcaster_property.vs.bin",
+        "fragments": [
+          "build/dxbc/shadowcaster_property.fs.bin"
+        ]
+      },
       "shadowCull": {
         "compute": "build/dxbc/shadow_cull.cs.bin"
+      },
+      "ecsIndirectArgs": {
+        "compute": "build/dxbc/ecs_indirect_args.cs.bin"
+      },
+      "ecsCompactInstances": {
+        "compute": "build/dxbc/ecs_compact_instances.cs.bin"
+      },
+      "ecsShadowCull": {
+        "compute": "build/dxbc/ecs_shadow_cull.cs.bin"
+      },
+      "ecsDeformSkin": {
+        "compute": "build/dxbc/ecs_deform_skin.cs.bin"
+      },
+      "ecsDeformSkin1": {
+        "compute": "build/dxbc/ecs_deform_skin1.cs.bin"
+      },
+      "ecsDeformSkin2": {
+        "compute": "build/dxbc/ecs_deform_skin2.cs.bin"
+      },
+      "ecsDeformSkinSparse": {
+        "compute": "build/dxbc/ecs_deform_skin_sparse.cs.bin"
       },
       "prepass": {
         "vertex": "build/dxbc/forward.vs.bin",
@@ -403,6 +430,10 @@
         "vertex": "build/dxbc/motion_vectors.vs.bin",
         "fragment": "build/dxbc/motion_vectors.fs.bin"
       },
+      "motionVectorsCompute": {
+        "vertex": "build/dxbc/motion_vectors_compute.vs.bin",
+        "fragment": "build/dxbc/motion_vectors.fs.bin"
+      },
       "motionVectorsInstanced": {
         "vertex": "build/dxbc/motion_vectors_instanced.vs.bin",
         "fragment": "build/dxbc/motion_vectors.fs.bin"
@@ -418,6 +449,10 @@
       "depthPyramidDownsample": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
         "fragment": "build/dxbc/depth_pyramid_downsample.fs.bin"
+      },
+      "depthPyramidMaxDownsample": {
+        "vertex": "build/dxbc/depth_pyramid.vs.bin",
+        "fragment": "build/dxbc/depth_pyramid_max.fs.bin"
       },
       "sky": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
@@ -578,6 +613,14 @@
         "vertex": "build/dxbc/wireframe.vs.bin",
         "fragment": "build/dxbc/wireframe.fs.bin"
       },
+      "picking": {
+        "vertex": "build/dxbc/picking.vs.bin",
+        "fragment": "build/dxbc/picking.fs.bin"
+      },
+      "selectionOutline": {
+        "vertex": "build/dxbc/picking.vs.bin",
+        "fragment": "build/dxbc/selection_outline.fs.bin"
+      },
       "ui": {
         "vertex": "build/dxbc/imgui.vs.bin",
         "fragment": "build/dxbc/imgui.fs.bin"
@@ -601,6 +644,19 @@
           "build/dxbc/prepass.fs.13.bin",
           "build/dxbc/prepass.fs.14.bin",
           "build/dxbc/prepass.fs.15.bin"
+        ]
+      },
+      "prepassPropertyInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/prepass_property.fs.0.bin",
+          "build/dxbc/prepass_property.fs.1.bin",
+          "build/dxbc/prepass_property.fs.2.bin",
+          "build/dxbc/prepass_property.fs.3.bin",
+          "build/dxbc/prepass_property.fs.4.bin",
+          "build/dxbc/prepass_property.fs.5.bin",
+          "build/dxbc/prepass_property.fs.6.bin",
+          "build/dxbc/prepass_property.fs.7.bin"
         ]
       },
       "gbufferInstanced": {
@@ -638,6 +694,58 @@
           "build/dxbc/gbuffer.fs.29.bin",
           "build/dxbc/gbuffer.fs.30.bin",
           "build/dxbc/gbuffer.fs.31.bin"
+        ]
+      },
+      "gbufferPropertyInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/gbuffer_property.fs.0.bin",
+          "build/dxbc/gbuffer_property.fs.1.bin",
+          "build/dxbc/gbuffer_property.fs.2.bin",
+          "build/dxbc/gbuffer_property.fs.3.bin",
+          "build/dxbc/gbuffer_property.fs.4.bin",
+          "build/dxbc/gbuffer_property.fs.5.bin",
+          "build/dxbc/gbuffer_property.fs.6.bin",
+          "build/dxbc/gbuffer_property.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyAlphaClipInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/gbuffer_property_alpha.fs.0.bin",
+          "build/dxbc/gbuffer_property_alpha.fs.1.bin",
+          "build/dxbc/gbuffer_property_alpha.fs.2.bin",
+          "build/dxbc/gbuffer_property_alpha.fs.3.bin",
+          "build/dxbc/gbuffer_property_alpha.fs.4.bin",
+          "build/dxbc/gbuffer_property_alpha.fs.5.bin",
+          "build/dxbc/gbuffer_property_alpha.fs.6.bin",
+          "build/dxbc/gbuffer_property_alpha.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyInstancedLightLayers": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/gbuffer_property_lightlayers.fs.0.bin",
+          "build/dxbc/gbuffer_property_lightlayers.fs.1.bin",
+          "build/dxbc/gbuffer_property_lightlayers.fs.2.bin",
+          "build/dxbc/gbuffer_property_lightlayers.fs.3.bin",
+          "build/dxbc/gbuffer_property_lightlayers.fs.4.bin",
+          "build/dxbc/gbuffer_property_lightlayers.fs.5.bin",
+          "build/dxbc/gbuffer_property_lightlayers.fs.6.bin",
+          "build/dxbc/gbuffer_property_lightlayers.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyAlphaClipInstancedLightLayers": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/gbuffer_property_alpha_lightlayers.fs.0.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers.fs.1.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers.fs.2.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers.fs.3.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers.fs.4.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers.fs.5.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers.fs.6.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers.fs.7.bin"
         ]
       },
       "forwardUnlit": {
@@ -716,6 +824,186 @@
           "build/dxbc/forward_unlit.fs.13.bin",
           "build/dxbc/forward_unlit.fs.14.bin",
           "build/dxbc/forward_unlit.fs.15.bin"
+        ]
+      },
+      "forwardBaseColorInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_basecolor.fs.0.bin",
+          "build/dxbc/forward_basecolor.fs.1.bin",
+          "build/dxbc/forward_basecolor.fs.2.bin",
+          "build/dxbc/forward_basecolor.fs.3.bin",
+          "build/dxbc/forward_basecolor.fs.4.bin",
+          "build/dxbc/forward_basecolor.fs.5.bin",
+          "build/dxbc/forward_basecolor.fs.6.bin",
+          "build/dxbc/forward_basecolor.fs.7.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_basecolor.fs.0.bin",
+          "build/dxbc/forward_basecolor.fs.1.bin",
+          "build/dxbc/forward_basecolor.fs.2.bin",
+          "build/dxbc/forward_basecolor.fs.3.bin",
+          "build/dxbc/forward_basecolor.fs.4.bin",
+          "build/dxbc/forward_basecolor.fs.5.bin",
+          "build/dxbc/forward_basecolor.fs.6.bin",
+          "build/dxbc/forward_basecolor.fs.7.bin"
+        ]
+      },
+      "forwardUnlitBaseColorInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_unlit_basecolor.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_unlit_basecolor.fs.bin"
+        ]
+      },
+      "forwardPropertyAlphaClipInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_basecolor_alpha.fs.0.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.1.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.2.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.3.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.4.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.5.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.6.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.7.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_basecolor_alpha.fs.0.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.1.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.2.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.3.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.4.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.5.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.6.bin",
+          "build/dxbc/forward_basecolor_alpha.fs.7.bin"
+        ]
+      },
+      "forwardUnlitPropertyAlphaClipInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_unlit_basecolor_alpha.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_unlit_basecolor_alpha.fs.bin"
+        ]
+      },
+      "forwardPropertyTextureInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_basecolor_texture.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_buffer_basecolor_texture.fs.bin"
+        ]
+      },
+      "forwardLightmapTextureInstanced": {
+        "vertex": "build/dxbc/forward_lightmap_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_lightmap_instanced.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_lightmap_instanced_buffer.fs.bin"
+        ]
+      },
+      "forwardUnlitPropertyTextureInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_unlit_basecolor_texture.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_unlit_basecolor_texture.fs.bin"
+        ]
+      },
+      "forwardPropertyAlphaClipTextureInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_basecolor_alpha_texture.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_buffer_basecolor_alpha_texture.fs.bin"
+        ]
+      },
+      "forwardUnlitPropertyAlphaClipTextureInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_unlit_basecolor_alpha_texture.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_unlit_basecolor_alpha_texture.fs.bin"
+        ]
+      },
+      "shadowPropertyTextureInstanced": {
+        "vertex": "build/dxbc/shadowcaster_property.vs.bin",
+        "fragments": [
+          "build/dxbc/shadowcaster_property_texture.fs.bin"
+        ]
+      },
+      "prepassPropertyTextureInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/prepass_property_texture.fs.0.bin",
+          "build/dxbc/prepass_property_texture.fs.1.bin",
+          "build/dxbc/prepass_property_texture.fs.2.bin",
+          "build/dxbc/prepass_property_texture.fs.3.bin",
+          "build/dxbc/prepass_property_texture.fs.4.bin",
+          "build/dxbc/prepass_property_texture.fs.5.bin",
+          "build/dxbc/prepass_property_texture.fs.6.bin",
+          "build/dxbc/prepass_property_texture.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyTextureInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/gbuffer_property_texture.fs.0.bin",
+          "build/dxbc/gbuffer_property_texture.fs.1.bin",
+          "build/dxbc/gbuffer_property_texture.fs.2.bin",
+          "build/dxbc/gbuffer_property_texture.fs.3.bin",
+          "build/dxbc/gbuffer_property_texture.fs.4.bin",
+          "build/dxbc/gbuffer_property_texture.fs.5.bin",
+          "build/dxbc/gbuffer_property_texture.fs.6.bin",
+          "build/dxbc/gbuffer_property_texture.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyAlphaClipTextureInstanced": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/gbuffer_property_alpha_texture.fs.0.bin",
+          "build/dxbc/gbuffer_property_alpha_texture.fs.1.bin",
+          "build/dxbc/gbuffer_property_alpha_texture.fs.2.bin",
+          "build/dxbc/gbuffer_property_alpha_texture.fs.3.bin",
+          "build/dxbc/gbuffer_property_alpha_texture.fs.4.bin",
+          "build/dxbc/gbuffer_property_alpha_texture.fs.5.bin",
+          "build/dxbc/gbuffer_property_alpha_texture.fs.6.bin",
+          "build/dxbc/gbuffer_property_alpha_texture.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyTextureInstancedLightLayers": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/gbuffer_property_lightlayers_texture.fs.0.bin",
+          "build/dxbc/gbuffer_property_lightlayers_texture.fs.1.bin",
+          "build/dxbc/gbuffer_property_lightlayers_texture.fs.2.bin",
+          "build/dxbc/gbuffer_property_lightlayers_texture.fs.3.bin",
+          "build/dxbc/gbuffer_property_lightlayers_texture.fs.4.bin",
+          "build/dxbc/gbuffer_property_lightlayers_texture.fs.5.bin",
+          "build/dxbc/gbuffer_property_lightlayers_texture.fs.6.bin",
+          "build/dxbc/gbuffer_property_lightlayers_texture.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyAlphaClipTextureInstancedLightLayers": {
+        "vertex": "build/dxbc/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/dxbc/gbuffer_property_alpha_lightlayers_texture.fs.0.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers_texture.fs.1.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers_texture.fs.2.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers_texture.fs.3.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers_texture.fs.4.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers_texture.fs.5.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers_texture.fs.6.bin",
+          "build/dxbc/gbuffer_property_alpha_lightlayers_texture.fs.7.bin"
         ]
       }
     },
@@ -956,8 +1244,35 @@
           "build/spirv/shadowcaster.fs.15.bin"
         ]
       },
+      "shadowPropertyInstanced": {
+        "vertex": "build/spirv/shadowcaster_property.vs.bin",
+        "fragments": [
+          "build/spirv/shadowcaster_property.fs.bin"
+        ]
+      },
       "shadowCull": {
         "compute": "build/spirv/shadow_cull.cs.bin"
+      },
+      "ecsIndirectArgs": {
+        "compute": "build/spirv/ecs_indirect_args.cs.bin"
+      },
+      "ecsCompactInstances": {
+        "compute": "build/spirv/ecs_compact_instances.cs.bin"
+      },
+      "ecsShadowCull": {
+        "compute": "build/spirv/ecs_shadow_cull.cs.bin"
+      },
+      "ecsDeformSkin": {
+        "compute": "build/spirv/ecs_deform_skin.cs.bin"
+      },
+      "ecsDeformSkin1": {
+        "compute": "build/spirv/ecs_deform_skin1.cs.bin"
+      },
+      "ecsDeformSkin2": {
+        "compute": "build/spirv/ecs_deform_skin2.cs.bin"
+      },
+      "ecsDeformSkinSparse": {
+        "compute": "build/spirv/ecs_deform_skin_sparse.cs.bin"
       },
       "prepass": {
         "vertex": "build/spirv/forward.vs.bin",
@@ -1119,6 +1434,10 @@
         "vertex": "build/spirv/motion_vectors.vs.bin",
         "fragment": "build/spirv/motion_vectors.fs.bin"
       },
+      "motionVectorsCompute": {
+        "vertex": "build/spirv/motion_vectors_compute.vs.bin",
+        "fragment": "build/spirv/motion_vectors.fs.bin"
+      },
       "motionVectorsInstanced": {
         "vertex": "build/spirv/motion_vectors_instanced.vs.bin",
         "fragment": "build/spirv/motion_vectors.fs.bin"
@@ -1134,6 +1453,10 @@
       "depthPyramidDownsample": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
         "fragment": "build/spirv/depth_pyramid_downsample.fs.bin"
+      },
+      "depthPyramidMaxDownsample": {
+        "vertex": "build/spirv/depth_pyramid.vs.bin",
+        "fragment": "build/spirv/depth_pyramid_max.fs.bin"
       },
       "sky": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
@@ -1294,6 +1617,14 @@
         "vertex": "build/spirv/wireframe.vs.bin",
         "fragment": "build/spirv/wireframe.fs.bin"
       },
+      "picking": {
+        "vertex": "build/spirv/picking.vs.bin",
+        "fragment": "build/spirv/picking.fs.bin"
+      },
+      "selectionOutline": {
+        "vertex": "build/spirv/picking.vs.bin",
+        "fragment": "build/spirv/selection_outline.fs.bin"
+      },
       "ui": {
         "vertex": "build/spirv/imgui.vs.bin",
         "fragment": "build/spirv/imgui.fs.bin"
@@ -1317,6 +1648,19 @@
           "build/spirv/prepass.fs.13.bin",
           "build/spirv/prepass.fs.14.bin",
           "build/spirv/prepass.fs.15.bin"
+        ]
+      },
+      "prepassPropertyInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/prepass_property.fs.0.bin",
+          "build/spirv/prepass_property.fs.1.bin",
+          "build/spirv/prepass_property.fs.2.bin",
+          "build/spirv/prepass_property.fs.3.bin",
+          "build/spirv/prepass_property.fs.4.bin",
+          "build/spirv/prepass_property.fs.5.bin",
+          "build/spirv/prepass_property.fs.6.bin",
+          "build/spirv/prepass_property.fs.7.bin"
         ]
       },
       "gbufferInstanced": {
@@ -1354,6 +1698,58 @@
           "build/spirv/gbuffer.fs.29.bin",
           "build/spirv/gbuffer.fs.30.bin",
           "build/spirv/gbuffer.fs.31.bin"
+        ]
+      },
+      "gbufferPropertyInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/gbuffer_property.fs.0.bin",
+          "build/spirv/gbuffer_property.fs.1.bin",
+          "build/spirv/gbuffer_property.fs.2.bin",
+          "build/spirv/gbuffer_property.fs.3.bin",
+          "build/spirv/gbuffer_property.fs.4.bin",
+          "build/spirv/gbuffer_property.fs.5.bin",
+          "build/spirv/gbuffer_property.fs.6.bin",
+          "build/spirv/gbuffer_property.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyAlphaClipInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/gbuffer_property_alpha.fs.0.bin",
+          "build/spirv/gbuffer_property_alpha.fs.1.bin",
+          "build/spirv/gbuffer_property_alpha.fs.2.bin",
+          "build/spirv/gbuffer_property_alpha.fs.3.bin",
+          "build/spirv/gbuffer_property_alpha.fs.4.bin",
+          "build/spirv/gbuffer_property_alpha.fs.5.bin",
+          "build/spirv/gbuffer_property_alpha.fs.6.bin",
+          "build/spirv/gbuffer_property_alpha.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyInstancedLightLayers": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/gbuffer_property_lightlayers.fs.0.bin",
+          "build/spirv/gbuffer_property_lightlayers.fs.1.bin",
+          "build/spirv/gbuffer_property_lightlayers.fs.2.bin",
+          "build/spirv/gbuffer_property_lightlayers.fs.3.bin",
+          "build/spirv/gbuffer_property_lightlayers.fs.4.bin",
+          "build/spirv/gbuffer_property_lightlayers.fs.5.bin",
+          "build/spirv/gbuffer_property_lightlayers.fs.6.bin",
+          "build/spirv/gbuffer_property_lightlayers.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyAlphaClipInstancedLightLayers": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/gbuffer_property_alpha_lightlayers.fs.0.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers.fs.1.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers.fs.2.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers.fs.3.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers.fs.4.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers.fs.5.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers.fs.6.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers.fs.7.bin"
         ]
       },
       "forwardUnlit": {
@@ -1432,6 +1828,186 @@
           "build/spirv/forward_unlit.fs.13.bin",
           "build/spirv/forward_unlit.fs.14.bin",
           "build/spirv/forward_unlit.fs.15.bin"
+        ]
+      },
+      "forwardBaseColorInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/forward_basecolor.fs.0.bin",
+          "build/spirv/forward_basecolor.fs.1.bin",
+          "build/spirv/forward_basecolor.fs.2.bin",
+          "build/spirv/forward_basecolor.fs.3.bin",
+          "build/spirv/forward_basecolor.fs.4.bin",
+          "build/spirv/forward_basecolor.fs.5.bin",
+          "build/spirv/forward_basecolor.fs.6.bin",
+          "build/spirv/forward_basecolor.fs.7.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_basecolor.fs.0.bin",
+          "build/spirv/forward_basecolor.fs.1.bin",
+          "build/spirv/forward_basecolor.fs.2.bin",
+          "build/spirv/forward_basecolor.fs.3.bin",
+          "build/spirv/forward_basecolor.fs.4.bin",
+          "build/spirv/forward_basecolor.fs.5.bin",
+          "build/spirv/forward_basecolor.fs.6.bin",
+          "build/spirv/forward_basecolor.fs.7.bin"
+        ]
+      },
+      "forwardUnlitBaseColorInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/forward_unlit_basecolor.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_unlit_basecolor.fs.bin"
+        ]
+      },
+      "forwardPropertyAlphaClipInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/forward_basecolor_alpha.fs.0.bin",
+          "build/spirv/forward_basecolor_alpha.fs.1.bin",
+          "build/spirv/forward_basecolor_alpha.fs.2.bin",
+          "build/spirv/forward_basecolor_alpha.fs.3.bin",
+          "build/spirv/forward_basecolor_alpha.fs.4.bin",
+          "build/spirv/forward_basecolor_alpha.fs.5.bin",
+          "build/spirv/forward_basecolor_alpha.fs.6.bin",
+          "build/spirv/forward_basecolor_alpha.fs.7.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_basecolor_alpha.fs.0.bin",
+          "build/spirv/forward_basecolor_alpha.fs.1.bin",
+          "build/spirv/forward_basecolor_alpha.fs.2.bin",
+          "build/spirv/forward_basecolor_alpha.fs.3.bin",
+          "build/spirv/forward_basecolor_alpha.fs.4.bin",
+          "build/spirv/forward_basecolor_alpha.fs.5.bin",
+          "build/spirv/forward_basecolor_alpha.fs.6.bin",
+          "build/spirv/forward_basecolor_alpha.fs.7.bin"
+        ]
+      },
+      "forwardUnlitPropertyAlphaClipInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/forward_unlit_basecolor_alpha.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_unlit_basecolor_alpha.fs.bin"
+        ]
+      },
+      "forwardPropertyTextureInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/forward_basecolor_texture.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_buffer_basecolor_texture.fs.bin"
+        ]
+      },
+      "forwardLightmapTextureInstanced": {
+        "vertex": "build/spirv/forward_lightmap_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/forward_lightmap_instanced.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_lightmap_instanced_buffer.fs.bin"
+        ]
+      },
+      "forwardUnlitPropertyTextureInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/forward_unlit_basecolor_texture.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_unlit_basecolor_texture.fs.bin"
+        ]
+      },
+      "forwardPropertyAlphaClipTextureInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/forward_basecolor_alpha_texture.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_buffer_basecolor_alpha_texture.fs.bin"
+        ]
+      },
+      "forwardUnlitPropertyAlphaClipTextureInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/forward_unlit_basecolor_alpha_texture.fs.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_unlit_basecolor_alpha_texture.fs.bin"
+        ]
+      },
+      "shadowPropertyTextureInstanced": {
+        "vertex": "build/spirv/shadowcaster_property.vs.bin",
+        "fragments": [
+          "build/spirv/shadowcaster_property_texture.fs.bin"
+        ]
+      },
+      "prepassPropertyTextureInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/prepass_property_texture.fs.0.bin",
+          "build/spirv/prepass_property_texture.fs.1.bin",
+          "build/spirv/prepass_property_texture.fs.2.bin",
+          "build/spirv/prepass_property_texture.fs.3.bin",
+          "build/spirv/prepass_property_texture.fs.4.bin",
+          "build/spirv/prepass_property_texture.fs.5.bin",
+          "build/spirv/prepass_property_texture.fs.6.bin",
+          "build/spirv/prepass_property_texture.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyTextureInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/gbuffer_property_texture.fs.0.bin",
+          "build/spirv/gbuffer_property_texture.fs.1.bin",
+          "build/spirv/gbuffer_property_texture.fs.2.bin",
+          "build/spirv/gbuffer_property_texture.fs.3.bin",
+          "build/spirv/gbuffer_property_texture.fs.4.bin",
+          "build/spirv/gbuffer_property_texture.fs.5.bin",
+          "build/spirv/gbuffer_property_texture.fs.6.bin",
+          "build/spirv/gbuffer_property_texture.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyAlphaClipTextureInstanced": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/gbuffer_property_alpha_texture.fs.0.bin",
+          "build/spirv/gbuffer_property_alpha_texture.fs.1.bin",
+          "build/spirv/gbuffer_property_alpha_texture.fs.2.bin",
+          "build/spirv/gbuffer_property_alpha_texture.fs.3.bin",
+          "build/spirv/gbuffer_property_alpha_texture.fs.4.bin",
+          "build/spirv/gbuffer_property_alpha_texture.fs.5.bin",
+          "build/spirv/gbuffer_property_alpha_texture.fs.6.bin",
+          "build/spirv/gbuffer_property_alpha_texture.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyTextureInstancedLightLayers": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/gbuffer_property_lightlayers_texture.fs.0.bin",
+          "build/spirv/gbuffer_property_lightlayers_texture.fs.1.bin",
+          "build/spirv/gbuffer_property_lightlayers_texture.fs.2.bin",
+          "build/spirv/gbuffer_property_lightlayers_texture.fs.3.bin",
+          "build/spirv/gbuffer_property_lightlayers_texture.fs.4.bin",
+          "build/spirv/gbuffer_property_lightlayers_texture.fs.5.bin",
+          "build/spirv/gbuffer_property_lightlayers_texture.fs.6.bin",
+          "build/spirv/gbuffer_property_lightlayers_texture.fs.7.bin"
+        ]
+      },
+      "gbufferPropertyAlphaClipTextureInstancedLightLayers": {
+        "vertex": "build/spirv/forward_basecolor_instanced.vs.bin",
+        "fragments": [
+          "build/spirv/gbuffer_property_alpha_lightlayers_texture.fs.0.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers_texture.fs.1.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers_texture.fs.2.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers_texture.fs.3.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers_texture.fs.4.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers_texture.fs.5.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers_texture.fs.6.bin",
+          "build/spirv/gbuffer_property_alpha_lightlayers_texture.fs.7.bin"
         ]
       }
     }

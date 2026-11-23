@@ -8,6 +8,10 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 using namespace hbg;
@@ -33,6 +37,52 @@ asset::Mesh makeMesh() {
     mesh.bounds.min = Vec3(-1.0f, -1.0f, -1.0f);
     mesh.bounds.max = Vec3(1.0f, 1.0f, 1.0f);
     return mesh;
+}
+
+std::array<float, 16> translationRecord(float x, float y, float z) {
+    std::array<float, 16> matrix{};
+    matrix[0] = 1.0f;
+    matrix[5] = 1.0f;
+    matrix[10] = 1.0f;
+    matrix[12] = x;
+    matrix[13] = y;
+    matrix[14] = z;
+    matrix[15] = 1.0f;
+    return matrix;
+}
+
+void writeInstanceBlob(const std::filesystem::path& path,
+                       const std::vector<std::array<float, 16>>& records) {
+    constexpr std::uint32_t magic = 0x49534345u;
+    constexpr std::uint32_t version = 1u;
+    const std::uint32_t count = static_cast<std::uint32_t>(records.size());
+    constexpr std::uint32_t stride = 64u;
+    constexpr std::uint32_t flags = 0u;
+
+    std::ofstream file(path, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(&magic), sizeof(magic));
+    file.write(reinterpret_cast<const char*>(&version), sizeof(version));
+    file.write(reinterpret_cast<const char*>(&count), sizeof(count));
+    file.write(reinterpret_cast<const char*>(&stride), sizeof(stride));
+    file.write(reinterpret_cast<const char*>(&flags), sizeof(flags));
+    for (const auto& record : records) {
+        file.write(reinterpret_cast<const char*>(record.data()), sizeof(float) * 16);
+    }
+}
+
+void writeTga(const std::filesystem::path& path, std::uint8_t r, std::uint8_t g,
+              std::uint8_t b, std::uint8_t a) {
+    std::array<std::uint8_t, 18> header{};
+    header[2] = 2;
+    header[12] = 1;
+    header[14] = 1;
+    header[16] = 32;
+    header[17] = 0x28;
+
+    std::ofstream file(path, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(header.data()), header.size());
+    const std::array<std::uint8_t, 4> pixel{b, g, r, a};
+    file.write(reinterpret_cast<const char*>(pixel.data()), pixel.size());
 }
 
 } // namespace
@@ -88,6 +138,37 @@ TEST_CASE("importInstanceGroup creates renderable entities") {
     RenderWorld renderWorld;
     extractAll(world.registry(), renderWorld);
     CHECK(renderWorld.liveCount() == 3);
+}
+
+TEST_CASE("importInstanceGroup adds per-instance lightmap properties") {
+    ecs::World world;
+    AssetRegistry assets;
+    assets.addMesh("rock", makeMesh());
+    assets.addMaterial("rock_mat", asset::Material{});
+
+    InstanceGroup group;
+    group.mesh = "rock";
+    group.material = "rock_mat";
+    group.count = 1;
+    group.hasLightmap = true;
+    group.lightmapIndex = 2;
+    group.lightmapST = Vec4(0.5f, 0.25f, 0.125f, 0.75f);
+
+    InstanceBlob blob;
+    blob.count = 1;
+    blob.transforms = {translation(1.0f, 0.0f, 0.0f)};
+
+    std::string error;
+    REQUIRE(importInstanceGroup(world, assets, group, blob, &error));
+    auto view = world.registry().view<ecs::BuiltinMaterialPropertyUnity_LightmapST,
+                                      ecs::BuiltinMaterialPropertyUnity_LightmapIndex>();
+    REQUIRE(view.size_hint() == 1);
+    const entt::entity entity = *view.begin();
+    const auto& st = world.registry().get<ecs::BuiltinMaterialPropertyUnity_LightmapST>(entity);
+    const auto& index =
+        world.registry().get<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
+    CHECK(st.value == Vec4(0.5f, 0.25f, 0.125f, 0.75f));
+    CHECK(index.value.x == doctest::Approx(2.0f));
 }
 
 TEST_CASE("importInstanceGroup rejects missing assets and count mismatches") {
@@ -255,9 +336,33 @@ TEST_CASE("importRenderScene marks static scenes and rejects invalid objects") {
     staticView.each([&staticWorld, &staticCount](const entt::entity entity, const RenderFilterSettings& filter) {
         ++staticCount;
         CHECK(filter.motionMode == MotionVectorGenerationMode::Camera);
+        CHECK_FALSE(staticWorld.registry().all_of<FrozenRenderSceneTag>(entity));
         CHECK_FALSE(staticWorld.registry().all_of<BuiltinMaterialPropertyUnity_MatrixPreviousM>(entity));
     });
     CHECK(staticCount == 1);
+
+    ecs::World frozenWorld;
+    AssetRegistry frozenAssets;
+    SceneImportStats frozenStats;
+    REQUIRE(importRenderScene(frozenWorld, frozenAssets, scene,
+                              SceneImportOptions{true, true}, &frozenStats, &error));
+    CHECK(frozenStats.entities == 1);
+    auto frozenView = frozenWorld.registry().view<StaticTag, FrozenRenderSceneTag,
+                                                   RenderFilterSettings>();
+    std::size_t frozenCount = 0;
+    for (const entt::entity entity : frozenView) {
+        ++frozenCount;
+        const FrozenRenderSceneTag& frozen =
+            frozenWorld.registry().get<FrozenRenderSceneTag>(entity);
+        const RenderFilterSettings& filter =
+            frozenWorld.registry().get<RenderFilterSettings>(entity);
+        CHECK(frozen.sceneGuid.high == 0);
+        CHECK(frozen.sceneGuid.low == 0);
+        CHECK(frozen.sectionIndex == 0);
+        CHECK(frozen.hasStreamedLOD == 0);
+        CHECK(filter.motionMode == MotionVectorGenerationMode::Camera);
+    }
+    CHECK(frozenCount == 1);
 
     render::RenderScene invalid = scene;
     invalid.objects[0].meshIndex = 99;
@@ -283,3 +388,205 @@ TEST_CASE("importSceneAssets rejects invalid texture references") {
 }
 
 
+
+TEST_CASE("importInstanceGroup adds custom and ambient probe components") {
+    ecs::World world;
+    AssetRegistry assets;
+    assets.addMesh("rock", makeMesh());
+    assets.addMaterial("rock_mat", asset::Material{});
+
+    InstanceBlob blob;
+    blob.count = 1;
+    blob.transforms = {translation(0.0f, 0.0f, 0.0f)};
+
+    InstanceGroup ambient;
+    ambient.mesh = "rock";
+    ambient.material = "rock_mat";
+    ambient.count = 1;
+    ambient.probeUsage = hbg::ecs_lighting::ProbeUsage::Ambient;
+    std::string error;
+    REQUIRE(importInstanceGroup(world, assets, ambient, blob, &error));
+    CHECK(world.registry().storage<AmbientProbeTag>().size() == 1);
+
+    ecs::World customWorld;
+    InstanceGroup custom = ambient;
+    custom.probeUsage = hbg::ecs_lighting::ProbeUsage::Custom;
+    custom.hasCustomSH = true;
+    custom.customSH = hbg::ecs_lighting::makeConstantSH(Vec3(0.3f, 0.5f, 0.7f));
+    REQUIRE(importInstanceGroup(customWorld, assets, custom, blob, &error));
+    CHECK(customWorld.registry().storage<CustomProbeTag>().size() == 1);
+    auto shView = customWorld.registry()
+                      .view<CustomProbeTag,
+                            BuiltinMaterialPropertyUnity_SHCoefficients>();
+    REQUIRE(std::distance(shView.begin(), shView.end()) == 1);
+    const entt::entity entity = *shView.begin();
+    const auto& sh = shView.get<BuiltinMaterialPropertyUnity_SHCoefficients>(entity).value;
+    CHECK(sh.sh[0].w == doctest::Approx(0.3f));
+    CHECK(sh.sh[1].w == doctest::Approx(0.5f));
+    CHECK(sh.sh[2].w == doctest::Approx(0.7f));
+}
+
+TEST_CASE("importInstanceGroup interpolates blend probe SH per entity") {
+    ecs::World world;
+    AssetRegistry assets;
+    assets.addMesh("rock", makeMesh());
+    assets.addMaterial("rock_mat", asset::Material{});
+
+    hbg::ecs_lighting::ProbeSet probes;
+    probes.probes = {
+        hbg::ecs_lighting::ProbeSample{
+            Vec3(0.0f, 0.0f, 0.0f),
+            hbg::ecs_lighting::makeConstantSH(Vec3(1.0f, 0.0f, 0.0f))},
+        hbg::ecs_lighting::ProbeSample{
+            Vec3(1.0f, 0.0f, 0.0f),
+            hbg::ecs_lighting::makeConstantSH(Vec3(0.0f, 1.0f, 0.0f))},
+        hbg::ecs_lighting::ProbeSample{
+            Vec3(0.0f, 1.0f, 0.0f),
+            hbg::ecs_lighting::makeConstantSH(Vec3(0.0f, 0.0f, 1.0f))},
+        hbg::ecs_lighting::ProbeSample{
+            Vec3(0.0f, 0.0f, 1.0f),
+            hbg::ecs_lighting::makeConstantSH(Vec3(1.0f, 1.0f, 1.0f))},
+    };
+    probes.tetrahedra = {{{0, 1, 2, 3}}};
+    std::string error;
+    REQUIRE(hbg::ecs_lighting::validateProbeSet(probes, &error));
+
+    InstanceGroup group;
+    group.mesh = "rock";
+    group.material = "rock_mat";
+    group.count = 4;
+    group.probeUsage = hbg::ecs_lighting::ProbeUsage::Blend;
+    InstanceBlob blob;
+    blob.count = 4;
+    blob.transforms = {translation(0.0f, 0.0f, 0.0f),
+                       translation(1.0f, 0.0f, 0.0f),
+                       translation(0.0f, 1.0f, 0.0f),
+                       translation(0.0f, 0.0f, 1.0f)};
+
+    REQUIRE(importInstanceGroup(world, assets, group, blob, &error, &probes));
+    REQUIRE(world.registry().storage<BlendProbeTag>().size() == 4);
+    std::array<bool, 4> seen{};
+    auto view = world.registry()
+                    .view<LocalToWorld, BuiltinMaterialPropertyUnity_SHCoefficients>();
+    view.each([&seen, &world](const entt::entity entity, const LocalToWorld& transform,
+                              const BuiltinMaterialPropertyUnity_SHCoefficients& sh) {
+        CHECK(world.registry().all_of<BlendProbeTag>(entity));
+        if (transform.value.values[12] == 0.0f &&
+            transform.value.values[13] == 0.0f &&
+            transform.value.values[14] == 0.0f) {
+            seen[0] = sh.value.sh[0].w == doctest::Approx(1.0f);
+        } else if (transform.value.values[12] == 1.0f) {
+            seen[1] = sh.value.sh[1].w == doctest::Approx(1.0f);
+        } else if (transform.value.values[13] == 1.0f) {
+            seen[2] = sh.value.sh[2].w == doctest::Approx(1.0f);
+        } else if (transform.value.values[14] == 1.0f) {
+            seen[3] = sh.value.sh[0].w == doctest::Approx(1.0f) &&
+                      sh.value.sh[1].w == doctest::Approx(1.0f) &&
+                      sh.value.sh[2].w == doctest::Approx(1.0f);
+        }
+    });
+    CHECK(seen[0]);
+    CHECK(seen[1]);
+    CHECK(seen[2]);
+    CHECK(seen[3]);
+}
+
+TEST_CASE("importEcsSidecar loads relative lightmaps blobs and probes") {
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ecs_graphics_sidecar_import_test";
+    std::error_code ec;
+    std::filesystem::remove_all(directory, ec);
+    std::filesystem::create_directories(directory, ec);
+    REQUIRE_FALSE(ec);
+
+    const std::filesystem::path sidecarPath = directory / "scene.ecs.json";
+    const std::filesystem::path transformsPath = directory / "rocks.ecsinst";
+    const std::filesystem::path lightmapPath = directory / "lm0.tga";
+    const std::filesystem::path lightmapDirectionPath = directory / "lm0_dir.tga";
+    const std::filesystem::path lightmapShadowMaskPath = directory / "lm0_mask.tga";
+    writeInstanceBlob(transformsPath,
+                      {translationRecord(0.0f, 0.0f, 0.0f),
+                       translationRecord(1.0f, 0.0f, 0.0f)});
+    writeTga(lightmapPath, 32, 64, 128, 255);
+    writeTga(lightmapDirectionPath, 255, 128, 64, 153);
+    writeTga(lightmapShadowMaskPath, 200, 180, 160, 255);
+
+    std::ofstream sidecarFile(sidecarPath, std::ios::binary);
+    sidecarFile << R"({
+        "ecs": {
+            "probes": {
+                "positions": [[0, 0, 0], [1, 0, 0]],
+                "sh": [
+                    [[0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0],
+                     [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]],
+                    [[0, 0, 0, 0], [0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 0],
+                     [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]
+                ]
+            },
+            "lightmaps": [{ "name": "lm0", "file": "lm0.tga",
+                            "direction": "lm0_dir.tga",
+                            "shadowMask": "lm0_mask.tga" }],
+            "instanceGroups": [{
+                "name": "rocks",
+                "mesh": "rock",
+                "material": "rock_mat",
+                "count": 2,
+                "transforms": "rocks.ecsinst",
+                "static": true,
+                "lightmap": { "index": 0, "st": [1, 1, 0, 0] },
+                "probe": "blend"
+            }]
+        }
+    })";
+    sidecarFile.close();
+
+    ecs::World world;
+    AssetRegistry assets;
+    assets.addMesh("rock", makeMesh());
+    assets.addMaterial("rock_mat", asset::Material{});
+
+    asset::LightmapSet lightmaps;
+    EcsSidecarImportStats stats;
+    std::string error;
+    REQUIRE(importEcsSidecar(world, assets, sidecarPath, &lightmaps, &stats, &error));
+    CHECK(error.empty());
+    CHECK(world.size() == 2);
+    CHECK(stats.instanceGroups == 1);
+    CHECK(stats.entities == 2);
+    CHECK(stats.lightmapLayers == 1);
+    CHECK(stats.lightmapDirectionLayers == 1);
+    CHECK(stats.lightmapShadowMaskLayers == 1);
+    CHECK(stats.probes == 2);
+    REQUIRE(lightmaps.layerCount() == 1);
+    CHECK(lightmaps.layerStride() == 3);
+    CHECK(lightmaps.colors[0].name == "lm0");
+    CHECK(lightmaps.colors[0].width == 1);
+    CHECK(lightmaps.colors[0].height == 1);
+    REQUIRE(lightmaps.directions.size() == 1);
+    CHECK(lightmaps.directions[0].name == "lm0.direction");
+    REQUIRE(lightmaps.shadowMasks.size() == 1);
+    CHECK(lightmaps.shadowMasks[0].name == "lm0.shadowMask");
+
+    CHECK(world.registry().storage<BlendProbeTag>().size() == 2);
+    auto view = world.registry().view<LocalToWorld,
+                                      BuiltinMaterialPropertyUnity_LightmapST,
+                                      BuiltinMaterialPropertyUnity_LightmapIndex,
+                                      BuiltinMaterialPropertyUnity_SHCoefficients>();
+    REQUIRE(view.size_hint() == 2);
+    bool red = false;
+    bool green = false;
+    view.each([&red, &green](const LocalToWorld& transform,
+                             const BuiltinMaterialPropertyUnity_LightmapST& st,
+                             const BuiltinMaterialPropertyUnity_LightmapIndex& index,
+                             const BuiltinMaterialPropertyUnity_SHCoefficients& sh) {
+        CHECK(st.value == Vec4(1.0f, 1.0f, 0.0f, 0.0f));
+        CHECK(index.value.x == doctest::Approx(0.0f));
+        if (transform.value.values[12] == 0.0f) {
+            red = sh.value.sh[0].w == doctest::Approx(1.0f);
+        } else {
+            green = sh.value.sh[1].w == doctest::Approx(1.0f);
+        }
+    });
+    CHECK(red);
+    CHECK(green);
+}

@@ -28,7 +28,9 @@ gfx::TextureHandle createColorTexture(gfx::ResourceManager& resources, uint8_t r
     return resources.createTexture(desc);
 }
 
-gfx::VertexLayout meshLayout() {
+} // namespace
+
+gfx::VertexLayout meshVertexLayout() {
     gfx::VertexLayout layout;
     layout.add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float);
     layout.add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float);
@@ -36,9 +38,13 @@ gfx::VertexLayout meshLayout() {
     layout.add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float);
     layout.add(bgfx::Attrib::TexCoord1, 2, bgfx::AttribType::Float);
     layout.add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float);
+    layout.add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float);
+    layout.add(bgfx::Attrib::TexCoord3, 4, bgfx::AttribType::Float);
     layout.end();
     return layout;
 }
+
+namespace {
 
 uint64_t textureKey(int imageIndex, bool srgb) {
     return (static_cast<uint64_t>(static_cast<uint32_t>(imageIndex)) << 1) | (srgb ? 1u : 0u);
@@ -94,7 +100,7 @@ bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& sc
         return false;
     }
 
-    const gfx::VertexLayout layout = meshLayout();
+    const gfx::VertexLayout layout = meshVertexLayout();
     m_meshes.reserve(scene.meshes.size());
     for (const asset::Mesh& mesh : scene.meshes) {
         GpuMesh gpuMesh;

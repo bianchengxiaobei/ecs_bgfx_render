@@ -40,7 +40,8 @@ LODRange makeLODRange(const MeshLODGroupComponent& group, std::int32_t lodMask) 
 }
 
 void updateLODRanges(entt::registry& registry) {
-    auto view = registry.view<MeshLODComponent, LODRange>();
+    auto view = registry.view<MeshLODComponent, LODRange>(
+        entt::exclude<DontUpdateLODRangeTag, FrozenRenderSceneTag>);
     view.each([&registry](const entt::entity, const MeshLODComponent& lod, LODRange& range) {
         if (const MeshLODGroupComponent* group = registry.try_get<MeshLODGroupComponent>(lod.group)) {
             range = makeLODRange(*group, lod.lodMask);
@@ -49,7 +50,8 @@ void updateLODRanges(entt::registry& registry) {
 }
 
 void updateLODGroupWorldReferencePoints(entt::registry& registry) {
-    auto view = registry.view<LocalToWorld, MeshLODGroupComponent>();
+    auto view = registry.view<LocalToWorld, MeshLODGroupComponent>(
+        entt::exclude<DontUpdateLODGroupWorldReferencePointTag, FrozenRenderSceneTag>);
     view.each([&registry](const entt::entity entity,
                           const LocalToWorld& localToWorld,
                           const MeshLODGroupComponent& group) {

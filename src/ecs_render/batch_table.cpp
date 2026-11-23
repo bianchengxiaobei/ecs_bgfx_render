@@ -304,6 +304,8 @@ BatchId BatchTable::createBatch(const BatchKey& key,
     batch.capacity = capacity;
     batch.gpuAllocation = gpu.allocation;
     batch.gpuStride = gpu.stride;
+    batch.propertyOffset = gpu.propertyOffset;
+    batch.propertyBytes = gpu.propertyBytes;
     batch.used.resize(capacity, 0);
     batch.freeSlots.reserve(std::min<std::uint32_t>(capacity, 4096));
 
@@ -372,6 +374,13 @@ void BatchTable::releaseInstanceRange(const std::uint64_t first, const std::uint
 void BatchTable::releaseGpuAllocation(RenderBatch& batch) noexcept {
     if (batch.gpuAllocation.empty()) {
         batch.gpuStride = 0;
+        batch.instancePropertyMask = 0;
+        batch.instancePropertyTexture = false;
+        batch.instancePropertyTextureWidth = 0;
+        batch.instancePropertyTextureHeight = 0;
+        batch.instancePropertyTextureTexels = 0;
+        batch.propertyOffset = 0;
+        batch.propertyBytes = 0;
         return;
     }
     if (m_config.allocationPolicy != nullptr) {
@@ -379,6 +388,13 @@ void BatchTable::releaseGpuAllocation(RenderBatch& batch) noexcept {
     }
     batch.gpuAllocation = {};
     batch.gpuStride = 0;
+    batch.instancePropertyMask = 0;
+    batch.instancePropertyTexture = false;
+    batch.instancePropertyTextureWidth = 0;
+    batch.instancePropertyTextureHeight = 0;
+    batch.instancePropertyTextureTexels = 0;
+    batch.propertyOffset = 0;
+    batch.propertyBytes = 0;
 }
 
 void BatchTable::releaseAllGpuAllocations() noexcept {

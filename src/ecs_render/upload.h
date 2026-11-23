@@ -29,6 +29,8 @@ public:
     UploadQueue& operator=(UploadQueue&&) = delete;
 
     bool enqueue(std::uint64_t offset, const void* data, std::uint64_t size);
+    bool enqueueRaw(std::uint64_t offset, const void* data, std::uint64_t size);
+    bool enqueueCoalesced(std::uint64_t offset, const void* data, std::uint64_t size);
     bool enqueue(GpuAllocation allocation, const void* data, std::uint64_t size) {
         return enqueue(allocation.begin, data, size);
     }
@@ -47,15 +49,16 @@ private:
         std::uint64_t offset = 0;
         std::uint64_t size = 0;
         std::uint64_t dataOffset = 0;
+        bool raw = false;
     };
 
     struct InFlightFrame {
         std::uint64_t frame = 0;
         std::uint64_t bytes = 0;
-        std::vector<PendingRange> ranges;
-        std::vector<std::byte> staging;
     };
 
+    bool enqueueInternal(std::uint64_t offset, const void* data, std::uint64_t size, bool raw,
+                         bool coalesce);
     void clearPending();
 
     InstanceStore& m_store;

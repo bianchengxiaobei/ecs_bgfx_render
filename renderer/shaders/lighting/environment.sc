@@ -2,6 +2,7 @@
 #define HBG_ENVIRONMENT_SC
 
 #include "common/common.sc"
+#include "lighting/sh9.sc"
 
 SAMPLER2D(s_environmentMap, 10);
 SAMPLER2DARRAY(s_probeMaps, 14);
@@ -16,21 +17,10 @@ vec2 hbgEquirectUV(vec3 direction)
 
 vec3 hbgSampleSH9(vec3 normal)
 {
-    const vec4 vA = vec4(normal, 1.0);
-    vec3 result;
-    result.r = dot(u_environment_shAr, vA);
-    result.g = dot(u_environment_shAg, vA);
-    result.b = dot(u_environment_shAb, vA);
-
-    const vec4 vB = normal.xyzz * normal.yzzx;
-    vec3 quadratic;
-    quadratic.r = dot(u_environment_shBr, vB);
-    quadratic.g = dot(u_environment_shBg, vB);
-    quadratic.b = dot(u_environment_shBb, vB);
-
-    const float vC = normal.x * normal.x - normal.y * normal.y;
-    result += quadratic + u_environment_shCr.xyz * vC;
-    return max(result, vec3(0.0, 0.0, 0.0));
+    return hbgSampleSH9Packed(normal, u_environment_shAr, u_environment_shAg,
+                              u_environment_shAb, u_environment_shBr,
+                              u_environment_shBg, u_environment_shBb,
+                              u_environment_shCr);
 }
 
 vec3 hbgSampleEnvironment(vec3 direction, float perceptualRoughness)

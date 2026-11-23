@@ -2,7 +2,7 @@
 
 在 C++20 中用 **entt** 重建 Unity **Entities Graphics 1.0.16** 的运行时能力，并以 **hdrp-bgfx** 作为渲染后端的新项目。
 
-> 当前状态：**M0 已完成**；M1 已收口；M2 已实现持久实例 buffer/上传、BatchTable、DirtyTracker、增量 EcsBatchBuilder 与 EcsDrawSource；ForwardRenderer 已用持久 buffer 实例化 forward opaque、prepass、GBuffer/deferred、motion vectors、shadow caster、逐实例透明与 ForwardOnly/Unlit，并接入 BatchFilterSettings（light layer/shadow/motion filter）（deferred、motion、unlit 在 D3D11/Vulkan，forward/transparent 在 Vulkan 的截图与参考一致）。
+> 当前状态：**M0 已完成**；M1 已收口；M2 已实现持久实例 buffer/上传、BatchTable、DirtyTracker、增量 EcsBatchBuilder 与 EcsDrawSource；ForwardRenderer 已用持久 buffer 实例化 forward opaque、prepass、GBuffer/deferred、motion vectors、shadow caster、逐实例透明与 ForwardOnly/Unlit，并接入 BatchFilterSettings（light layer/shadow/motion filter）（deferred、motion、unlit 在 D3D11/Vulkan，forward/transparent 在 Vulkan 的截图与参考一致）。M5 五属性已覆盖 forward/unlit/GBuffer/deferred/透明/属性 alpha clip，并接通 prepass/shadow 属性裁剪。
 > 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行，D3D11 + Vulkan 的 `gfx-test` 与 `render-test` 已通过。
 > 后续实现严格按照 `docs/` 中的文档和 `docs/13-milestones.md` 的检查单逐步推进。
 
@@ -46,6 +46,7 @@
 | `docs/13-milestones.md` | M0–M12 逐月任务、检查单、各阶段验收 |
 | `docs/14-risks-decisions.md` | 决策记录、风险表、第一年简化 |
 | `docs/15-implementation-workflow.md` | 每个任务的执行规约、代码风格、完成定义 |
+| `docs/16-t2-backlog.md` | 第二年 T2 backlog：优先级、关闭条件、依赖与冻结项 |
 
 ## 当前可用命令
 
@@ -58,47 +59,198 @@ cmake --build --preset vs2022-local-debug
 ctest --preset vs2022-local-debug
 
 # 新渲染器测试
-.\build\vs2022\renderer\Debug\hbg.exe --backend=d3d11 --gfx-test
-.\build\vs2022\renderer\Debug\hbg.exe --backend=vulkan --gfx-test
+.\build\vs2022
+enderer\Debug\hbg.exe --backend=d3d11 --gfx-test
+.\build\vs2022
+enderer\Debug\hbg.exe --backend=vulkan --gfx-test
 
 # 1M 静态实体导入 + RenderWorld 提取基准
 .\build\vs2022\tools\RelWithDebInfo\ecs_static_bench.exe --count=1000000
 
 # ECS → RenderScene 小场景 smoke（D3D11/Vulkan）
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3`
   --screenshot=build\ecs_smoke.png
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3 `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3`
   --screenshot=build\ecs_ref.png
 
 # shadow caster 路径（带地面接收阴影；reference/ECS 应逐字节一致）
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --shadows `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --shadows`
   --screenshot=build\ecs_shadow.png
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3 --shadows `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3 --shadows`
   --screenshot=build\ecs_shadow_ref.png
 
 # deferred source 路径（prepass + GBuffer instanced）
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --deferred `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --deferred`
   --screenshot=build\ecs_deferred.png
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3 --deferred `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3 --deferred`
   --screenshot=build\ecs_deferred_ref.png
 
 # instanced motion vectors 调试视图（上一帧矩阵带 0.5m 位移）
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --motion `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --motion`
   --screenshot=build\ecs_motion.png
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=vulkan --frames=3 --motion `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=vulkan --frames=3 --motion`
   --screenshot=build\ecs_motion_ref.png
 
 # transparent source 路径（逐实例排序 + 持久 instance range；Vulkan）
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --transparent `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --transparent`
   --screenshot=build\ecs_transparent.png
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=vulkan --frames=3 --transparent `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=vulkan --frames=3 --transparent`
   --screenshot=build\ecs_transparent_ref.png
 
 # ForwardOnly/Unlit source 路径（独立 unlit FS；D3D11/Vulkan）
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --unlit `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --unlit`
   --screenshot=build\ecs_unlit.png
-.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3 --unlit `
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=d3d11 --frames=3 --unlit`
   --screenshot=build\ecs_unlit_ref.png
+
+# M5 逐实例 HDRP 属性（BaseColor/Emissive/AlphaCutoff/Metallic/Smoothness；16B packed i_data4）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --material-properties --unlit`
+  --screenshot=build\ecs_property_unlit.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --material-properties`
+  --screenshot=build\ecs_property_lit.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --material-properties --alpha-clip`
+  --screenshot=build\ecs_property_alpha.png
+
+# M5 JSON 材质覆盖（baseMaterial 必须与当前材质名一致；自动启用 property path）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --material-overrides=config/material_overrides.json`
+  --screenshot=build\ecs_material_overrides.png
+# JSON 导出；重新导入可复现
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=1`
+  --material-overrides=config/material_overrides.json --material-overrides-out=build\material_overrides_out.json
+
+# M5/T2-01 9–256 vec4 纹理 fallback（6 个自定义属性 + 5 个 HDRP 属性；`i_data4.x` 为 slot）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --texture-properties`
+  --screenshot=build\ecs_property_texture.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --texture-properties --deferred`
+  --screenshot=build\ecs_property_texture_deferred.png
+
+# M5 deferred / GBuffer property（含属性 alpha clip）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --deferred --material-properties`
+  --screenshot=build\ecs_props_deferred.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --deferred --material-properties --alpha-clip`
+  --screenshot=build\ecs_props_deferred_alpha_clip.png
+
+# M5 normal/mask/double property variant（合成 1x1 纹理）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --material-properties --normal-map --mask-map`
+  --screenshot=build\ecs_props_textured.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --deferred --material-properties --normal-map --mask-map --double-sided`
+  --screenshot=build\ecs_props_textured_deferred.png
+
+# M6 ECS stats（小分辨率 1280x720；CSV 或 DebugUI 面板）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --material-properties --ecs-stats=1
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --material-properties --stats-ui`
+  --screenshot=build\ecs_stats_ui.png
+
+# M6 强制重传实例数据（一帧调试开关；默认首帧上传后不再重复）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --static=10 --force-instance-upload `
+  --ecs-stats=1
+
+# M6 punctual shadow（小分辨率 1280x720；方向光 4 cascade + point light 6 face，GPU shadow）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --punctual-shadow --gpu-shadow`
+  --screenshot=build\ecs_punctual_shadow.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=reference --backend=vulkan --frames=3 --punctual-shadow --gpu-shadow`
+  --screenshot=build\ecs_punctual_shadow_ref.png
+
+# M7 GPU 蒙皮（程序化 2-bone 条带；每帧更新 Skin.matrices，并保存 previousMatrices 供 MotionVectors 使用）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --skin`
+  --screenshot=build\ecs_skin.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --skin --deferred`
+  --screenshot=build\ecs_skin_deferred.png
+# opt-in Dense1/2/4 compute deformation（输出应与 --skin 逐字节一致；motion 读取上一帧 position buffer）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --skin-compute`
+  --screenshot=build\ecs_skin_compute.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=5 --skin-compute --motion`
+  --screenshot=build\ecs_skin_compute_motion.png
+# 单 bone / 四 bone 权重覆盖 Dense1 / Dense4
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --skin-compute --skin-one-bone`
+  --screenshot=build\ecs_skin_compute_dense1.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --skin-compute --skin-four-bone`
+  --screenshot=build\ecs_skin_compute_dense4.png
+# T2-04 CPU fallback（dense1/2/4 + morph；强制跳过 compute dispatch，双后端应与 GPU 路径逐字节一致）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --skin-cpu`
+  --screenshot=build\ecs_skin_cpu.png
+# T2-04 sparse（JOINTS_0..N/WEIGHTS_0..N；8 或 12 influence，GPU/CPU 应逐字节一致）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --skin-sparse`
+  --screenshot=build\ecs_skin_sparse.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --skin-sparse --skin-cpu`
+  --screenshot=build\ecs_skin_sparse_cpu.png
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --skin-sparse-12`
+  --screenshot=build\ecs_skin_sparse_12.png
+# T2-07 可选变形后 bounds（CPU 精确重算；默认关闭，静态 bounds 基线不变）
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --skin-bounds`
+  --screenshot=build\ecs_skin_bounds.png
+# 大变形回归：skin 平移到 x=20、相机对准 x=20；无 --skin-bounds 时被静态 bounds 裁掉
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --skin-bounds-test --skin-bounds`
+  --screenshot=build\ecs_skin_bounds_test.png
+# M8 compute morph（glTF/procedural target delta + 每实体权重；morph 后仍走 deformed buffer）
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=10 --skin-morph`
+  --screenshot=build\ecs_skin_morph.png
+# 权重 0 应与 --skin 基线逐字节一致；morph-only 覆盖无 skin 网格
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=10 --skin-morph --morph-weight=0`
+  --screenshot=build\ecs_skin_morph_weight0.png
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=10 --morph-only`
+  --screenshot=build\ecs_morph_only.png
+
+# M9 lightmap（程序化 8×8 packed color/direction/shadowMask array + 每实体 ST/index；forward lit）
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --lightmap`
+  --screenshot=build\ecs_lightmap.png
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --lightmap-direction`
+  --screenshot=build\ecs_lightmap_direction_vulkan.png
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --lightmap-direction --lightmap-shadow-mask`
+  --screenshot=build\ecs_lightmap_direction_shadow.png
+
+# M9 SH probes：custom 固定 ambient SH；blend 从 8 个角探针 + 6 个四面体插值
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --probe=custom`
+  --screenshot=build\ecs_probe_custom.png
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --probe=custom --probe-occlusion`
+  --screenshot=build\ecs_probe_custom_occlusion.png
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --probe=blend`
+  --screenshot=build\ecs_probe_blend.png
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=5 --dynamic=10 --probe=blend`
+  --screenshot=build\ecs_probe_blend_dynamic.png
+# deferred 场景下 lightmap/SH batch 自动改走 ForwardOnly pass；其余物体仍走 GBuffer/deferred。
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --deferred --lightmap`
+  --screenshot=build\ecs_lightmap_deferred.png
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --deferred --probe=custom`
+  --screenshot=build\ecs_probe_custom_deferred.png
+# 限制：lightmap/SH 当前只影响 forward lit；真正的 GBuffer/deferred 采样未实现。
+# shadowMask 按每盏 light 的 occlusionMaskChannel 选择；非 lightmap 实体用 ProbesOcclusion。
+# 只实现 HDRP ShadowMask 模式（动态阴影取 min），Distance ShadowMask 未实现。
+
+# M10 拾取/选中轮廓/Inspector（--pick 使用归一化坐标；结果下一帧回读）
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=16 `
+  --pick=0.63,0.5 --stats-ui --screenshot=build\ecs_pick.png
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=16 `
+  --select=0 --stats-ui --screenshot=build\ecs_selection.png
+# --pick=0.1,0.1 点击背景会清空选择；--select=N 直接按 RenderWorld slot 选中；
+# --pick-include=slot / --pick-exclude=slot 按 RenderWorld slot 过滤，--pick-include-entity=ID / --pick-exclude-entity=ID 按 ECS entity index 过滤。
+
+# M11 冻结静态（静态实体跳过 bounds/LOD/MV 更新；静态 LOD 组件被移除）
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=5 `
+  --static=1000 --freeze-static --screenshot=build\ecs_frozen_static.png
+# --freeze-static 在默认 3 实例场景应与未冻结截图一致；运行时冻结后需重新 extractAll。
+
+# M11 材质覆盖 DebugUI（编辑/应用到选中实体/保存 JSON；属性增删后重建 batch/layout）
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=8 `
+  --stats-ui --material-editor --material-overrides=config/material_overrides_mixed.json --select=0 `
+  --screenshot=build\ecs_material_editor.png
+# 运行时应用覆盖：跳过导入期应用，首次 extraction 后应用并重建
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=5 `
+  --material-overrides=config/material_overrides_mixed.json --material-overrides-runtime `
+  --screenshot=build\ecs_material_overrides_runtime.png
+
+# M11 多视图剔除（1 主相机 + 4 cascade + 6 point face + 6 probe face）
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 `
+  --width=320 --height=180 --frames=3 --punctual-shadow --probe=blend --multi-view `
+  --screenshot=build\ecs_multi_view.png
+# 输出 multi-view：views=17 camera=1 cascade=4 punctual=6 probe=6；主视图截图应与不带 --multi-view 时一致。
+# 多视图可见列表/命令生成基准（1M 总量；输出 cull_ms/command_ms/draw_commands/ranges）
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 `
+  --width=320 --height=180 --frames=1 --ecs-bench --punctual-shadow --probe=blend --multi-view-bench
+
+# 1000 个变形实例基准（D3D11、320×180、60 帧；steady_frame_ms 与 GPU/CPU 统计）
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=60 `
+  --width=320 --height=180 --skin --skin-instances=1000 --skin-compute
 
 # 动态 10k 跨帧 smoke（filter/shadow 每帧切换；reference/ECS 应逐字节一致）
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=5 `
@@ -117,11 +269,29 @@ ctest --preset vs2022-local-debug
   --mode=ecs --ecs-bench --dynamic=10000 --backend=vulkan --width=1920 --height=1080 --frames=120
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe `
   --mode=ecs --ecs-bench --dynamic=10000 --backend=d3d11 --deferred --width=1920 --height=1080 --frames=120
+
+# M4 CPU 剔除/LOD/DrawCommand 基准（4 级联；CPU-only，不改变渲染结果）
+# --cull-threads=N 控制 worker 数；0/省略为自动，1 为顺序执行
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe `
+  --mode=ecs --ecs-bench --dynamic=10000 --cull-bench --backend=vulkan --width=1920 --height=1080 --frames=1
 ```
 
 `vs2022`（不带 `-local`）是联网/FetchContent 路径；`CMakeUserPresets.json` 只保存本机依赖路径，已被 `.gitignore` 忽略。
 
-> Shader 构建说明：本机 shaderc 的 DXBC `-O 3` 对 `forward.fs` 很慢（单变体约 8 分钟），M0 使用 `renderer/shaders/build` 中已生成的二进制，并在本地预设中设置 `HBG_BUILD_SHADERS=OFF`。修复/重编译走 `docs/12-testing-benchmarks.md` 的 shader 任务，不要在每次 C++ 构建时触发全量 shader 编译。
+> Shader 构建说明：本机 shaderc 的 DXBC `-O 3` 对 `forward.fs` 很慢（单变体约 7–15 分钟），M0 使用 `renderer/shaders/build` 中已生成的二进制，并在本地预设中设置 `HBG_BUILD_SHADERS=OFF`。当前 seed 已完整（manifest 798/798）；CI 用 `shader_build.py --check` 做快速完整性校验，全量重建仍走 `docs/12-testing-benchmarks.md` 的 shader 任务，不要在每次 C++ 构建时触发。
+
+## 已知限制
+
+- 不支持直接复用 Unity Shader/HDRP 资产、Unity Editor、SubScene、Baker 或 Companion 组件。
+- 仅支持 Windows D3D11/Vulkan；Vulkan smoke 在部分机器/并行运行时可能触发 `VK_ERROR_DEVICE_LOST`，CI 串行执行并重试，可用 `-SkipVulkan` 隔离。
+- 变形后 bounds 默认不自动扩张（与 EG 一致）；`--skin-bounds`/`setDeformedBoundsEnabled` 可选启用 CPU 精确重算，不写回 ECS `WorldRenderBounds`，无 GPU readback。compute/CPU skinning 支持 variable sparse（含 >8 influence），默认 vertex-LBS 仍只读前 4。透明大规模实例性能不保证。
+- 1M 指总实体数；同屏可见目标约 100k，1M 可见不保证 60fps。
+- Lightmap/SH 首版仅 forward lit；deferred 场景走 `ForwardOnly` fallback。ShadowMask 只支持 HDRP ShadowMask，Distance ShadowMask 未实现；alpha-clip/double-sided lightmap 变体未支持。
+- 多视图当前只生成 culling/可见列表与统计，不重绘 reflection probe cubemap；probe face 使用 SH probe 位置。
+- Hi-Z 可选且需要 `--hi-z`/`--hi-z-scene`；显式 occluder/occludee 组件未提供。
+- 拾取为单选基础路径，轮廓为 wireframe 高亮；compute/CPU deformation 使用 deformed vertices，默认 vertex-LBS 仍按 bind pose；include/exclude 支持 RenderWorld slot 与 ECS entity index。Inspector 只读，材质覆盖不克隆 base material、不自动生成 shader 变体。
+- D3D11 bgfx per-instance compute-deformed batching 不可用；全量 shader build 不在常规 C++ 构建中触发。
+- 详细决策与取舍见 `docs/14-risks-decisions.md`；第二年 T2 范围见 `docs/16-t2-backlog.md`。
 
 ## 计划中的项目结构（M0 已创建）
 
@@ -132,13 +302,13 @@ ecs-graphics/
   renderer/                  # hdrp-bgfx fork（基线 commit + 本项目补丁）
   src/
     core/                    # 日志、数学、Profiler（复用 renderer/core）
-    ecs/                     # entt world、组件、系统、dirty tracking
+    ecs/                     # entt world、组件、bounds/LOD/motion/frozen 系统、dirty tracking
     ecs_asset/               # glTF + sidecar -> entities；实例二进制
     ecs_render/              # RenderWorld、BatchTable、GPU 内存、上传、剔除、DrawCommand
     ecs_deform/              # 蒙皮 / BlendShape
     ecs_occlusion/           # Hi-Z 遮挡
     ecs_lighting/            # Lightmap / SH
-    ecs_debug/               # Stats、Picking、Inspector
+    ecs_debug/               # Stats；Picking/Inspector 接在 ecs_render source 与 renderer/app
   shaders/                   # renderer/shaders 的 fork + 新 instanced/属性/变形/遮挡 pass
   tests/
   tools/                     # 基准/诊断工具

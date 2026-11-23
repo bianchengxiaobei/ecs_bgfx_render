@@ -18,6 +18,7 @@ struct SurfaceData
     float contactShadowMask;
     float contactShadowFade;
     float lightLayerMask;
+    vec4  shadowMask;
 };
 
 #endif // HBG_SURFACE_DATA_TYPES_SC

@@ -7,6 +7,9 @@
 #include "shader/shader_library.h"
 
 #include <cstdint>
+#include <functional>
+#include <string>
+#include <utility>
 #include <vector>
 
 struct ImDrawData;
@@ -69,11 +72,34 @@ class DebugUI {
         return requested;
     }
 
+    void setHiZStatus(bool enabled, bool active, bool pending, uint16_t width, uint16_t height,
+                      uint64_t tested, uint64_t occluded) {
+        m_hiZEnabled = enabled;
+        m_hiZActive = active;
+        m_hiZPending = pending;
+        m_hiZWidth = width;
+        m_hiZHeight = height;
+        m_hiZTested = tested;
+        m_hiZOccluded = occluded;
+    }
+
+    void setEcsStatsText(std::string text) { m_ecsStatsText = std::move(text); }
+    void setPickStatus(bool requested, bool pending, bool ready, uint32_t slot) {
+        m_pickRequested = requested;
+        m_pickPending = pending;
+        m_pickReady = ready;
+        m_pickSlot = slot;
+    }
+    void setEntityInspectorText(std::string text) { m_entityInspectorText = std::move(text); }
+    void setEditorPanel(std::function<void()> panel) { m_editorPanel = std::move(panel); }
+    bool wantsMouseCapture() const { return m_wantsMouseCapture; }
+
     void beginFrame(const WindowInput& input, uint16_t width, uint16_t height, double deltaSeconds);
     void endFrame(uint16_t width, uint16_t height);
 
   private:
     void drawPanel();
+    void drawInspector();
     void syncTextures(ImDrawData& drawData);
     gfx::TextureHandle textureFor(uint64_t id) const;
 
@@ -114,7 +140,23 @@ class DebugUI {
     uint32_t m_clusterStatsOverflowLights = 0;
     uint32_t m_clusterStatsMaxOverflow = 0;
     uint32_t m_clusterStatsMaxLights = 0;
+    bool m_hiZEnabled = false;
+    bool m_hiZActive = false;
+    bool m_hiZPending = false;
+    uint16_t m_hiZWidth = 0;
+    uint16_t m_hiZHeight = 0;
+    uint64_t m_hiZTested = 0;
+    uint64_t m_hiZOccluded = 0;
+    bool m_pickRequested = false;
+    bool m_pickPending = false;
+    bool m_pickReady = false;
+    uint32_t m_pickSlot = UINT32_MAX;
+    bool m_wantsMouseCapture = false;
+    bool m_showInspector = true;
     uint32_t m_screenshotCount = 0;
+    std::string m_ecsStatsText;
+    std::string m_entityInspectorText;
+    std::function<void()> m_editorPanel;
 };
 
 } // namespace hbg

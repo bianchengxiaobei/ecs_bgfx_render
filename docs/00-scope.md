@@ -56,30 +56,32 @@
 
 | 功能 | 第一年实现方式 | 主要参考 |
 |---|---|---|
-| 蒙皮 | GPU 计算蒙皮，dense 1/2/4 bone；sparse 放第二年 | `$EG/.../Deformations/**`；`$HBG` compute 路径 |
+| 蒙皮 | GPU 计算蒙皮，dense 1/2/4 + variable sparse（含 >8 influence）；CPU fallback | `$EG/.../Deformations/**`；`$HBG` compute 路径 |
 | BlendShape | GPU 计算 morph，限制目标数（建议 ≤8） | `BlendShapeDeformationSystem.cs` |
-| Lightmap | 预烘焙贴图 + per-instance ST/index + shadow mask；不做烘焙器 | `LightMaps.cs`；`BuiltinMaterialPropertyUnity_Lightmap*` |
-| SH 探针 | per-instance SH + ambient/blend/custom；sidecar probe grid | `Probes/LightProbeUpdateSystem.cs`、`ManageSHPropertiesSystem.cs` |
-| 遮挡剔除 | Hi-Z（复用 depth pyramid + compute），不移植 EG masked rasterizer | `$EG/Occlusion/**` 作为行为参考 |
-| 拾取/选中 | Entity ID pass + readback + 选中轮廓 | EG 的 picking include/exclude 语义 |
-| 编辑器 | DebugUI Entity Inspector + JSON 材质覆盖编辑 | `EntitiesGraphicsEditorTools.cs`、`EntitiesGraphicsStatsDrawer.cs` |
+| Lightmap | 预烘焙 color/direction/shadowMask + per-instance ST/index（M9 已接入）；不做烘焙器 | `LightMaps.cs`；`BuiltinMaterialPropertyUnity_Lightmap*` |
+| SH 探针 | per-instance SH + ambient/blend/custom；sidecar probe grid（M9 首版已接入 forward lit，deferred 走 ForwardOnly fallback） | `Probes/LightProbeUpdateSystem.cs`、`ManageSHPropertiesSystem.cs` |
+| 遮挡剔除 | Hi-Z（GPU 8x8 max-depth 回读 + CPU max chain/AABB 保守测试，至少一帧延迟），不移植 EG masked rasterizer | `$EG/Occlusion/**` 作为行为参考 |
+| 拾取/选中 | Entity ID pass + 1x1 readback + wireframe 选中轮廓（M10 首版）；slot/entity include/exclude、skinned pick/outline 已接（T2-03 Phase 1/3/4），框选待做 | EG 的 picking include/exclude 语义 |
+| 编辑器 | DebugUI Entity Inspector（M10 首版只读）+ JSON 材质覆盖编辑 | `EntitiesGraphicsEditorTools.cs`、`EntitiesGraphicsStatsDrawer.cs` |
 | 冻结静态 | Static/FrozenRenderSceneTag + 跳过 MV/LOD 重算 | `FrozenStaticRendererSystem.cs`、`FrozenRenderSceneTagProxy.cs` |
 | 材质覆盖资产 | JSON/asset 定义 + 生成属性布局 | `MaterialOverrideAsset.cs`、`MaterialOverride.cs` |
 
 ### T2：第二年/后续
 
-- 任意超大自定义属性集（>128B 的完整纹理 fallback）。
+- 任意超大自定义属性集（>32 vec4 / 512B 的完整纹理 fallback）。
 - Probe Volume/APV、Light Probe Proxy Volume。
 - Picking include/exclude 列表的完整语义、SelectionOutline 边界行为。
-- sparse skinning、8 bone、CPU skinning fallback。
+- variable sparse（含 >8 influence）、CPU fallback 与可选 CPU 变形 bounds 已接；默认 vertex-LBS 仍只读前 4。
 - 场景流式加载、SubScene 式分块加载。
 - 完整编辑器/Inspector/材质覆盖编辑 UI。
-- 与 Entities Graphics 更细的边界行为对齐（例如 deform 后 bounds、scene view draw modes）。
+- 与 Entities Graphics 更细的边界行为对齐（例如 GPU bounds readback、scene view draw modes）。
+
+可执行的优先级、当前状态、关闭条件与冻结项见 [16-t2-backlog.md](16-t2-backlog.md)。
 
 ## 5. 第一年简化（必须写进实现）
 
-1. **遮挡**：Hi-Z 屏幕空间，不移植 EG 的 masked software rasterizer；不做 occluder 网格裁剪细节。
-2. **蒙皮**：dense 4-bone；sparse/8-bone 第二年。
+1. **遮挡**：Hi-Z 屏幕空间，GPU 低分辨率 max-depth 回读 + CPU 保守测试，不移植 EG 的 masked software rasterizer；不做 occluder 网格裁剪细节，允许至少一帧延迟。
+2. **蒙皮**：dense 1/2/4 + variable sparse（含 >8）；默认 vertex-LBS 只读前 4；变形 bounds 可选 CPU 重算。
 3. **BlendShape**：每网格目标数受限（≤8），超出走限制/CPU。
 4. **Lightmap**：只支持预烘焙贴图；方向贴图可延后；不做烘焙。
 5. **SH**：per-instance SH + ambient/blend；不做 Probe Volume/APV。

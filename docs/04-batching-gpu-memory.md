@@ -82,7 +82,9 @@ struct GraphicsArchetype {
 
 - 属性按 `nameId` 排序，保证批次 key 稳定（对应 `ArchetypePropertyOverride` 排序，`GraphicsArchetype.cs:13-37, 187-192`）。
 - `maxEntitiesPerBatch = (MaxBytesPerBatch - fixedBytes) / bytesPerEntity`（参考 `GraphicsArchetype.cs:57-72`）。
-- 属性流布局：每个属性一段连续 SoA（仅用于持久 GPU 上传/元数据）；实例 attribute 布局见 §2。
+- 属性流布局：每个属性一段连续 SoA，用于 batch 容量/元数据；实例 attribute 布局见 §2。C++ 侧 `GraphicsArchetype::propertyStreams` 使用 `align16(gpuSize * numInstances)`，`InstancePropertyLayout` 负责固定 attribute 块的打包校验。当前 batch allocation = `capacity * instanceStride + propertyBytes`，属性流从 `propertyOffset` 开始。
+- M5 的 HDRP 五属性（`_BaseColor`/`_EmissiveColor`/`_AlphaCutoff`/`_Metallic`/`_Smoothness`）打包成 **16B/实例**，写入实例 stride 的 `byte 64`（`i_data4`）；属性模式下 `InstanceStore` stride 仍为 256B。transform 上传带完整属性块，property-only 更新写 `instanceOffset + 64` 的 16B raw 区间，`InstanceStore::writeBytes` 按 stride RMW 后向 bgfx 提交整块 update。
+- 该 16B 块占用原 prevWorld 起点，因此**属性 batch 不写 prevWorld，也不参与 MotionVectors pass**；非属性 batch 仍保留 `i_data4..7` 的 prevWorld。GBuffer/deferred 已接入 `GBufferPropertyInstanced`/`GBufferPropertyAlphaClipInstanced`（含 light-layer 变体）；属性 alpha clip 已接入 `PrepassPropertyInstanced` 与 `ShadowPropertyInstanced`。
 
 ## 2. 实例数据布局
 
@@ -105,21 +107,28 @@ struct InstanceLayout {
 };
 ```
 
-总预算 256B/实例（16 vec4）。当前 M2/M3 实际使用固定 128B 布局：
+总预算 256B/实例（16 vec4）。当前 M2/M3 非属性路径使用固定 128B 布局；M5 属性路径使用 256B stride、16B 属性块：
 
 | Pass | 布局 | 说明 |
 |---|---|---|
-| Shadow | world (4 vec4) | 共用 128B layout，prevWorld 未读取 |
-| Prepass/GBuffer | world (4) | 共用 128B layout，prevWorld 未读取 |
-| Forward/Deferred | world (4) | 共用 128B layout；逐实例属性待 M5 |
-| MotionVectors | world (4) + prevWorld (4) | `motion_vectors_instanced.vs` 读取 `i_data4..7` |
-| Transparent | world (4) + props (最多 8) | 透明排序后实例化或逐项 |
+| Shadow | world (4 vec4) / world (4) + property words (1) | 非属性 batch 共用 128B layout；属性 batch 的 alpha-clip caster 读取 packed 属性块 |
+| Prepass/GBuffer | world (4) / world (4) + property words (1) | 属性 batch 的 alpha-clip 走 property variant；GBuffer property 按 normal/mask/double 选择 8 个 compact variant |
+| Forward/Deferred | world (4) + property words (1) | 属性模式 stride 256；`i_data4` 为 16B packed HDRP 属性块；normal/mask/double 材质使用 property variant |
+| MotionVectors | world (4) + prevWorld (4) | 仅非属性 batch；属性 batch 已从 pass mask 清除 |
+| Transparent | world (4) + property words (1) | 逐 item 透明；属性 batch 同样不参与 MV |
 
-- 当前 `InstanceStore` 使用 `i_data0..3` 存当前 world、`i_data4..7` 存上一帧 world；静态实体也写 prevWorld，保证 source motion pass 能产生相机运动矢量。
+- 非属性 `InstanceStore` 使用 `i_data0..3` 当前 world、`i_data4..7` 上一帧 world；静态实体也写 prevWorld，保证 source motion pass 能产生相机运动矢量。
+- 属性 shader 只声明 `i_data0..4`，避免触及本机 Vulkan 在更多 instance attribute 上的绑定问题；属性块必须用 `flat` varying 传入片元，避免插值破坏 packed bits。
+- 16B 属性块编码（little-endian word）：
+  - `word0`：`half(BaseColor.r) | half(BaseColor.g) << 16`；
+  - `word1`：低 16 位 `half(BaseColor.b)`，byte 2 为 BaseColor alpha（UNORM8）；
+  - `word2`：Emissive RGBE（RGB 8-bit + shared exponent 8-bit）；
+  - `word3`：byte 0 metallic、byte 1 smoothness、byte 2 alpha cutoff（均 UNORM8）、byte 3 property mask。
+- mask bit：0 BaseColor、1 Emissive、2 AlphaCutoff、3 Metallic、4 Smoothness。shader 按 mask 逐项覆盖，缺失项仍用材质 uniform。
 
-- 每个材质变体只打包它实际使用的属性（类似 EG 的 shader 声明属性集），避免浪费。
+- 属性 GBuffer 使用独立 property pass；非属性 GBuffer 仍使用 `forward_instanced.vs.sc` + `i_data0..3`。每个材质变体只打包它实际使用的属性（类似 EG 的 shader 声明属性集），避免浪费。
 - `propertyLayoutId` 标识布局；shader 变体与布局一一对应。
-- 属性超过 8 vec4 时：使用 `InstanceDataTexture`（RGBA32F 2D，每实例 N texel，VS `texelFetch`）作为 fallback；第一年先支持常见属性集，完整 fallback 在 M5/M6。
+- 属性超过 8 vec4 时：使用 `InstancePropertyTexture`（per-batch RGBA32F，width 2048，每实例 N texel，`i_data4.x` 为 slot，fragment `texelFetch`）作为 fallback；T2-01 Phase 1 支持 9–256 vec4（最大 4096B，纹理 512 texels/instance），超过 256 vec4 拒绝布局；真正任意集/多纹理留 Phase 2。纹理整块上传，stage 15 与 cookie 复用，fallback shader 关闭 cookie；forward fallback 暂用 variant 0。
 
 ### 2.3 属性布局生成
 
@@ -308,9 +317,9 @@ new batch key
 - GC、`clear()` 和 `BatchTable` 析构都会通过 policy 释放 GPU range；policy/allocator 必须比 `BatchTable` 活得久。
 - `RenderWorld::slotToBatch/slotInBatch` 已提供；`EcsBatchBuilder::rebuild` 初次写入全部映射，`EcsBatchBuilder::update(dirty)` 只处理脏 slot。
 - `update` 对新增/迁移 slot 重新 `acquire`，对旧 slot 通过 `RenderWorld::retiredBatchSlots` 释放；transform 变化只上传对应 stride；`Bounds` 只重算受影响 batch 的 bounds，避免全表扫描。
-- 移除/迁移留下的 batch slot 上传零矩阵（完整 stride），`EcsBatchDrawSource` 仍按 `highWater` 绘制，空洞实例退化为零面积；后续再实现 slot compaction。
+- 移除/迁移留下的 batch slot 上传零矩阵（完整 stride）；`EcsBatchDrawSource` 对 partial/hole batch 用 `RenderWorld::slotsForBatch` 枚举有效实例，经逐实例裁剪后由 `EcsCompactInstances` compute shader 复制到 triple-buffered compact buffer；CPU 只上传 `ecs.compactionIndices`（count/stride header + source instance indices）。未启用 compact 的 fallback 路径仍按 `highWater` 绘制，空洞实例退化为零面积。
 - 帧顺序：`extractDirty` → `builder.update`（内部 flush）→ `table.collectGarbage` → `EcsBatchDrawSource::rebuild` → culling/draw。builder 必须先 flush，避免 GC 释放仍有在飞 zero upload 的 batch。
-- `EcsBatchDrawSource` 每个 opaque batch 生成一个 `DrawItem`，透明 batch 按 RenderWorld slot 展开为单实例 `DrawItem`，带 `persistentInstances/firstInstance/instanceCount`；`ForwardRenderer` 直接绑定 `InstanceStore` buffer。当前接管 forward opaque、prepass、GBuffer/deferred、motion vectors、shadow caster 与逐实例透明；`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward。shadow GPU culling/indirect 暂时关闭，走 CPU culling + persistent `ShadowInstanced`。
+- `EcsBatchDrawSource` 每个 opaque batch 生成一个 `DrawItem`，透明 batch 按 RenderWorld slot 展开为单实例 `DrawItem`，带 `persistentInstances/firstInstance/instanceCount`；`ForwardRenderer` 直接绑定 `InstanceStore` buffer，partial/hole batch 的 command item 改用 `commandInstanceBuffer()`。当前接管 forward opaque、prepass、GBuffer/deferred、motion vectors、shadow caster 与逐实例透明；`m_gbufferDrawList` 非空时启用 deferred，否则回退 forward。forward opaque command path 现在通过 `EcsIndirectArgs` compute pass 将 `ecs.commands` 转为 `ecs.indirectArgs`，并用 `submitIndirect` 绘制；partial compact 由 `EcsCompactInstances` compute pass 填充。Vulkan 的 forward/prepass/GBuffer/motion 通过 compute 生成 `ecs.indirectArgs` 并使用 `submitIndirect`；D3D11 的 compute 写 indirect buffer 会输出空 draw（unlit 回归验证），因此改用 CPU args buffer + `bgfx::blit` 写入 indirect buffer 后提交。Vulkan/D3D11 的 ECS shadow 使用 `shadow_cull`/`EcsShadowCull` GPU culling + indirect（D3D11 的 shadow indirect args 由 compute 直接写入；主视图 indirect 仍用 CPU args + blit）；ECS shadow 按 request 复用单个 request 的 output instance buffer（1M caster 约 64MB），单 request 超过 128MB 时才回退 CPU culling + persistent `ShadowInstanced`。
 - prepass/GBuffer 复用 `forward_instanced.vs`（varyings 与 forward 一致），只新增 `PrepassInstanced`/`GBufferInstanced` program 选择，避免新增 VS 二进制。
 - 参考：`$EG/.../EntitiesGraphicsChunkUpdate.cs:79-153`（changed component upload）、`EntitiesGraphicsSystem.cs:1969-2030`（batch 移除/GPU 释放）、`DrawCommandGeneration.cs:1110`（`ChunkOffsetInBatch`）。
 
@@ -329,7 +338,7 @@ new batch key
 ## 6. 与 hdrp-bgfx 的对接
 
 - `InstanceStore` 的 buffer 通过 `Encoder::setInstanceDataBuffer(BufferHandle, startVertex, numInstances)` 绑定（`$HBG/src/gfx/encoder.cpp:228-260`）。
-- 每个 batch 的 draw 使用 `setInstanceDataBuffer(buffer, firstSlot, count)`；如果使用 compute compaction，则绑定可见实例 buffer 的 range。
+- 每个 batch 的 draw 使用 `setInstanceDataBuffer(buffer, firstSlot, count)`；partial batch 绑定 `EcsCompactInstances` 生成的 visible-only buffer range。
 - 材质/纹理仍按 batch 在 CPU 绑定（`ForwardRenderer` 的 `m_materialBinder` / `setTexture`）。
 - 不把 1M 实例放进 transient `InstanceData`；仅在逐对象/小批量回退时使用。
 
@@ -339,7 +348,8 @@ new batch key
 - 10k 动态实例：每帧上传区间合并正确，帧率稳定；无每帧全量拷贝。
 - buffer 增长：从 32MB→64MB→…→1GiB 正确复制旧数据；所有 batch handle 更新。
 - batch GC：删除实体后 GPU 内存回收；无泄漏（`ResourceManager::liveResourceCount` 稳定）。
-- 单元测试覆盖：分配/释放/合并/对齐/增长；batch 拆分/合并。
+- M12 smoke 在每个普通退出路径于 `Device::shutdown` 前 `flushPending(true)` 并输出 `resource-live live=0 leaked=0`；CI 对每个用例校验。D3D11 1M 320×180 `--multi-view-bench` 样本：`store_physical=512000000`、`batch_gpu_bytes=256256000`、`gpu_memory=722677760`、`rt_memory=56675752`，预算上限分别为 768MiB / 384MiB / 2GiB / 512MiB。参考原 `$HBG/src/gfx/resource_manager.*` 与 `gfx_test.cpp`/`render_test.cpp` 的 live-count 检查。
+- 单元测试覆盖：分配/释放/合并/对齐/增长；batch 拆分/合并；1M render slot/BatchTable churn 与结构变更回收。
 
 
 

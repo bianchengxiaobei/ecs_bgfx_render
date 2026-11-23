@@ -121,6 +121,7 @@ struct AppOptions {
     bool clusterStatsReadback = false;
     bool debugLightData = false;
     bool debugWireframe = false;
+    bool hiZ = false;
     render::DebugDisplayMode debugDisplayMode = render::DebugDisplayMode::None;
     int debugLightClusterSlice = -1;
     bool disableLightCluster = false;

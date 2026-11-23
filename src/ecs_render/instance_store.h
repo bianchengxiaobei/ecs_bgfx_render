@@ -20,6 +20,7 @@ struct InstanceStoreConfig {
     std::uint64_t initialBufferBytes = 32ull << 20;
     std::uint64_t maxBufferBytes = 1023ull << 20;
     std::uint32_t copyChunkBytes = 4u << 20;
+    std::uint16_t bufferFlags = BGFX_BUFFER_NONE;
     std::string name = "ecs.instanceStore";
 };
 
@@ -50,12 +51,15 @@ public:
 
     bool initialized() const noexcept { return m_initialized; }
     bool gpuBacked() const noexcept { return m_resources != nullptr; }
+    gfx::ResourceManager* resourceManager() const noexcept { return m_resources; }
 
     GpuAllocation allocate(std::uint64_t bytes, std::uint32_t alignment = 0);
     void release(GpuAllocation allocation);
 
     bool ensureCapacity(std::uint64_t requiredBytes);
     bool write(std::uint64_t offset, const void* data, std::uint64_t size);
+    bool writeBytes(std::uint64_t offset, const void* data, std::uint64_t size);
+    bool writeGpu(std::uint64_t offset, const void* data, std::uint64_t size);
     bool write(GpuAllocation allocation, const void* data, std::uint64_t size) {
         return write(allocation.begin, data, size);
     }
@@ -92,6 +96,7 @@ private:
     std::uint64_t m_physicalBytes = 0;
     std::uint64_t m_maxBufferBytes = 0;
     std::uint32_t m_copyChunkBytes = 0;
+    std::uint16_t m_bufferFlags = BGFX_BUFFER_NONE;
     bool m_initialized = false;
 };
 

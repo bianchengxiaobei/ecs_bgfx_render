@@ -8,16 +8,17 @@
 |---|---|
 | Debug `ctest --preset vs2022-local-debug` | **3/3 passed** |
 | RelWithDebInfo `ctest --preset vs2022-local-relwithdebinfo` | **3/3 passed** |
-| `hbg_tests` | **233 cases / 29,370 assertions** |
+| `hbg_tests` | **235 cases / 29,395 assertions** |
 | `hbg_idl_check` | pass |
-| `ecs_graphics_tests` | **86 cases / 1084 assertions**（100k entt 实体、组件、LOD/bounds/motion、RenderWorld slot/batch mapping、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance blob、instance/scene/glTF import、ECS→RenderScene bridge、BatchTable/GraphicsArchetype、BatchFilterSettings、GpuAllocator、InstanceStore、UploadQueue、batch GPU allocation/builder/draw source、prevWorld 写入、透明逐实例展开、filter/pass mask、source-only bridge） |
+| `ecs_graphics_tests` | **204 cases / 15,660 assertions**（100k entt 实体、组件、LOD/bounds/motion/frozen、RenderWorld slot/batch mapping、1M render slot/BatchTable churn、结构变更回收、InstanceStore 多 chunk 增长、extraction、dirty tracker/observer、AssetRegistry、sidecar、instance/scene/glTF import、morph、lightmap、SH probe、MaterialOverride、ECS→RenderScene bridge、batch/GPU/upload、culling/LOD/split/draw command、多 view、Hi-Z、picking、64-bit sort、property layout/texture、deform/stability） |
 | D3D11 `--gfx-test` | exit 0，`draw=2 compute=1 textures=5 triangles=24` |
 | Vulkan `--gfx-test` | exit 0，同上 |
 | D3D11/Vulkan `--render-test`（BoxTextured） | 两张 1280×720 截图 **0 diff**（Debug + RelWithDebInfo） |
-| Shader seed | `552 variants（manifest），529 个本地二进制；forward_unlit 32 个新增` |
+| Shader seed | manifest **796 outputs / 796 非空 / 0 缺失**；`--check` 校验通过 |
 | 基线 diff | 55 modified / 7 untracked；`renderer/baseline/git-diff.patch` |
 
-已知限制：DXBC `forward.fs -O 3` 单变体约 8 分钟，且本机 seed 缺 `forward.fs.0..11`/`forward_buffer.fs.0..10`，D3D11 lit forward 截图不可用；M0 用 `renderer/shaders/build` 预生成二进制并关闭 `HBG_BUILD_SHADERS`。`forward_unlit.fs` 为轻量 shader，32 个变体可正常生成，因此 D3D11 unlit 路径可验证。缺失 lit forward 变体属于 M11.0 / shader 工具任务，不在每次 C++ 构建里触发。
+已知限制：DXBC `forward.fs -O 3` 单变体约 7–15 分钟，全量重建成本高；当前本机 seed 已完整（798/798），默认 lit forward、透明、normal/mask/alpha-clip、double-sided 的 D3D11 截图均与 reference 逐字节一致。M0 用 `renderer/shaders/build` 预生成二进制并关闭 `HBG_BUILD_SHADERS`；全量 shader 编译不在每次 C++ 构建里触发。Vulkan smoke 偶发 `VK_ERROR_DEVICE_LOST`，CI 串行执行并重试，`-SkipVulkan` 可隔离。
+
 
 ## 0.1 M1 当前基准（2026-11-18）
 
@@ -63,7 +64,7 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 - M3 deferred source smoke（3 cube）：`--deferred`，`deferred_active=1`；reference 39 draws / ECS 33 draws；D3D11、Vulkan 各自 reference/ECS 逐字节一致，且无 shadow 时两后端 SHA256 均为 `22B8AC...`。
 - M3 deferred + shadow smoke（3 cube + ground）：reference 50 draws / ECS 41 draws；D3D11 与 Vulkan 各自 reference/ECS 一致（两后端之间仍有正常后端差异）。
 - M3 motion smoke（3 cube，`--motion`，上一帧 world 左移 0.5m，debug 视图）：Vulkan forward reference 34/31、ECS 30/31；Vulkan forward + shadow 44/35、ECS 38/35；D3D11/Vulkan deferred reference 39/33、ECS 33/33；所有 reference/ECS 及后端间 SHA256 均为 `C007F2...`，debug 图像约 48.5k 非黑像素、2 种颜色，确认 `i_data4..7` 上一帧矩阵被实际使用。
-- M3 transparent smoke（3 个重叠 cube，`--transparent`，Vulkan）：reference/ECS 均 `draws=8`、`passes=8`、`ecs_transparent=3`，SHA256 均为 `677667A7F8DC90F369E63AE50DEB06A4FBB38C771F30F3BE275D1AC801733B71`；ECS 为每个透明实例单独绑定持久 range，reference/ECS 逐字节一致。D3D11 forward 受本机缺失 `forward.fs.0..11` DXBC 影响，当前只验证 Vulkan。
+- M3 transparent smoke（3 个重叠 cube，`--transparent`，D3D11/Vulkan）：reference/ECS 均 `draws=8`、`passes=8`、`ecs_transparent=3`，SHA256 均为 `677667A7F8DC90F369E63AE50DEB06A4FBB38C771F30F3BE275D1AC801733B71`；ECS 为每个透明实例单独绑定持久 range，reference/ECS 逐字节一致。D3D11 同哈希已复核；reference/ECS 逐字节一致。
 - M3 ForwardOnly/Unlit smoke（3 个 cube，`--unlit`）：D3D11/Vulkan 的 forward 与 deferred、reference/ECS 均 `draws=34/30`、`passes=31`，SHA256 均为 `220AC8E54ECA9405F8116F44FDD06E1E2EF8F6BBB34D688C636130F8370EF215`；图像含约 48.5k 个非背景像素。`--unlit --transparent` 的 D3D11/Vulkan reference/ECS 均为 `draws=8`、`passes=8`、`ecs_transparent=3`，SHA256 均为 `13223CC7D675DFB7EFC58C4B46AF22EF0774671DDFC9A8BEDCF9A1E6A8E0CC73`。
 - M3 filter smoke：`BatchFilterSettings` 单元测试覆盖 filter 表去重、不同 filter 拆批、filter 更新迁移、`ShadowsOnly`/`Off`/`Camera` pass mask 与 light layer；默认 Vulkan forward/deferred/transparent/motion 与 D3D11 deferred/unlit 哈希均未变化。
 - M3 dynamic 10k smoke（`ecs_render_smoke --dynamic=10000`）：
@@ -93,6 +94,23 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
   - `bgfx::Stats::gpuMemoryUsed` 还包含后端/driver 记账（D3D11 约 1.5–1.9 GB），ECS 自身 batch/store 占用以上表 128 MB 为准。
   - 截图：Vulkan `2B4544A0428A2D55C0BA0CA27D9EFE955CDD0F60CD3326DC234E617A5BADCBB0`；D3D11 deferred `7BCA71D19481B491950E848CDCDA3150B84082C7C10C66819F02A6CBF6808330`。
 - 当前测试总量 **86 cases / 1084 assertions**；Debug/RWDI `ctest` 均 **3/3 passed**。
+
+## 0.3 M11/M12 当前记录（2026-11-22）
+
+- 测试：`ecs_graphics_tests` **204/15660**；`hbg_tests` **235/29395**；Debug/RWDI `ctest` 均 **3/3**（Debug 约 20s，1M churn 约 10s；RWDI 约 2.7s）。
+- M11 冻结静态：`--static=1000 --freeze-static` D3D11/Vulkan hash `1975C049A0EFDFC8D4CF252B53E1C00B906A7B857524494281A17FFE589707E6`；默认冻结 hash `49E96902A514777DB3F15C4E8F1CAE6F050D9DD25C3CC45D628433F1A56BE45F`。
+- M11 材质：mixed `B3217CB95B93235BE98E8421523C7FAC5346E63D8F5CE6559C402B93AE8A87A9`；default runtime `C12BB18809171804B0D69F5690561606825B25D775E3D62A71DEABD0E63CEA04`；deferred `B7A2006009676DFD1D7D4CC2A136DA7ACE235854D7A7249FC2D7F875469B38C8`；static1000 runtime `E60ECB13B9290A7FF4570ABF9DC0624B48F13FEF9F36A4A18BD3F5FDFEF9CF92`。
+- M11 多视图（320×180，17 views）：D3D11 `FC51DA1F4E5B8A55C045B6CE083D174BB5591B42B077899E367DE5CCAF80CEF7`；Vulkan `96C9DF6B009AD78BDABA26744EA7D67049942A40BB7CC1C4554A000AA8BA8350`；`uniform_split_views=17`、`per_instance_split_views=0`。
+- T2-04 CPU fallback（320×180，D3D11/Vulkan 同 hash）：dense skin `8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6`；dense skin+morph `8BF8F9F76E4DEFD8223FA28EE6C0C67D831107ADD6174243B831F45E005E23C3`；sparse 8-influence `628C0DBA5FE4CAA475AAD3FA4F53386F9074164848516DA01343DD6E48036FC2`；sparse+morph `E9CD57A41A5EECE1CFEDA499DB30C2AD124664AE9E5A0844A954676FD4C9E7FD`；CPU 均为 `skin_compute=1`、`skin_dispatches=0`，与 GPU compute 截图逐字节一致。
+- T2-04 variable sparse >8（320×180）：`--skin-sparse-12` 使用 12 influences / 12 bones，D3D11 GPU/CPU 与 Vulkan 同 hash `681119D6EABBE277101FBB34E8EEFC2996B3D1A00EF2E23F0CA13652E80430FA`；CPU `skin_dispatches=0`，`resource-live live=0 leaked=0`。glTF 单测覆盖 `JOINTS_2/WEIGHTS_2` 导入，`SkinInfluenceRange.count=12`。
+- T2-07 变形 bounds（320×180）：`--skin-bounds-test` 静态 bounds 在原点、skin 平移到 x=20、相机对准 x=20；默认静态路径 `visible_instances=0`，`--skin-bounds` 后 D3D11 GPU/CPU 与 Vulkan 同 hash `9B69A19D8E8E7913C7117C5CADF5970F6EC1948A07815EFF0877B1AE5F01783D`（空白基线 `6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93`），`skin_bounds=3`。1000 instances 最终帧 `skin_bounds_ms≈0.575`（含为 bounds 强制的 CPU LBS）。
+- T2-03 skinned pick/outline（320×180，同一 x=20 场景）：`--pick=0.5,0.4` 在 D3D11 GPU/CPU 与 Vulkan 均输出 `selection: slot=1`，截图 hash `8ED819B7B8835D0EDF46655F275F7A10B623DAC86F0B2822DFE56A246C42004A`；`--select=1` 的变形轮廓 D3D11 GPU/CPU hash `701160A805E41E4D59F998D74300DE03B03BD9199F864D79D37D7F0C8EBA5CFA`，Vulkan `C1135581A30B30F972ED7C15D88EAF05D0AF1E1844D2CF53740DEB425F0D42A0`。默认 vertex-LBS 仍按 bind pose，文档已明示。
+- T2-03 entity index include/exclude（同一场景，D3D11）：`--pick-include-entity=1` 仍输出 `selection: slot=1` 且 hash 不变；`--pick-exclude-entity=1` 输出 `selection: none`（截图不画轮廓，故 hash 与 pick 图相同）。单测覆盖空 include、exclude 与 entity+slot 交集。
+- D3D11 lit forward / 透明 / normal-mask-alpha / double-sided：`49E969…` / `677667A7F8DC90F369E63AE50DEB06A4FBB38C771F30F3BE275D1AC801733B71` / `EB1646D3CC7EB5EA7F2D1B00D873D60C0F1DD0853660EE62F7BECDC1AC39C575` / `5B8474E5C122DD2F2641AE893FFF47A98D3B0E09564EA1A037D5C46EE6E1FEB5`，reference/ECS 逐字节一致。
+- M12 1M/100k 性能（1280×720，60 帧）：1M D3D11 steady 1.996ms/500.9fps、Vulkan 1.567ms/638.4fps；100k D3D11 1.713ms/583.8fps、Vulkan 1.868ms/535.2fps。1M `batch_active=1000`、`ecs_batches=100`、`visible_instances=99200`、`batch/store=128,000,000B`；100k `batch_active=100`、`batch/store=12,800,000B`。
+- M12 内存：1M `gpu_memory` D3D11/Vulkan 1,089,847,296 / 564,768,768B，100k 826,933,248 / 449,556,480B；`rt_memory=123,337,552B`；所有 smoke `resource-live live=0`。CI 预算 768MiB/384MiB/2GiB/512MiB。
+- M12 CI：`tools/ci_regression.ps1` 覆盖 ctest/IDL/shader manifest 校验/M11/M12 截图/CPU skin fallback/sparse/sparse+morph/sparse-12/1000 sparse/deformed bounds 静态裁剪对照/skinned pick/outline/entity filter/command/fallback/1M benchmark；D3D11+Vulkan 全量（含 1M benchmark）PASS，Vulkan transient failure 由重试处理；`-ShaderBuild` 仍为可选全量 O3 重建。1M 320×180 bench：`store_physical=512,000,000`、`batch_gpu_bytes=256,256,000`、`gpu_memory 约 0.64–1.33 GB（驱动记账波动）`、`rt_memory=56,675,752`。
+- Shader seed：补齐 `forward.fs.2..7`、`forward_buffer.fs.1..5` 与全部 debug DXBC/SPIR-V；T2-04 新增 sparse skin DXBC/SPIR-V；manifest **798/798**，`shader_build.py --check` 为 0 missing。
 
 ## 1. 测试分层
 
@@ -129,7 +147,7 @@ M1 旧路径渲染 smoke（`tools/ecs_render_smoke.cpp`，3 个静态 cube，128
 | `m_ecs_lod` | LOD 组、距离切换、grace、force low LOD |
 | `m_ecs_props` | 逐实例颜色/自发光/裁剪/金属度/光滑度 |
 | `m_ecs_shadow` | 方向光 + point/spot、alpha clip、cascade |
-| `m_ecs_skin` | glTF skin、dense 4 bone |
+| `m_ecs_skin` | glTF skin、dense 1/2/4、variable sparse（含 >8）、deformed bounds |
 | `m_ecs_morph` | BlendShape 目标/权重 |
 | `m_ecs_lightmap` | 预烘焙 lightmap + shadowmask |
 | `m_ecs_probe` | SH 探针（custom/blend） |

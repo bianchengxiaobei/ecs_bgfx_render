@@ -211,6 +211,9 @@ std::optional<render::DebugDisplayMode> parseDebugDisplayMode(std::string_view t
     if (key == "depth-pyramid" || key == "depthpyramid") {
         return render::DebugDisplayMode::DepthPyramid;
     }
+    if (key == "hi-z" || key == "hiz" || key == "hi-z-max-depth" || key == "hiz-max-depth") {
+        return render::DebugDisplayMode::HiZ;
+    }
     if (key == "light-cluster" || key == "lightcluster" || key == "cluster" || key == "cluster-tiles") {
         return render::DebugDisplayMode::LightCluster;
     }
@@ -657,7 +660,7 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             const auto mode = parseDebugDisplayMode(*value);
             if (!mode) {
                 HBG_LOGE("unknown debug view '{}' (expected off, light-data, normal, motion-vectors, depth, "
-                         "depth-pyramid, light-cluster, directional-shadow-atlas, punctual-shadow-atlas, "
+                         "depth-pyramid, hi-z, light-cluster, directional-shadow-atlas, punctual-shadow-atlas, "
                          "shadow-cascade, shadow-filter, albedo, roughness, metallic, ao, emissive, ssao, "
                          "ssao-raw, ssao-history, ssr, ssr-raw, ssr-history, ssgi, ssgi-raw, ssgi-history, "
                          "decals, exposure, color-grading, bloom, taa-history, dof or fxaa)",
@@ -1281,6 +1284,10 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
         }
         if (arg == "--debug-wireframe") {
             result.options.debugWireframe = true;
+            continue;
+        }
+        if (arg == "--hi-z") {
+            result.options.hiZ = true;
             continue;
         }
         if (arg == "--no-shadows") {
@@ -1979,7 +1986,7 @@ const char* usage() {
            "  --gfx-test                                        Run the M0.2 resource/draw smoke test and exit\n"
            "  --debug-ui / --no-debug-ui                        Enable/disable the interactive debug panel\n"
            "  --debug-light-data                                Start with the GPU light-data debug view\n"
-           "  --debug-view=<off|light-data|normal|motion-vectors|depth|depth-pyramid|light-cluster|\n"
+           "  --debug-view=<off|light-data|normal|motion-vectors|depth|depth-pyramid|hi-z|light-cluster|\n"
            "                directional-shadow-atlas|punctual-shadow-atlas|shadow-cascade|shadow-filter|\n"
            "                contact-shadows|albedo|roughness|metallic|ao|\n"
            "                emissive|ssao|ssao-raw|ssao-history|ssr|ssr-raw|ssr-history|\n"
@@ -1988,6 +1995,7 @@ const char* usage() {
            "  --debug-light-cluster-slice=<n>                   Light-cluster debug slice (-2 = FPTL legacy, "
            "-1 = depth slice, 0..31 = fixed)\n"
            "  --debug-wireframe                                 Start with the wireframe overlay enabled\n"
+           "  --hi-z                                            Enable ECS Hi-Z occlusion (GPU max-depth readback)\n"
            "  --camera-orbit                                   Orbit the render-test camera to exercise motion "
            "vectors\n"
            "  --no-shadows                                      Start with shadow sampling disabled\n"
