@@ -117,8 +117,15 @@ target_link_libraries(hbg_shader
 )
 hbg_target_options(hbg_shader)
 
-if(HBG_BGFX_SOURCE_DIR AND EXISTS "${HBG_BGFX_SOURCE_DIR}/3rdparty/dear-imgui/imgui.cpp")
+if(NOT DEFINED HBG_IMGUI_DIR)
+    set(HBG_IMGUI_DIR "" CACHE PATH "Path to Dear ImGui source directory (core or docking)")
+endif()
+
+if(NOT HBG_IMGUI_DIR AND HBG_BGFX_SOURCE_DIR AND EXISTS "${HBG_BGFX_SOURCE_DIR}/3rdparty/dear-imgui/imgui.cpp")
     set(HBG_IMGUI_DIR "${HBG_BGFX_SOURCE_DIR}/3rdparty/dear-imgui")
+endif()
+
+if(HBG_IMGUI_DIR AND EXISTS "${HBG_IMGUI_DIR}/imgui.cpp")
     add_library(hbg_imgui STATIC
         src/app/imgui_stb.cpp
         ${HBG_IMGUI_DIR}/imgui.cpp
@@ -136,7 +143,7 @@ if(HBG_BGFX_SOURCE_DIR AND EXISTS "${HBG_BGFX_SOURCE_DIR}/3rdparty/dear-imgui/im
         target_compile_options(hbg_imgui PRIVATE /w)
     endif()
 else()
-    message(FATAL_ERROR "hbg: Dear ImGui sources not found under HBG_BGFX_SOURCE_DIR")
+    message(FATAL_ERROR "hbg: Dear ImGui sources not found; set HBG_IMGUI_DIR")
 endif()
 
 add_library(hbg_asset STATIC

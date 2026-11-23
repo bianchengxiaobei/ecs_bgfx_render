@@ -44,16 +44,18 @@ set(GLFW_BUILD_TESTS OFF CACHE BOOL "Build GLFW tests" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "Build GLFW examples" FORCE)
 set(GLFW_INSTALL OFF CACHE BOOL "Install GLFW" FORCE)
 
-if(HBG_GLFW_DIR)
-    add_subdirectory(${HBG_GLFW_DIR} ${CMAKE_BINARY_DIR}/glfw)
-else()
-    FetchContent_Declare(
-        glfw
-        GIT_REPOSITORY https://github.com/glfw/glfw.git
-        GIT_TAG 3.4
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(glfw)
+if(NOT TARGET glfw)
+    if(HBG_GLFW_DIR)
+        add_subdirectory(${HBG_GLFW_DIR} ${CMAKE_BINARY_DIR}/glfw)
+    else()
+        FetchContent_Declare(
+            glfw
+            GIT_REPOSITORY https://github.com/glfw/glfw.git
+            GIT_TAG 3.4
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(glfw)
+    endif()
 endif()
 
 if(HBG_CGLTF_DIR)
