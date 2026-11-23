@@ -102,6 +102,7 @@ add_library(ecs_assets STATIC
     ecs_asset/instance_blob.cpp
     ecs_asset/material_override.cpp
     ecs_asset/scene_importer.cpp
+    ecs_asset/scene_streaming.cpp
     ecs_asset/sidecar.cpp
 )
 

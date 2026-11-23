@@ -16,7 +16,8 @@ namespace hbg::ecs_asset {
 bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                          const InstanceGroup& group, const InstanceBlob& blob,
                          std::string* error = nullptr,
-                         const ecs_lighting::ProbeSet* probes = nullptr);
+                         const ecs_lighting::ProbeSet* probes = nullptr,
+                         std::vector<entt::entity>* importedEntities = nullptr);
 
 struct EcsSidecarImportStats {
     std::size_t instanceGroups = 0;

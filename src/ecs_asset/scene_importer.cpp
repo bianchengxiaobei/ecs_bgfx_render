@@ -101,7 +101,8 @@ void reserveStorage(entt::registry& registry, std::size_t count) {
 
 bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                          const InstanceGroup& group, const InstanceBlob& blob,
-                         std::string* error, const ecs_lighting::ProbeSet* probes) {
+                         std::string* error, const ecs_lighting::ProbeSet* probes,
+                         std::vector<entt::entity>* importedEntities) {
     if (group.probeUsage == ecs_lighting::ProbeUsage::Custom && !group.hasCustomSH) {
         return setError(error, "custom probe instance group requires sh");
     }
@@ -139,6 +140,9 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
     reserveStorage(registry, blob.count);
     for (std::uint32_t index = 0; index < blob.count; ++index) {
         const entt::entity entity = world.create();
+        if (importedEntities != nullptr) {
+            importedEntities->push_back(entity);
+        }
 
         ecs::LocalToWorld localToWorld;
         localToWorld.value = blob.transforms[index];

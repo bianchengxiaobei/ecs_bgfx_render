@@ -9,6 +9,7 @@
     ecs_asset/test_gltf_import.cpp
     ecs_asset/test_material_override.cpp
     ecs_asset/test_scene_importer.cpp
+    ecs_asset/test_scene_streaming.cpp
     ecs_asset/test_sidecar.cpp
     ecs_debug/test_stats.cpp
     ecs_deform/test_buffers.cpp

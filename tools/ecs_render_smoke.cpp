@@ -11,6 +11,7 @@
 #include "ecs_asset/instance_blob.h"
 #include "ecs_asset/material_override.h"
 #include "ecs_asset/scene_importer.h"
+#include "ecs_asset/scene_streaming.h"
 #include "ecs_debug/debug_settings.h"
 #include "ecs_debug/stats.h"
 #include "ecs_lighting/probes.h"
@@ -719,6 +720,7 @@ int main(int argc, char** argv) {
     bool morphOnly = false;
     float morphWeight = 1.0f;
     std::uint32_t skinInstances = 0;
+    std::uint32_t streamTest = 0;
     std::uint32_t cullThreads = 0;
     bool staticExplicit = false;
     bgfx::RendererType::Enum backend = bgfx::RendererType::Direct3D11;
@@ -883,6 +885,13 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "--skin-instances requires a positive count\n");
                 return 2;
             }
+        } else if (argument.rfind("--stream-test=", 0) == 0) {
+            streamTest = static_cast<std::uint32_t>(
+                std::strtoul(argument.c_str() + 14, nullptr, 10));
+            if (streamTest == 0) {
+                std::fprintf(stderr, "--stream-test requires a positive instance count\n");
+                return 2;
+            }
         } else if (argument == "--no-command-path") {
             commandPath = false;
         } else if (argument == "--hi-z") {
@@ -1000,7 +1009,7 @@ int main(int argc, char** argv) {
                                  "[--ecs-stats[=N]] [--stats-ui] [--force-instance-upload] "
                                  "[--texture-properties] [--material-overrides=path] [--material-overrides-out=path] [--material-overrides-runtime] [--material-editor] [--alpha-clip] "
                                  "[--normal-map] [--mask-map] [--double-sided] [--multi-view] [--multi-view-bench] [--skin] [--skin-compute] "
-                                 "[--skin-instances=N] [--skin-one-bone|--skin-four-bone|--skin-sparse|--skin-sparse-12] [--skin-compute] [--skin-cpu] [--skin-bounds] [--skin-bounds-test] [--skin-morph|--morph-only] [--morph-weight=W]\n",
+                                 "[--skin-instances=N] [--skin-one-bone|--skin-four-bone|--skin-sparse|--skin-sparse-12] [--skin-compute] [--skin-cpu] [--skin-bounds] [--skin-bounds-test] [--skin-morph|--morph-only] [--morph-weight=W] [--stream-test=N]\n",
                          argv[0]);
             return 2;
         }
@@ -1076,6 +1085,14 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--skin supports only the default scene\n");
         return 2;
     }
+    if (streamTest > 0 && (staticCount > 0 || dynamic > 0 || skin || shadows)) {
+        std::fprintf(stderr, "--stream-test supports only the streamed scene\n");
+        return 2;
+    }
+    if (streamTest > 0 && mode != "ecs") {
+        std::fprintf(stderr, "--stream-test supports only --mode=ecs\n");
+        return 2;
+    }
     std::vector<hbg::ecs_asset::MaterialOverride> materialOverrides;
     if (!materialOverridesPath.empty()) {
         std::string overrideError;
@@ -1091,8 +1108,10 @@ int main(int argc, char** argv) {
     }
     const std::uint32_t skinInstanceCount = skinInstances > 0 ? skinInstances : 3u;
     const std::uint32_t instanceCount =
-        staticCount > 0 ? staticCount + dynamic
-                        : (dynamic > 0 ? dynamic : (skin ? skinInstanceCount : 3u));
+        streamTest > 0 ? streamTest
+                       : (staticCount > 0 ? staticCount + dynamic
+                                         : (dynamic > 0 ? dynamic
+                                                       : (skin ? skinInstanceCount : 3u)));
     visibleCount = std::min(visibleCount, instanceCount);
     const std::uint32_t staticVisibleCount =
         staticCount > 0 ? std::min(staticCount, visibleCount > dynamic ? visibleCount - dynamic : 0u)
@@ -1177,6 +1196,36 @@ int main(int argc, char** argv) {
              : hbg::ecs_asset::SkinHandle{};
     const hbg::ecs_asset::MaterialHandle materialHandle =
         assets.addMaterial(materialName, material);
+    const auto makeStreamChunk = [&](std::string name) {
+        hbg::ecs_asset::SceneChunk chunk;
+        chunk.name = std::move(name);
+        hbg::ecs_asset::InstanceGroup group;
+        group.name = chunk.name;
+        group.mesh = assets.meshName(meshHandle);
+        group.material = assets.materialName(materialHandle);
+        group.count = streamTest;
+        group.isStatic = true;
+        group.filter.motionMode = hbg::ecs::MotionVectorGenerationMode::Camera;
+        chunk.instanceGroups.push_back(std::move(group));
+        hbg::ecs_asset::InstanceBlob blob;
+        blob.count = streamTest;
+        blob.transforms.resize(streamTest);
+        for (std::uint32_t index = 0; index < streamTest; ++index) {
+            blob.transforms[index] = staticBenchTransform(index, streamTest);
+        }
+        chunk.instanceBlobs.push_back(std::move(blob));
+        return chunk;
+    };
+    std::unique_ptr<hbg::ecs_asset::SceneStreamer> streamer;
+    if (streamTest > 0) {
+        streamer = std::make_unique<hbg::ecs_asset::SceneStreamer>(world, assets);
+        std::string streamError;
+        if (!streamer->load(makeStreamChunk("alpha"), &streamError)) {
+            std::fprintf(stderr, "stream chunk alpha load failed: %s\n",
+                         streamError.c_str());
+            return 1;
+        }
+    }
     if (materialEditor && materialOverrides.empty()) {
         hbg::ecs_asset::MaterialOverride custom;
         custom.name = "Custom";
@@ -1263,7 +1312,7 @@ int main(int argc, char** argv) {
 
     hbg::ecs_asset::InstanceGroup defaultGroup;
     hbg::ecs_asset::InstanceBlob defaultBlob;
-    if (staticCount == 0 && dynamic == 0) {
+    if (streamTest == 0 && staticCount == 0 && dynamic == 0) {
         const std::uint32_t defaultCount = skin ? skinInstanceCount : 3u;
         defaultGroup.mesh = assets.meshName(meshHandle);
         defaultGroup.material = assets.materialName(materialHandle);
@@ -1346,7 +1395,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "ecs dynamic import failed: %s\n", error.c_str());
         return 1;
     }
-    if (staticCount == 0 && dynamic == 0 &&
+    if (streamTest == 0 && staticCount == 0 && dynamic == 0 &&
         !hbg::ecs_asset::importInstanceGroup(world, assets, defaultGroup, defaultBlob, &error, &probeSet)) {
         std::fprintf(stderr, "ecs default import failed: %s\n", error.c_str());
         return 1;
@@ -1725,7 +1774,8 @@ int main(int argc, char** argv) {
         ecsBatches = std::make_unique<hbg::ecs_render::BatchTable>(
             hbg::ecs_render::BatchTableConfig{65536, 2, ecsAllocator.get()});
         ecsBuilder = std::make_unique<hbg::ecs_render::EcsBatchBuilder>(
-            *ecsBatches, *ecsStore, archetype, staticCount > 0 ? 1000u : 1024u);
+            *ecsBatches, *ecsStore, archetype,
+            staticCount > 0 || streamTest > 0 ? 1000u : 1024u);
         if (materialProperties || lightmap ||
             probeUsage != hbg::ecs_lighting::ProbeUsage::Off) {
             ecsProperties = std::make_unique<hbg::ecs_render::MaterialPropertyRegistry>();
@@ -1865,10 +1915,11 @@ int main(int argc, char** argv) {
                         drawCommands.visibleInstanceCount());
         }
 
-        if (dynamic > 0 || staticCount > 0 || materialEditor || materialOverridesRuntime) {
+        if (dynamic > 0 || staticCount > 0 || streamTest > 0 || materialEditor ||
+            materialOverridesRuntime) {
             ecsDirty = std::make_unique<hbg::ecs_render::DirtyTracker>();
             ecsDirty->reserve(renderWorld.slotCount());
-            if (dynamic > 0) {
+            if (dynamic > 0 || streamTest > 0) {
                 ecsObserver = std::make_unique<hbg::ecs_render::DirtyObserver>(
                     world.registry(), renderWorld, *ecsDirty);
             }
@@ -2402,6 +2453,51 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (streamTest > 0 && frame == 1u && streamer != nullptr) {
+            if (ecsBuilder == nullptr || ecsSource == nullptr || ecsDirty == nullptr) {
+                std::fprintf(stderr, "stream switch requires ECS dirty tracking\n");
+                exitCode = 1;
+                break;
+            }
+            std::string streamError;
+            if (!streamer->release("alpha", &streamError)) {
+                std::fprintf(stderr, "stream chunk alpha release failed: %s\n",
+                             streamError.c_str());
+                exitCode = 1;
+                break;
+            }
+            if (!streamer->load(makeStreamChunk("beta"), &streamError)) {
+                std::fprintf(stderr, "stream chunk beta load failed: %s\n",
+                             streamError.c_str());
+                exitCode = 1;
+                break;
+            }
+            const auto streamExtractBegin = std::chrono::steady_clock::now();
+            extractDirty(world.registry(), renderWorld, *ecsDirty);
+            extractDirtyMs = milliseconds(streamExtractBegin, std::chrono::steady_clock::now());
+            const auto streamBuilderBegin = std::chrono::steady_clock::now();
+            if (!ecsBuilder->update(renderWorld, *ecsDirty, &error)) {
+                std::fprintf(stderr, "stream batch update failed: %s\n", error.c_str());
+                exitCode = 1;
+                break;
+            }
+            builderUpdateMs = milliseconds(streamBuilderBegin, std::chrono::steady_clock::now());
+            ecsSource->rebuild();
+            ecsDirty->endFrame();
+            lastSlotsWritten = ecsBuilder->slotsWritten();
+            lastBytesWritten = ecsBuilder->bytesWritten();
+            std::printf("stream_switch chunks=2 instances=%u live_slots=%zu "
+                        "batch_live=%llu\n",
+                        streamTest, renderWorld.liveCount(),
+                        static_cast<unsigned long long>(ecsBatches->stats().liveInstances));
+            if (renderWorld.liveCount() != streamTest ||
+                ecsBatches->stats().liveInstances != streamTest) {
+                std::fprintf(stderr, "stream switch live count mismatch\n");
+                exitCode = 1;
+                break;
+            }
+        }
+
         if (staticCount > 0 && ecsBuilder != nullptr && ecsDirty != nullptr) {
             if (!ecsBuilder->update(renderWorld, *ecsDirty, &error)) {
                 std::fprintf(stderr, "ecs static batch update failed: %s\n", error.c_str());
@@ -2699,6 +2795,36 @@ int main(int argc, char** argv) {
                     static_cast<unsigned long long>(storeStats.usedBytes),
                     stats != nullptr ? static_cast<long long>(stats->gpuMemoryUsed) : 0ll,
                     stats != nullptr ? static_cast<long long>(stats->rtMemoryUsed) : 0ll);
+    }
+
+    if (streamTest > 0 && streamer != nullptr) {
+        std::string streamError;
+        for (const std::string& name : streamer->chunkNames()) {
+            if (streamer->state(name) == hbg::ecs_asset::SceneChunkState::Loaded &&
+                !streamer->release(name, &streamError)) {
+                std::fprintf(stderr, "stream chunk %s release failed: %s\n",
+                             name.c_str(), streamError.c_str());
+                exitCode = 1;
+                break;
+            }
+        }
+        if (ecsDirty != nullptr && ecsBuilder != nullptr && ecsSource != nullptr) {
+            extractDirty(world.registry(), renderWorld, *ecsDirty);
+            if (!ecsBuilder->update(renderWorld, *ecsDirty, &error)) {
+                std::fprintf(stderr, "stream cleanup batch update failed: %s\n",
+                             error.c_str());
+                exitCode = 1;
+            } else {
+                ecsSource->rebuild();
+                ecsDirty->endFrame();
+            }
+        }
+        std::printf("stream_cleanup entities=%zu live_slots=%zu\n", world.size(),
+                    renderWorld.liveCount());
+        if (world.size() != 0 || renderWorld.liveCount() != 0) {
+            std::fprintf(stderr, "stream cleanup left live entities or slots\n");
+            exitCode = 1;
+        }
     }
 
     ecsObserver.reset();
