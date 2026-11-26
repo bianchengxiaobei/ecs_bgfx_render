@@ -35,14 +35,17 @@ void MaterialPropertyRegistry::clear() noexcept {
 bool MaterialPropertyRegistry::registerProperty(const std::string_view name,
                                                 const std::uint32_t typeId,
                                                 const std::uint16_t cpuSize,
-                                                const std::uint16_t gpuSize) {
-    return registerProperty(name, typeId, cpuSize, gpuSize, nullptr, nullptr, nullptr, nullptr);
+                                                const std::uint16_t gpuSize,
+                                                const bool overrideable) {
+    return registerProperty(name, typeId, cpuSize, gpuSize, overrideable, nullptr, nullptr,
+                            nullptr, nullptr);
 }
 
 bool MaterialPropertyRegistry::registerProperty(const std::string_view name,
                                                 const std::uint32_t typeId,
                                                 const std::uint16_t cpuSize,
                                                 const std::uint16_t gpuSize,
+                                                const bool overrideable,
                                                 const ComponentPredicate predicate,
                                                 const ComponentCopier copier,
                                                 const ComponentWriter writer,
@@ -67,7 +70,8 @@ bool MaterialPropertyRegistry::registerProperty(const std::string_view name,
     }
 
     const std::size_t index = m_properties.size();
-    m_properties.push_back(MaterialPropertyType{typeId, nameId, cpuSize, gpuSize});
+    m_properties.push_back(
+        MaterialPropertyType{typeId, nameId, cpuSize, gpuSize, overrideable});
     m_names.emplace_back(name);
     m_predicates.push_back(predicate);
     m_copiers.push_back(copier);
@@ -88,6 +92,24 @@ const MaterialPropertyType* MaterialPropertyRegistry::findByName(
     const std::uint32_t nameId) const {
     const auto it = m_byName.find(nameId);
     return it != m_byName.end() ? &m_properties[it->second] : nullptr;
+}
+
+const MaterialPropertyType* MaterialPropertyRegistry::findByName(
+    const std::string_view name) const {
+    return findByName(materialPropertyNameId(name));
+}
+
+std::string_view MaterialPropertyRegistry::name(
+    const MaterialPropertyType& property) const {
+    const auto it = m_byType.find(property.typeId);
+    return it != m_byType.end() ? std::string_view(m_names[it->second])
+                                : std::string_view{};
+}
+
+bool MaterialPropertyRegistry::writable(const MaterialPropertyType& property) const {
+    const auto it = m_byType.find(property.typeId);
+    return it != m_byType.end() && m_writers[it->second] != nullptr &&
+           m_removers[it->second] != nullptr;
 }
 
 std::uint32_t instancePropertyMask(const GraphicsArchetype& archetype) noexcept {
@@ -203,11 +225,11 @@ void MaterialPropertyRegistry::registerBuiltins() {
     registerProperty<ecs::HDRPMaterialPropertyMetallic>(generated::kMetallicName);
     registerProperty<ecs::HDRPMaterialPropertySmoothness>(generated::kSmoothnessName);
     registerProperty<ecs::BuiltinMaterialPropertyUnity_LightmapST>(
-        generated::kUnityLightmapSTName);
+        generated::kUnityLightmapSTName, -1, false);
     registerProperty<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(
-        generated::kUnityLightmapIndexName);
+        generated::kUnityLightmapIndexName, -1, false);
     registerProperty<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(
-        generated::kUnitySHCoefficientsName);
+        generated::kUnitySHCoefficientsName, -1, false);
 }
 
 GraphicsArchetype buildGraphicsArchetype(const entt::registry& registry,

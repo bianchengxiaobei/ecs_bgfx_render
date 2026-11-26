@@ -27,23 +27,34 @@ struct InstanceGroup {
     ecs_lighting::ProbeUsage probeUsage = ecs_lighting::ProbeUsage::Off;
     bool hasCustomSH = false;
     ecs::SHCoefficients customSH{};
+    std::string probeVolume;
 };
 
 struct LODLevel {
     std::string mesh;
+    std::string material;
     float screenRelativeHeight = 0.0f;
 };
 
 struct LODGroup {
     std::string name;
+    float size = 1.0f;
+    Vec3 referencePoint{};
     std::vector<LODLevel> levels;
+};
+
+struct AssetPack {
+    std::string name;
+    std::filesystem::path gltf;
 };
 
 struct EcsSidecar {
     std::vector<InstanceGroup> instanceGroups;
+    std::vector<AssetPack> assetPacks;
     std::vector<LODGroup> lodGroups;
     std::vector<asset::LightmapSource> lightmaps;
     ecs_lighting::ProbeSet probes;
+    std::vector<ecs_lighting::LightProbeVolume> probeVolumes;
 };
 
 bool loadEcsSidecar(const std::filesystem::path& path, EcsSidecar& sidecar,

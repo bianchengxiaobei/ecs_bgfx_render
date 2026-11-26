@@ -4,8 +4,8 @@
 
 > GitHub 仓库：<https://github.com/bianchengxiaobei/ecs_bgfx_render>
 >
-> 当前状态：**M0–M12 已完成并通过 D3D11/Vulkan 回归**；已接入 ECS 持久实例数据、批处理、剔除/DrawCommand、间接绘制、多视图、材质属性、lightmap/SH、Hi-Z、蒙皮/BlendShape、拾取/选中和 DebugUI。T2 进展：T2-01 Phase 1/2a/2b（16MiB / 1,048,576 vec4，单页 512MiB）、T2-03（slot/entity picking 过滤、蒙皮拾取/轮廓、框选/逐 submesh）、T2-04（variable sparse，任意 influence）、T2-05（实例 chunk manifest/异步/引用计数/1M 切换）和 T2-07（可选变形 bounds）已完成；T2-03 后续只剩 alpha-clip/层级传播限制，T2-05 资产级流式仍限制。
-> 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行；当前 `ecs_graphics_tests` 为 **211 cases / 15,917 assertions**，Debug/RWDI `ctest` 和 D3D11/Vulkan 全量 CI 均通过。
+> 当前状态：**M0–M12 已完成并通过 D3D11/Vulkan 回归**；已接入 ECS 持久实例数据、批处理、剔除/DrawCommand、间接绘制、多视图、材质属性、lightmap/SH、Hi-Z、蒙皮/BlendShape、拾取/选中和 DebugUI。T2 进展：T2-01 Phase 1/2a/2b（16MiB / 1,048,576 vec4，单页 512MiB）、T2-02 Phase 1（LPPV AABB/SH 网格 + 三线性采样 + 动态更新）、T2-03（slot/entity picking 过滤、蒙皮拾取/轮廓、框选/逐 submesh、alpha-clip 点选/框选、实例属性覆盖与可选 GPU ID instancing）、T2-04（variable sparse，任意 influence）、T2-05（实例 chunk manifest/异步/引用计数/1M 切换 + Phase 2A AssetRegistry 句柄 lease + Phase 2B chunk-owned glTF assetPacks + Phase 2C 运行时资产追加 + Phase 2D 引用归零/显式 evict 后 GPU 资源重建 + Phase 2E asset-pack source/signature 缓存失效 + Phase 2F 最后引用自动归还 pack owner 后 GPU 重建 + Phase 2G 稳定 asset/view ID 与增量 GPU 同步、外部 glTF 依赖 signature 和 pack GPU 回收 smoke + Phase 2H chunk-owned lodGroups + Phase 2I chunk-owned lightmaps + Phase 2J 异步优先级/取消池 + Phase 2K refcount 0 句柄精确 unregister）、T2-06（应用内 Inspector/材质覆盖编辑、自定义属性、undo/redo 与清除 0 diff）和 T2-07（可选变形 bounds）已完成；T2-03 的空 include picking/selection-outline 语义已对齐，层级展开由调用方负责，T2-05 资产级流式在最后 chunk 引用释放后自动重建并释放 GPU 资源，chunk-owned LOD 与 lightmap 已随 chunk 加载/卸载，dormant cache 供重载复用，异步优先级/取消池与 refcount 0 句柄精确 unregister 已接，T2-06 不做 Unity Editor/ShaderGraph，APV/Probe Volume 仍冻结。M13 已开始 A04：Phase 1 反射探针 `importance` + HDRP volume/importance 选择优先级，Phase 2 `weight`/`fadeDistance`/`multiplier`/`roughReflections` 与 HDRP 线性距离淡出，Phase 3 DebugUI 探针面板，Phase 4A realtime mode/render-step 调度，Phase 4B GPU 六面捕获/异步 readback + CPU equirect/GGX 转换，Phase 4C per-face DrawList/light 选择，Phase 4D capture shadow/cookie binding 复用与 probe-only cookie tile、Phase 4E per-face capture shadow atlas、Phase 5A realtime octahedral probe atlas、Phase 5B HDRP octahedral texel/mip padding、Phase 5C GPU octahedral atlas convolve、Phase 5D GPU source face mip chain、Phase 5E GPU direct realtime capture（GPU atlas 路径不再分配 capture readback、不 blit/read、不做 CPU equirect prefilter），Phase 6A 4 active probe + 6 层 packed oct atlas（4 equirect + 2 oct，每层 2 region；shader 混合 4 probe，GPU/CPU region 写入，round-robin capture）；planar、完整 dynamic allocator/per-pixel hierarchy/streaming、atlas overlay 与 CPU fallback 预过滤收口仍 open。
+> 项目可构建，`hbg` / `hbg_tests` / `ecs_graphics_tests` 可运行；当前 `ecs_graphics_tests` 为 **254 cases / 16,605 assertions**，`hbg_tests` 为 **265 cases / 40,575 assertions**，Debug/RWDI `ctest` 和 D3D11 全量 CI 通过；Vulkan 全量 CI 仍受既有 `alpha-clip-properties-box` 驱动 device lost 影响。
 > 设计、边界和验收记录以 `docs/` 为准；每次功能变更先补测试/验收脚本，再写实现。
 
 ## 基线
@@ -182,8 +182,12 @@ ctest --preset vs2022-local-debug
 # 大变形回归：skin 平移到 x=20、相机对准 x=20；无 --skin-bounds 时被静态 bounds 裁掉
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --skin-bounds-test --skin-bounds`
   --screenshot=build\ecs_skin_bounds_test.png
-# T2-05 实例分块流式：alpha -> beta 各 N 实例，卸载 alpha 后 beta 复用 batch/slot
+# T2-05 实例分块流式：alpha -> beta 各 N 实例，卸载 alpha 后 beta 复用 batch/slot；asset lease 随之归还。chunk sidecar 也可用 assetPacks 声明自有 glTF
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --stream-test=1000000
+# T2-05 Phase 2G：chunk-owned glTF pack 切换/卸载，输出 stable-ID GPU 回收计数并检查 resource-live
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=4 --stream-pack-test=1000
+# T2-05 Phase 2I：chunk-owned lightmap atlas 合并、卸载重映射与 renderer revision 重传
+.\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=4 --stream-test=1000 --stream-lightmap
 # M8 compute morph（glTF/procedural target delta + 每实体权重；morph 后仍走 deformed buffer）
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=10 --skin-morph`
   --screenshot=build\ecs_skin_morph.png
@@ -208,6 +212,10 @@ ctest --preset vs2022-local-debug
   --screenshot=build\ecs_probe_custom_occlusion.png
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --probe=blend`
   --screenshot=build\ecs_probe_blend.png
+
+# LPPV：2×2×2 AABB SH 网格；D3D11/Vulkan 同截图 hash
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --width=320 --height=180 --frames=5 --probe=volume`
+  --screenshot=build\ecs_probe_volume.png
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=5 --dynamic=10 --probe=blend`
   --screenshot=build\ecs_probe_blend_dynamic.png
 # deferred 场景下 lightmap/SH batch 自动改走 ForwardOnly pass；其余物体仍走 GBuffer/deferred。
@@ -225,7 +233,7 @@ ctest --preset vs2022-local-debug
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=16 `
   --select=0 --stats-ui --screenshot=build\ecs_selection.png
 # --pick=0.1,0.1 点击背景会清空选择；--pick-box=0,0,1,1 框选；--select=N 直接按 RenderWorld slot 选中；
-# --pick-include=slot / --pick-exclude=slot 按 RenderWorld slot 过滤，--pick-include-entity=ID / --pick-exclude-entity=ID 按 ECS entity index 过滤；框选同样经过这些过滤。
+# --pick-include=slot / --pick-exclude=slot 按 RenderWorld slot 过滤，--pick-include-entity=ID / --pick-exclude-entity=ID 按 ECS entity index 过滤，`--pick-include-entity=empty` 用于验证 picking 的 include 不过滤、SelectionOutline 的 include 全拒绝；框选同样经过这些过滤。
 
 # M11 冻结静态（静态实体跳过 bounds/LOD/MV 更新；静态 LOD 组件被移除）
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=5 `
@@ -240,6 +248,11 @@ ctest --preset vs2022-local-debug
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=5 `
   --material-overrides=config/material_overrides_mixed.json --material-overrides-runtime `
   --screenshot=build\ecs_material_overrides_runtime.png
+# 清除覆盖：只清 MaterialOverridePropertyRecord 记录的属性，保留 lightmap/SH；应回到无覆盖基线
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 `
+  --width=320 --height=180 --frames=5 `
+  --material-overrides=config/material_overrides_mixed.json --material-overrides-clear `
+  --screenshot=build\ecs_material_clear.png
 
 # M11 多视图剔除（1 主相机 + 4 cascade + 6 point face + 6 probe face）
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 `
@@ -280,7 +293,7 @@ ctest --preset vs2022-local-debug
 
 `vs2022`（不带 `-local`）是联网/FetchContent 路径；`CMakeUserPresets.json` 只保存本机依赖路径，已被 `.gitignore` 忽略。
 
-> Shader 构建说明：本机 shaderc 的 DXBC `-O 3` 对 `forward.fs` 很慢（单变体约 7–15 分钟），M0 使用 `renderer/shaders/build` 中已生成的二进制，并在本地预设中设置 `HBG_BUILD_SHADERS=OFF`。当前 seed 已完整（manifest 798/798）；CI 用 `shader_build.py --check` 做快速完整性校验，全量重建仍走 `docs/12-testing-benchmarks.md` 的 shader 任务，不要在每次 C++ 构建时触发。
+> Shader 构建说明：本机 shaderc 的 DXBC `-O 3` 对 `forward.fs` 很慢（单变体约 7–15 分钟），M0 使用 `renderer/shaders/build` 中已生成的二进制，并在本地预设中设置 `HBG_BUILD_SHADERS=OFF`。当前 seed 已完整（manifest 814/814）；CI 用 `shader_build.py --check` 做快速完整性校验，全量重建仍走 `docs/12-testing-benchmarks.md` 的 shader 任务，不要在每次 C++ 构建时触发。
 
 ## 测试策略
 
@@ -294,14 +307,14 @@ ctest --preset vs2022-local-debug
 
 ## 已知限制
 
-- 不支持直接复用 Unity Shader/HDRP 资产、Unity Editor、SubScene、Baker 或 Companion 组件；T2-05 只流式 ECS 实例 chunk，mesh/material/texture 仍为场景级共享资产。
+- 不支持直接复用 Unity Shader/HDRP 资产、Unity Editor、SubScene、Baker 或 Companion 组件；T2-05 支持 ECS 实例 chunk 与 chunk-owned glTF assetPacks；无 assetPacks 时 mesh/material/texture 为场景级共享。Phase 2C/2D 已支持 bridge/MaterialSystem 运行时追加；Phase 2F 在最后 chunk 引用释放时自动归还 pack owner，触发 GPU 资源释放；Phase 2G 用稳定 asset/view ID 做增量同步，避免仍存活的 mesh/material/texture 因其他资产压缩而重传；Phase 2H 支持 chunk-owned `lodGroups`（每级实体、mask/range、group 生命周期随 chunk）；Phase 2I 支持 chunk-owned lightmap（chunk atlas 合并、卸载时压缩并重映射实例 `LightmapIndex`，bridge 以 `lightmapRevision` 触发 renderer 重传）；Phase 2E/2G 在复用时校验 asset-pack source/signature（含外部 glTF `.bin`/纹理文件），`evictAssetPack` 清除 dormant CPU cache 并按句柄退还 refcount 0 的 CPU payload/name（槽位不复用）；Phase 2J 用有界 `PriorityTaskPool` 做优先级/FIFO 调度与取消，`cancelLoad` 或最后引用释放会丢弃未提交结果，已运行任务不中断文件读取。
 - 仅支持 Windows D3D11/Vulkan；Vulkan smoke 在部分机器/并行运行时可能触发 `VK_ERROR_DEVICE_LOST`，CI 串行执行并重试，可用 `-SkipVulkan` 隔离。
 - 变形后 bounds 默认不自动扩张（与 EG 一致）；`--skin-bounds`/`setDeformedBoundsEnabled` 可选启用 CPU 精确重算，不写回 ECS `WorldRenderBounds`，无 GPU readback。compute/CPU skinning 支持 variable sparse（含 >8 influence），默认 vertex-LBS 仍只读前 4。透明大规模实例性能不保证。
 - 1M 指总实体数；同屏可见目标约 100k，1M 可见不保证 60fps。
-- Lightmap/SH 首版仅 forward lit；deferred 场景走 `ForwardOnly` fallback。ShadowMask 只支持 HDRP ShadowMask，Distance ShadowMask 未实现；alpha-clip/double-sided lightmap 变体未支持。
-- 多视图当前只生成 culling/可见列表与统计，不重绘 reflection probe cubemap；probe face 使用 SH probe 位置。
+- Lightmap/SH 首版仅 forward lit；deferred 场景走 `ForwardOnly` fallback。ShadowMask 只支持 HDRP ShadowMask，Distance ShadowMask 未实现；alpha-clip/double-sided lightmap 变体未支持。chunk-owned lightmap 合并到单个场景 atlas，要求各 chunk 的尺寸、color format、direction/shadowMask 布局一致；卸载时压缩 atlas 并更新仍存活实例的 `LightmapIndex`，调用方需在 chunk 变更后执行 `EcsRenderSceneBridge::syncLightmaps`。当前仍使用一个全局 lightmap Texture2DArray，不实现 EG 的 per-`LightMaps` 多数组/多材质变体。LPPV 只在实体原点用 AABB 网格三线性采样（复用 per-instance SH），不是 HDRP 的逐像素 3D volume；APV/Probe Volume 未实现。
+- 多视图当前只生成 culling/可见列表与统计，不重绘 reflection probe cubemap；probe face 使用 SH probe 位置。静态反射探针已支持 sidecar `importance`、`weight`、`fadeDistance`、`multiplier`、`roughReflections` 与 HDRP volume/importance/线性淡出，DebugUI 可查看 active slot/priority/volume/visibility/effective intensity 参数；Phase 4A 已补 HDRP `mode`/`realtimeMode`/`timeSlicing`/`cubeResolution` 与 render-step 调度，Phase 4B 已接 GPU 六面捕获/异步 readback 和六面 cubemap→equirect CPU 转换，Phase 4C 已按 face 重建 DrawList/light-data，Phase 4D 已复用主相机已绑定的 shadow index/cookie tile，并为仅 probe 可见的 cookie light 追加 cookie tile；Phase 4E 已为每个 capture face 建独立 shadow atlas 并用 capture light 重绘，因此 probe-only shadow 也不再依赖主相机；Phase 5A 增加 realtime octahedral probe atlas（active array 的 2/3 层；0/1 层保留 equirect fallback），Phase 5B 按 HDRP `GetReflectionAtlasCoordsCube` 补齐 oct map 的 texel/mip padding（方形 map 仍占 2:1 layer 左半，`u_probe_global.w` 改为 content width）；Phase 5C 用 `probe_convolve.cs.sc` 从六个捕获面直接做 GGX convolve，并把 padded oct mip 写入 active array 的 2/3 层（默认开启，`--no-probe-gpu-atlas` 回退 CPU），Phase 5D 为 GPU convolve 增加 capture face source mip chain（7 级上限、`probe_downsample.fs.sc`），sourceLod 从该链采样；Phase 5E 在 GPU atlas 且 probe 已有 active slot 时直接 GPU 捕获/卷积，不再分配 capture readback、不 blit/read、不做 CPU equirect prefilter；`--no-probe-gpu-atlas` 与 GPU prepare/convolve 失败 fallback 仍走 CPU readback/prefilter。Phase 6A 把 active probe 扩到 4 个并改用 6 层 array（4 层 equirect fallback + 2 层 oct atlas；每层 2 个 512x256 region，slot 1/3 写右半区），shader 按 4 个 probe 混合并读取每 slot 的 atlas layer/x offset；capture 使用 round-robin cursor，避免 EveryFrame probe 饥饿，CPU fallback 也按 region 打包。cookie atlas 本身与视角无关，仍复用全局 cookie tile。单面上限 256、全局选 4 个、完整 HDRP dynamic atlas allocator/per-pixel hierarchy/streaming、planar/atlas overlay debug view 未做；GPU direct 路径已省掉 capture readback/CPU equirect prefilter，`--no-probe-gpu-atlas`/失败 fallback 仍保留；GPU direct 只对已有 active slot 的 probe 捕获，非 active probe 等下次选中；`weight` 折入探针强度，不复刻 HDRP 的每探针归一化细节。
 - Hi-Z 可选且需要 `--hi-z`/`--hi-z-scene`；显式 occluder/occludee 组件未提供。
-- 拾取支持单点与框选，轮廓为 wireframe 高亮；逐 submesh 通过独立 mesh view/index range 与 wireframe range 生效；compute/CPU deformation 使用 deformed vertices，默认 vertex-LBS 仍按 bind pose；include/exclude 支持 RenderWorld slot 与 ECS entity index，框选同样适用。Inspector 只读，材质覆盖不克隆 base material、不自动生成 shader 变体。
+- 拾取支持单点与框选，轮廓为 wireframe 高亮；逐 submesh 通过独立 mesh view/index range 与 wireframe range 生效；alpha-clip 点选/框选使用 base map alpha + 有效 `_BaseColor.a`/`_AlphaCutoff`（含实例属性覆盖），但轮廓仍不做 alpha 裁剪，且未实现 `_AlphaRemapMin/Max`/tessellation/CullMode；compute/CPU deformation 使用 deformed vertices，默认 vertex-LBS 仍按 bind pose；include/exclude 支持 RenderWorld slot 与 ECS entity index，框选同样适用；EG 的 filter 只匹配精确 entity index，层级展开由调用方负责（本项目无通用 parent/child 组件）；空 entity include 在 picking 下不过滤，在 SelectionOutline 下全部拒绝；`--pick-instancing` 可合并静态/非 deformed ID draw，deformed 实例回退逐实例。Inspector 可编辑 Position/Filter/Rendering/材质属性，材质覆盖不克隆 base material、不自动生成 shader 变体；未注册/不可写属性有可见错误，清除覆盖保留 lightmap/SH。
 - D3D11 bgfx per-instance compute-deformed batching 不可用；全量 shader build 不在常规 C++ 构建中触发。
 - 详细决策与取舍见 `docs/14-risks-decisions.md`；第二年 T2 范围见 `docs/16-t2-backlog.md`。
 

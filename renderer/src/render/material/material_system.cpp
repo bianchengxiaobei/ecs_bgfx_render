@@ -5,7 +5,9 @@
 #include "shader/shader_key.h"
 
 #include <array>
+#include <bit>
 #include <cstdint>
+#include <unordered_set>
 
 namespace hbg::render {
 namespace {
@@ -46,8 +48,63 @@ gfx::VertexLayout meshVertexLayout() {
 
 namespace {
 
-uint64_t textureKey(int imageIndex, bool srgb) {
-    return (static_cast<uint64_t>(static_cast<uint32_t>(imageIndex)) << 1) | (srgb ? 1u : 0u);
+uint64_t sceneImageId(const RenderScene& scene, const std::size_t index) {
+    if (index >= scene.images.size()) {
+        return 0;
+    }
+    return index < scene.imageIds.size() ? scene.imageIds[index]
+                                         : static_cast<uint64_t>(index) + 1;
+}
+
+uint64_t textureCacheKey(const uint64_t imageId, const bool srgb, const bool normalMap) {
+    return (imageId << 2) | (srgb ? 1u : 0u) | (normalMap ? 2u : 0u);
+}
+
+uint64_t textureCacheImageId(const uint64_t key) {
+    return key >> 2;
+}
+
+uint64_t hashCombine(const uint64_t hash, const uint64_t value) {
+    return hash ^ (value + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2));
+}
+
+uint64_t floatBits(const float value) {
+    return std::bit_cast<std::uint32_t>(value);
+}
+
+uint64_t materialDependencyKey(const RenderScene& scene, const asset::Material& material) {
+    uint64_t hash = 0x243f6a8885a308d3ull;
+    const auto addTexture = [&](const asset::TextureRef& reference, const std::uint64_t role) {
+        const std::uint64_t imageId =
+            reference.valid() ? sceneImageId(scene, static_cast<std::size_t>(reference.imageIndex))
+                              : 0;
+        hash = hashCombine(hash, imageId);
+        hash = hashCombine(hash, role);
+        hash = hashCombine(hash, static_cast<std::uint64_t>(reference.uvSet));
+    };
+    addTexture(material.baseColorTexture, 0);
+    addTexture(material.metallicRoughnessTexture, 1);
+    addTexture(material.normalTexture, 2);
+    addTexture(material.occlusionTexture, 3);
+    addTexture(material.emissiveTexture, 4);
+    hash = hashCombine(hash, static_cast<std::uint64_t>(material.type));
+    hash = hashCombine(hash, static_cast<std::uint64_t>(material.alphaMode));
+    hash = hashCombine(hash, material.doubleSided ? 1u : 0u);
+    hash = hashCombine(hash, static_cast<std::uint64_t>(material.renderQueue));
+    hash = hashCombine(hash, floatBits(material.baseColorFactor.x));
+    hash = hashCombine(hash, floatBits(material.baseColorFactor.y));
+    hash = hashCombine(hash, floatBits(material.baseColorFactor.z));
+    hash = hashCombine(hash, floatBits(material.baseColorFactor.w));
+    hash = hashCombine(hash, floatBits(material.metallic));
+    hash = hashCombine(hash, floatBits(material.roughness));
+    hash = hashCombine(hash, floatBits(material.emissiveFactor.x));
+    hash = hashCombine(hash, floatBits(material.emissiveFactor.y));
+    hash = hashCombine(hash, floatBits(material.emissiveFactor.z));
+    hash = hashCombine(hash, floatBits(material.emissiveStrength));
+    hash = hashCombine(hash, floatBits(material.normalScale));
+    hash = hashCombine(hash, floatBits(material.occlusionStrength));
+    hash = hashCombine(hash, floatBits(material.alphaCutoff));
+    return hash;
 }
 
 } // namespace
@@ -133,10 +190,58 @@ bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& sc
         return false;
     }
 
+    if (!sync(resources, scene)) {
+        HBG_LOGE("material system: failed to append scene assets");
+        return false;
+    }
+
+    HBG_LOGI("material system: {} meshes, {} materials, {} decals, {} textures", m_meshes.size(),
+             m_materials.size(), m_decals.size(), m_textureCache.size());
+    return true;
+}
+
+bool MaterialSystem::sync(gfx::ResourceManager& resources, const RenderScene& scene) {
+    if (m_resources == nullptr || m_resources != &resources) {
+        HBG_LOGE("material system: sync requires the resource manager used at init");
+        return false;
+    }
+
+    const std::size_t oldMeshCount = m_meshes.size();
+    const std::size_t oldMaterialCount = m_materials.size();
+    const std::size_t oldDecalCount = m_decals.size();
+    const std::size_t oldImageCount = m_imageCount;
+    const auto idAt = [](const std::vector<std::uint64_t>& ids, const std::size_t index) {
+        return index < ids.size() ? ids[index] : static_cast<std::uint64_t>(index) + 1;
+    };
+
+    std::vector<std::uint64_t> newImageIds;
+    newImageIds.reserve(scene.images.size());
+    for (std::size_t index = 0; index < scene.images.size(); ++index) {
+        newImageIds.push_back(idAt(scene.imageIds, index));
+    }
+    const bool imagesChanged = newImageIds != m_imageIds;
+    const std::unordered_set<std::uint64_t> newImageSet(newImageIds.begin(), newImageIds.end());
+    for (const std::uint64_t oldId : m_imageIds) {
+        if (!newImageSet.contains(oldId)) {
+            releaseTexturesForImage(resources, oldId);
+        }
+    }
+    m_imageIds = newImageIds;
+
     const gfx::VertexLayout layout = meshVertexLayout();
-    m_meshes.reserve(scene.meshes.size());
-    for (const asset::Mesh& mesh : scene.meshes) {
-        GpuMesh gpuMesh;
+    const auto destroyMesh = [&resources](GpuMesh& mesh) {
+        if (mesh.wireframeIndexBuffer.valid()) {
+            resources.destroyBuffer(mesh.wireframeIndexBuffer);
+        }
+        if (mesh.indexBuffer.valid()) {
+            resources.destroyBuffer(mesh.indexBuffer);
+        }
+        if (mesh.vertexBuffer.valid()) {
+            resources.destroyBuffer(mesh.vertexBuffer);
+        }
+        mesh = {};
+    };
+    const auto createMesh = [&](const asset::Mesh& mesh, GpuMesh& gpuMesh) {
         if (!mesh.vertices.empty()) {
             gfx::BufferDesc vertexDesc;
             vertexDesc.type = gfx::BufferType::Vertex;
@@ -157,22 +262,78 @@ bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& sc
             indexDesc.name = mesh.name + ".ib";
             gpuMesh.indexBuffer = resources.createBuffer(indexDesc);
         }
-        if (!gpuMesh.vertexBuffer.valid() || !gpuMesh.indexBuffer.valid()) {
-            HBG_LOGE("material system: failed to create GPU buffers for mesh '{}'", mesh.name);
+        return gpuMesh.vertexBuffer.valid() && gpuMesh.indexBuffer.valid();
+    };
+
+    std::vector<std::uint64_t> newMeshIds;
+    newMeshIds.reserve(scene.meshes.size());
+    for (std::size_t index = 0; index < scene.meshes.size(); ++index) {
+        newMeshIds.push_back(idAt(scene.meshIds, index));
+    }
+    std::unordered_map<std::uint64_t, std::size_t> oldMeshById;
+    for (std::size_t index = 0; index < m_meshes.size(); ++index) {
+        oldMeshById.emplace(idAt(m_meshIds, index), index);
+    }
+    std::vector<GpuMesh> newMeshes(newMeshIds.size());
+    std::vector<std::uint8_t> oldMeshUsed(m_meshes.size(), 0);
+    std::vector<std::uint8_t> createdMeshes(newMeshIds.size(), 0);
+    std::size_t createdMeshCount = 0;
+    for (std::size_t index = 0; index < newMeshIds.size(); ++index) {
+        const auto old = oldMeshById.find(newMeshIds[index]);
+        if (old != oldMeshById.end() && oldMeshUsed[old->second] == 0) {
+            newMeshes[index] = m_meshes[old->second];
+            oldMeshUsed[old->second] = 1;
+            continue;
+        }
+
+        if (!createMesh(scene.meshes[index], newMeshes[index])) {
+            destroyMesh(newMeshes[index]);
+            for (std::size_t rollback = 0; rollback < index; ++rollback) {
+                if (createdMeshes[rollback] != 0) {
+                    destroyMesh(newMeshes[rollback]);
+                }
+            }
+            HBG_LOGE("material system: failed to create GPU buffers for mesh '{}'",
+                     scene.meshes[index].name);
             return false;
         }
-        m_meshes.push_back(gpuMesh);
+        createdMeshes[index] = 1;
+        ++createdMeshCount;
     }
+    for (std::size_t index = 0; index < m_meshes.size(); ++index) {
+        if (oldMeshUsed[index] == 0) {
+            destroyMesh(m_meshes[index]);
+            ++m_stats.meshReleases;
+        }
+    }
+    m_stats.meshUploads += createdMeshCount;
+    m_meshes = std::move(newMeshes);
+    m_meshIds = std::move(newMeshIds);
 
-    m_materials.reserve(scene.materials.size());
-    for (const asset::Material& material : scene.materials) {
+    std::vector<std::uint64_t> newMaterialIds;
+    newMaterialIds.reserve(scene.materials.size());
+    for (std::size_t index = 0; index < scene.materials.size(); ++index) {
+        newMaterialIds.push_back(idAt(scene.materialIds, index));
+    }
+    std::unordered_map<std::uint64_t, std::size_t> oldMaterialById;
+    for (std::size_t index = 0; index < m_materials.size(); ++index) {
+        oldMaterialById.emplace(idAt(m_materialIds, index), index);
+    }
+    std::vector<GpuMaterial> newMaterials(newMaterialIds.size());
+    std::vector<std::uint8_t> oldMaterialUsed(m_materials.size(), 0);
+    const auto buildMaterial = [&](const asset::Material& material) {
         GpuMaterial gpuMaterial;
-        gpuMaterial.baseColorTexture = textureForImage(resources, scene, material.baseColorTexture, true, false);
+        gpuMaterial.baseColorTexture =
+            textureForImage(resources, scene, material.baseColorTexture, true, false);
         gpuMaterial.metallicRoughnessTexture =
             textureForImage(resources, scene, material.metallicRoughnessTexture, false, false);
-        gpuMaterial.normalTexture = textureForImage(resources, scene, material.normalTexture, false, true);
-        gpuMaterial.occlusionTexture = textureForImage(resources, scene, material.occlusionTexture, false, false);
-        gpuMaterial.emissiveTexture = textureForImage(resources, scene, material.emissiveTexture, true, false);
+        gpuMaterial.normalTexture =
+            textureForImage(resources, scene, material.normalTexture, false, true);
+        gpuMaterial.occlusionTexture =
+            textureForImage(resources, scene, material.occlusionTexture, false, false);
+        gpuMaterial.emissiveTexture =
+            textureForImage(resources, scene, material.emissiveTexture, true, false);
+        gpuMaterial.dependencyKey = materialDependencyKey(scene, material);
 
         gpuMaterial.uniforms.baseColorFactor = material.baseColorFactor;
         gpuMaterial.uniforms.metallicRoughness =
@@ -199,31 +360,71 @@ bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& sc
             variant |= shader::MaterialVariantTransparent;
         }
         gpuMaterial.variantKey = variant;
-
-        m_materials.push_back(gpuMaterial);
-    }
-
-    const auto textureForDecal = [&](int imageIndex, bool srgb, bool normalMap) {
-        if (imageIndex < 0) {
-            return gfx::TextureHandle{};
-        }
-        asset::TextureRef ref;
-        ref.imageIndex = imageIndex;
-        return textureForImage(resources, scene, ref, srgb, normalMap);
+        return gpuMaterial;
     };
+    for (std::size_t index = 0; index < newMaterialIds.size(); ++index) {
+        const asset::Material& material = scene.materials[index];
+        const std::uint64_t dependencyKey = materialDependencyKey(scene, material);
+        const auto old = oldMaterialById.find(newMaterialIds[index]);
+        if (old != oldMaterialById.end() && oldMaterialUsed[old->second] == 0 &&
+            m_materials[old->second].dependencyKey == dependencyKey) {
+            newMaterials[index] = m_materials[old->second];
+            oldMaterialUsed[old->second] = 1;
+            continue;
+        }
+        newMaterials[index] = buildMaterial(material);
+        ++m_stats.materialUploads;
+    }
+    for (std::size_t index = 0; index < m_materials.size(); ++index) {
+        if (oldMaterialUsed[index] == 0) {
+            ++m_stats.materialReleases;
+        }
+    }
+    m_materials = std::move(newMaterials);
+    m_materialIds = std::move(newMaterialIds);
 
-    m_decals.reserve(scene.decals.size());
-    for (const render::Decal& decal : scene.decals) {
-        GpuDecalTextures textures;
-        textures.albedo = textureForDecal(decal.albedoImage, true, false);
-        textures.normal = textureForDecal(decal.normalImage, false, true);
-        textures.mask = textureForDecal(decal.maskImage, false, false);
-        m_decals.push_back(textures);
+    if (imagesChanged || m_decals.size() != scene.decals.size()) {
+        const auto textureForDecal = [&](int imageIndex, bool srgb, bool normalMap) {
+            if (imageIndex < 0) {
+                return gfx::TextureHandle{};
+            }
+            asset::TextureRef ref;
+            ref.imageIndex = imageIndex;
+            return textureForImage(resources, scene, ref, srgb, normalMap);
+        };
+        m_decals.clear();
+        m_decals.reserve(scene.decals.size());
+        for (const render::Decal& decal : scene.decals) {
+            GpuDecalTextures textures;
+            textures.albedo = textureForDecal(decal.albedoImage, true, false);
+            textures.normal = textureForDecal(decal.normalImage, false, true);
+            textures.mask = textureForDecal(decal.maskImage, false, false);
+            m_decals.push_back(textures);
+        }
     }
 
-    HBG_LOGI("material system: {} meshes, {} materials, {} decals, {} textures", m_meshes.size(),
-             m_materials.size(), m_decals.size(), m_textureCache.size());
+    m_imageCount = scene.images.size();
+    if (m_meshes.size() != oldMeshCount || m_materials.size() != oldMaterialCount ||
+        m_decals.size() != oldDecalCount || m_imageCount != oldImageCount) {
+        HBG_LOGI("material system: synced assets (meshes={}, materials={}, images={}, decals={})",
+                 m_meshes.size(), m_materials.size(), m_imageCount, m_decals.size());
+    }
     return true;
+}
+
+void MaterialSystem::releaseTexturesForImage(gfx::ResourceManager& resources,
+                                             const std::uint64_t imageId) {
+    for (auto it = m_textureCache.begin(); it != m_textureCache.end();) {
+        if (textureCacheImageId(it->first) != imageId) {
+            ++it;
+            continue;
+        }
+        if (it->second.valid()) {
+            resources.destroyTexture(it->second);
+            ++m_stats.textureReleases;
+        }
+        it = m_textureCache.erase(it);
+    }
 }
 
 bool MaterialSystem::ensureWireframeBuffers(gfx::ResourceManager& resources, const RenderScene& scene) {
@@ -267,7 +468,13 @@ gfx::TextureHandle MaterialSystem::textureForImage(gfx::ResourceManager& resourc
         return normalMap ? m_normalFlat : (srgb ? m_whiteSrgb : m_whiteLinear);
     }
 
-    const uint64_t key = textureKey(ref.imageIndex, srgb) ^ (normalMap ? 0x8000000000000000ULL : 0);
+    const std::uint64_t imageId =
+        sceneImageId(scene, static_cast<std::size_t>(ref.imageIndex));
+    if (imageId == 0) {
+        return normalMap ? m_normalFlat : (srgb ? m_whiteSrgb : m_whiteLinear);
+    }
+
+    const uint64_t key = textureCacheKey(imageId, srgb, normalMap);
     const auto cached = m_textureCache.find(key);
     if (cached != m_textureCache.end()) {
         return cached->second;
@@ -281,6 +488,7 @@ gfx::TextureHandle MaterialSystem::textureForImage(gfx::ResourceManager& resourc
         return normalMap ? m_normalFlat : (srgb ? m_whiteSrgb : m_whiteLinear);
     }
     m_textureCache.emplace(key, texture);
+    ++m_stats.textureUploads;
     return texture;
 }
 
@@ -318,9 +526,12 @@ void MaterialSystem::shutdown(gfx::ResourceManager& resources) {
         }
     }
     m_meshes.clear();
+    m_meshIds.clear();
 
     m_samplers.shutdown(resources);
     m_materials.clear();
+    m_materialIds.clear();
+    m_imageIds.clear();
     m_decals.clear();
     m_resources = nullptr;
 }

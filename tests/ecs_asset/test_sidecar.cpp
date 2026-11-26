@@ -44,8 +44,10 @@ TEST_CASE("loadEcsSidecar parses instance groups and LOD groups") {
             }],
             "lodGroups": [{
                 "name": "rock_lod",
+                "size": 2.0,
+                "referencePoint": [1.0, 2.0, 3.0],
                 "levels": [
-                    { "mesh": "rock0", "screenRelativeHeight": 0.5 },
+                    { "mesh": "rock0", "material": "rock_mat", "screenRelativeHeight": 0.5 },
                     { "mesh": "rock1", "screenRelativeHeight": 0.2 }
                 ]
             }]
@@ -76,10 +78,89 @@ TEST_CASE("loadEcsSidecar parses instance groups and LOD groups") {
 
     const LODGroup& lod = sidecar.lodGroups[0];
     CHECK(lod.name == "rock_lod");
+    CHECK(lod.size == doctest::Approx(2.0f));
+    CHECK(lod.referencePoint.x == doctest::Approx(1.0f));
+    CHECK(lod.referencePoint.y == doctest::Approx(2.0f));
+    CHECK(lod.referencePoint.z == doctest::Approx(3.0f));
     REQUIRE(lod.levels.size() == 2);
     CHECK(lod.levels[0].mesh == "rock0");
+    CHECK(lod.levels[0].material == "rock_mat");
     CHECK(lod.levels[0].screenRelativeHeight == doctest::Approx(0.5f));
     CHECK(lod.levels[1].mesh == "rock1");
+    CHECK(lod.levels[1].material.empty());
+}
+
+
+TEST_CASE("loadEcsSidecar rejects invalid LOD group references") {
+    EcsSidecar sidecar;
+    std::string error;
+    const std::filesystem::path path = writeSidecar(R"({
+        "ecs": {
+            "lodGroups": [
+                { "name": "rock_lod", "levels": [
+                    { "mesh": "rock0", "screenRelativeHeight": 0.5 }
+                ] },
+                { "name": "rock_lod", "levels": [
+                    { "mesh": "rock1", "screenRelativeHeight": 0.25 }
+                ] }
+            ]
+        }
+    })");
+    CHECK_FALSE(loadEcsSidecar(path, sidecar, &error));
+    CHECK(error.find("duplicate lod group") != std::string::npos);
+
+    writeSidecar(R"({
+        "ecs": {
+            "lodGroups": [{
+                "name": "rock_lod",
+                "levels": [
+                    { "mesh": "rock0", "screenRelativeHeight": 0.5 },
+                    { "mesh": "rock1", "screenRelativeHeight": 0.2 }
+                ]
+            }],
+            "instanceGroups": [{
+                "name": "rocks",
+                "mesh": "rock0",
+                "material": "rock_mat",
+                "count": 1,
+                "transforms": "rocks.ecsinst",
+                "lodGroup": "missing"
+            }]
+        }
+    })");
+    CHECK_FALSE(loadEcsSidecar(path, sidecar, &error));
+    CHECK(error.find("unknown LOD group") != std::string::npos);
+}
+
+TEST_CASE("loadEcsSidecar parses chunk asset packs and rejects duplicate names") {
+    const std::filesystem::path path = writeSidecar(R"({
+        "ecs": {
+            "assetPacks": [
+                { "name": "rocks", "gltf": "rocks.gltf" },
+                { "name": "props", "gltf": "props.gltf" }
+            ]
+        }
+    })");
+
+    EcsSidecar sidecar;
+    std::string error;
+    REQUIRE(loadEcsSidecar(path, sidecar, &error));
+    CHECK(error.empty());
+    REQUIRE(sidecar.assetPacks.size() == 2);
+    CHECK(sidecar.assetPacks[0].name == "rocks");
+    CHECK(sidecar.assetPacks[0].gltf.filename() == "rocks.gltf");
+    CHECK(sidecar.assetPacks[1].name == "props");
+
+    writeSidecar(R"({
+        "ecs": {
+            "assetPacks": [
+                { "name": "rocks", "gltf": "a.gltf" },
+                { "name": "rocks", "gltf": "b.gltf" }
+            ]
+        }
+    })");
+    CHECK_FALSE(loadEcsSidecar(path, sidecar, &error));
+    CHECK(error.find("duplicate") != std::string::npos);
 }
 
 TEST_CASE("loadEcsSidecar parses lightmap sources and per-group assignments") {
@@ -231,6 +312,99 @@ TEST_CASE("loadEcsSidecar parses probes and custom/blend usage") {
     const InstanceGroup& blend = sidecar.instanceGroups[1];
     CHECK(blend.probeUsage == hbg::ecs_lighting::ProbeUsage::Blend);
     CHECK_FALSE(blend.hasCustomSH);
+}
+
+TEST_CASE("loadEcsSidecar parses light probe proxy volumes") {
+    const std::filesystem::path path = writeSidecar(R"({
+        "ecs": {
+            "probeVolumes": [{
+                "name": "room",
+                "min": [-2, 0, -2],
+                "max": [2, 4, 2],
+                "resolution": [2, 1, 2],
+                "sh": [
+                    [[0, 0, 0, 0.2], [0, 0, 0, 0.3], [0, 0, 0, 0.4], [0, 0, 0, 0],
+                     [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]],
+                    [[0, 0, 0, 0.5], [0, 0, 0, 0.6], [0, 0, 0, 0.7], [0, 0, 0, 0],
+                     [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]],
+                    [[0, 0, 0, 0.8], [0, 0, 0, 0.9], [0, 0, 0, 1.0], [0, 0, 0, 0],
+                     [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]],
+                    [[0, 0, 0, 1.1], [0, 0, 0, 1.2], [0, 0, 0, 1.3], [0, 0, 0, 0],
+                     [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]
+                ]
+            }],
+            "instanceGroups": [{
+                "name": "rocks",
+                "mesh": "rock",
+                "material": "rock_mat",
+                "count": 1,
+                "transforms": "rocks.ecsinst",
+                "probe": { "mode": "proxyVolume", "volume": "room" }
+            }]
+        }
+    })");
+
+    EcsSidecar sidecar;
+    std::string error;
+    REQUIRE(loadEcsSidecar(path, sidecar, &error));
+    CHECK(error.empty());
+    REQUIRE(sidecar.probeVolumes.size() == 1);
+    CHECK(sidecar.probeVolumes[0].name == "room");
+    CHECK(sidecar.probeVolumes[0].resolution[0] == 2);
+    CHECK(sidecar.probeVolumes[0].resolution[1] == 1);
+    CHECK(sidecar.probeVolumes[0].resolution[2] == 2);
+    REQUIRE(sidecar.probeVolumes[0].sh.size() == 4);
+    CHECK(sidecar.probeVolumes[0].sh[3].sh[0].w == doctest::Approx(1.1f));
+    REQUIRE(sidecar.instanceGroups.size() == 1);
+    CHECK(sidecar.instanceGroups[0].probeUsage ==
+          hbg::ecs_lighting::ProbeUsage::ProxyVolume);
+    CHECK(sidecar.instanceGroups[0].probeVolume == "room");
+}
+
+TEST_CASE("loadEcsSidecar rejects invalid light probe proxy volumes") {
+    const auto load = [](const std::string& contents, EcsSidecar& sidecar,
+                         std::string& error) {
+        return loadEcsSidecar(writeSidecar(contents), sidecar, &error);
+    };
+
+    EcsSidecar sidecar;
+    std::string error;
+    CHECK_FALSE(load(R"({
+        "ecs": {
+            "probeVolumes": [
+                {"name": "room", "min": [0, 0, 0], "max": [1, 1, 1], "resolution": [1, 1, 1],
+                 "sh": [[[0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]]},
+                {"name": "room", "min": [0, 0, 0], "max": [1, 1, 1], "resolution": [1, 1, 1],
+                 "sh": [[[0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]]}
+            ]
+        }
+    })", sidecar, error));
+    CHECK(error.find("duplicate") != std::string::npos);
+
+    sidecar = {};
+    error.clear();
+    CHECK_FALSE(load(R"({
+        "ecs": {
+            "probeVolumes": [{"name": "room", "min": [0, 0, 0], "max": [1, 1, 1],
+                "resolution": [2, 2, 2],
+                "sh": [[[0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]]}]
+        }
+    })", sidecar, error));
+    CHECK(error.find("requires 8 SH entries") != std::string::npos);
+
+    sidecar = {};
+    error.clear();
+    CHECK_FALSE(load(R"({
+        "ecs": {
+            "probeVolumes": [{"name": "room", "min": [0, 0, 0], "max": [1, 1, 1],
+                "resolution": [1, 1, 1],
+                "sh": [[[0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]]}],
+            "instanceGroups": [{"name": "rocks", "mesh": "rock", "material": "rock_mat",
+                "count": 1, "transforms": "rocks.ecsinst",
+                "probe": {"mode": "proxyVolume", "volume": "missing"}}]
+        }
+    })", sidecar, error));
+    CHECK(error.find("unknown probe volume") != std::string::npos);
 }
 
 TEST_CASE("loadEcsSidecar rejects custom probes without SH") {

@@ -876,7 +876,7 @@ TEST_CASE("EcsBatchDrawSource resolves each entity's selected submesh range") {
     (void)material;
 }
 
-TEST_CASE("EcsBatchDrawSource exposes pickable entity slots and skips disabled entities") {
+TEST_CASE("EcsBatchDrawSource exposes pickable entity slots and applies EG empty include semantics") {
     ecs::World world;
     const entt::entity first = makeRenderable(world.registry(), 1.0f);
     const entt::entity second = makeRenderable(world.registry(), 2.0f, 3.0f);
@@ -919,9 +919,13 @@ TEST_CASE("EcsBatchDrawSource exposes pickable entity slots and skips disabled e
     for (const render::EcsPickInstance& instance : instances) {
         CHECK(instance.id() == instance.slot + 1);
         CHECK(instance.meshIndex == 0);
+        CHECK(instance.materialIndex == 0);
         CHECK(instance.indexCount == 3);
         CHECK(instance.deformedVertexOffset == UINT32_MAX);
         CHECK(instance.deformedVertexCount == 0);
+        CHECK_FALSE(instance.alphaClip);
+        CHECK(instance.baseColorFactor.w == doctest::Approx(1.0f));
+        CHECK(instance.alphaCutoff == doctest::Approx(0.5f));
         if (renderWorld.entity(instance.slot) == first) {
             sawFirst = true;
             firstSlot = instance.slot;
@@ -997,7 +1001,9 @@ TEST_CASE("EcsBatchDrawSource exposes pickable entity slots and skips disabled e
     const std::array<std::uint32_t, 0> emptyEntityInclude{};
     source.setPickIncludeEntities(emptyEntityInclude);
     source.collectPickInstances(instances);
-    CHECK(instances.empty());
+    CHECK(instances.size() == 2);
+    CHECK_FALSE(source.fillPickInstance(firstSlot, selected));
+    CHECK_FALSE(source.fillPickInstance(secondSlot, selected));
 
     source.clearPickFilters();
     const std::array<std::uint32_t, 1> excludeSecondEntity{secondEntity};
@@ -1030,4 +1036,59 @@ TEST_CASE("EcsBatchDrawSource exposes pickable entity slots and skips disabled e
     CHECK_FALSE(source.pickFilterEnabled());
     source.collectPickInstances(instances);
     CHECK(instances.size() == 2);
+}
+
+TEST_CASE("EcsBatchDrawSource resolves effective alpha clip pick properties") {
+    ecs::World world;
+    const entt::entity entity = makeRenderable(world.registry(), 0.0f);
+    world.registry().emplace<ecs::HDRPMaterialPropertyBaseColor>(entity).value =
+        Vec4(1.0f, 1.0f, 1.0f, 0.25f);
+    world.registry().emplace<ecs::HDRPMaterialPropertyAlphaCutoff>(entity).value = 0.75f;
+
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    InstanceStoreConfig config = storeConfig();
+    config.allocatorBytes = 4096;
+    config.maxBufferBytes = 4096;
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makePropertyLayout(), config));
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t emptyArchetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, emptyArchetype, 2);
+    MaterialPropertyRegistry properties;
+    builder.setMaterialPropertySource(world.registry(), properties, archetypes);
+    std::string error;
+    INFO(error);
+    REQUIRE(builder.rebuild(renderWorld, &error));
+
+    ecs_asset::AssetRegistry assets;
+    const ecs_asset::MeshHandle mesh = assets.addMesh("cube", makeCube());
+    asset::Material alphaMaterial;
+    alphaMaterial.alphaMode = asset::AlphaMode::Mask;
+    alphaMaterial.alphaCutoff = 0.5f;
+    alphaMaterial.baseColorFactor = Vec4(1.0f, 1.0f, 1.0f, 0.8f);
+    const ecs_asset::MaterialHandle material =
+        assets.addMaterial("default", alphaMaterial);
+    ecs_asset::EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets));
+    REQUIRE(bridge.sync(assets, renderWorld, &error));
+
+    render::RenderScene scene;
+    scene.meshes.push_back(assets.mesh(mesh));
+    scene.materials.push_back(assets.material(material));
+
+    EcsBatchDrawSource source(table, store, renderWorld, bridge, scene, &builder, &assets);
+    source.rebuild();
+    const std::uint32_t slot = renderWorld.find(entity);
+    REQUIRE(slot != RenderWorld::kInvalidSlot);
+
+    render::EcsPickInstance pick;
+    REQUIRE(source.fillPickInstance(slot, pick));
+    CHECK(pick.materialIndex == 0);
+    CHECK(pick.alphaClip);
+    CHECK(pick.baseColorFactor.w == doctest::Approx(0.25f));
+    CHECK(pick.alphaCutoff == doctest::Approx(0.75f));
 }

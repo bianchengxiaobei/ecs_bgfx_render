@@ -9,6 +9,7 @@ using namespace hbg::render;
 TEST_CASE("debug display settings default to lit rendering") {
     const DebugDisplaySettings settings;
     CHECK(settings.shadows);
+    CHECK(settings.reflectionProbes);
     CHECK_FALSE(settings.wireframe);
     CHECK(settings.gpuLightList);
     CHECK_FALSE(settings.hiZOcclusion);

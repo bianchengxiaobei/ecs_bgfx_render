@@ -3,6 +3,7 @@
 #include "render/culling/draw_source.h"
 #include "render/material/render_queue.h"
 #include "render/material/shader_pass.h"
+#include "render/scene/reflection_probe.h"
 #include "render/scene/render_scene.h"
 
 #include <doctest/doctest.h>
@@ -408,6 +409,43 @@ TEST_CASE("draw list culls objects outside the camera frustum") {
     list.build(scene, viewState, desc);
     CHECK(list.size() == 2);
     CHECK(list.culledCount() == 0);
+}
+
+TEST_CASE("reflection probe capture culls the scene per cubemap face") {
+    RenderScene scene;
+    const uint32_t material = addMaterial(scene, asset::MaterialType::Lit, asset::AlphaMode::Opaque, 2000);
+    const uint32_t mesh = addMesh(scene, material);
+    addObject(scene, mesh, Vec3(2.0f, 0.0f, 0.0f));
+    addObject(scene, mesh, Vec3(-2.0f, 0.0f, 0.0f));
+
+    Camera camera;
+    camera.world = inverse(reflectionProbeFaceView(Vec3(0.0f, 0.0f, 0.0f), 0));
+    camera.yfov = 1.57079632679f;
+    camera.aspect = 1.0f;
+    camera.nearClip = 0.1f;
+    camera.farClip = 100.0f;
+
+    ViewState viewState;
+    viewState.update(camera, 128, 128, 1.0f, false, false);
+    DrawListDesc desc;
+    desc.passTags = kForwardPassMask;
+    desc.queueRange = kRenderQueueRangeAllOpaque;
+    desc.frustumCull = true;
+
+    DrawList positiveX;
+    positiveX.build(scene, viewState, desc);
+    REQUIRE(positiveX.size() == 1);
+    CHECK(positiveX.items()[0].objectIndex == 0);
+    CHECK(positiveX.culledCount() == 1);
+
+    camera.world = inverse(reflectionProbeFaceView(Vec3(0.0f, 0.0f, 0.0f), 1));
+    viewState = ViewState{};
+    viewState.update(camera, 128, 128, 1.0f, false, false);
+    DrawList negativeX;
+    negativeX.build(scene, viewState, desc);
+    REQUIRE(negativeX.size() == 1);
+    CHECK(negativeX.items()[0].objectIndex == 1);
+    CHECK(negativeX.culledCount() == 1);
 }
 
 TEST_CASE("draw list rebuilds batches after per-request culling") {

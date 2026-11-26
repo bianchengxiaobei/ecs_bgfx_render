@@ -99,11 +99,17 @@ private:
         std::uint32_t owner = UINT32_MAX;
     };
 
+    enum class PickFilterMode {
+        Picking,
+        SelectionOutline,
+    };
+
     bool ensureCompactedStore() const;
     bool ensureCompactionIndexBuffer(std::uint32_t count) const;
     void releaseCompactionIndexBuffers() const;
-    bool buildPickInstance(std::uint32_t slot, render::EcsPickInstance& out) const;
-    bool passesPickFilter(std::uint32_t slot) const noexcept;
+    bool buildPickInstance(std::uint32_t slot, render::EcsPickInstance& out,
+                           PickFilterMode mode = PickFilterMode::Picking) const;
+    bool passesPickFilter(std::uint32_t slot, PickFilterMode mode) const noexcept;
     std::unordered_set<std::uint32_t> m_pickIncludeSlots;
     std::unordered_set<std::uint32_t> m_pickExcludeSlots;
     std::unordered_set<std::uint32_t> m_pickIncludeEntities;

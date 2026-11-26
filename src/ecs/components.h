@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include <entt/entt.hpp>
 
@@ -149,9 +150,16 @@ struct BuiltinMaterialPropertyUnity_SHCoefficients {
     SHCoefficients value{};
 };
 
+struct MaterialOverridePropertyRecord {
+    std::vector<std::uint32_t> propertyTypeIds;
+};
+
 struct CustomProbeTag {};
 struct BlendProbeTag {};
 struct AmbientProbeTag {};
+struct ProxyVolumeProbeTag {
+    std::uint32_t volumeIndex = 0;
+};
 
 struct DeformedEntity {
     entt::entity value = entt::null;

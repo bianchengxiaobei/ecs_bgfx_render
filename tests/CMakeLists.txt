@@ -1,13 +1,15 @@
-﻿add_executable(ecs_graphics_tests
+add_executable(ecs_graphics_tests
     test_main.cpp
     ecs/test_world.cpp
     ecs/test_components.cpp
+    ecs/test_editor_actions.cpp
     ecs/test_systems.cpp
     ecs_asset/test_asset_registry.cpp
     ecs_asset/test_instance_blob.cpp
     ecs_asset/test_ecs_render_scene.cpp
     ecs_asset/test_gltf_import.cpp
     ecs_asset/test_material_override.cpp
+    ecs_asset/test_priority_task_pool.cpp
     ecs_asset/test_scene_importer.cpp
     ecs_asset/test_scene_streaming.cpp
     ecs_asset/test_sidecar.cpp

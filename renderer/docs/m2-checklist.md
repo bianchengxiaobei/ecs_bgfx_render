@@ -473,23 +473,38 @@ Presentation / Tonemap / Debug
 ### 实现
 
 - 新增 `config/uniforms/probe.idl`：两个激活 probe 的 `worldToProbe`、box extents/blendDistance、enabled/intensity/maxMip，以及 `probeGlobal`；`ProbeUniforms` 为 208 B / 7 descriptors。
-- 新增 `ReflectionProbe`（`src/render/scene/reflection_probe.*`）：局部盒变换、Euler rotation、box 内权重/包含测试、CPU 最近 2 个选择；局部轴约定与 HDRP probe influence/proxy 一致。
-- sidecar `.hdrp.json` 新增 `probes` 数组：`texture`、`position`、`rotation`、`boxExtents`（半 extents）、`blendDistance`、`intensity`、`enabled`；纹理路径相对 sidecar，纹理仍追加到 `RenderScene::images`。
-- 新增 `ProbeManager`：从 sidecar 最多加载 4 个静态 equirect probe，复用 `EnvironmentProcessor` 生成 GGX mip（纹理按 rotation=0 生成，rotation 在 shader 的 `worldToProbe` 中应用），上传为独立 RGBA32F mip 链。
-- CPU 每帧按相机位置选择影响盒内的最近 2 个 probe；超过 4 个时告警并确定性使用 sidecar 前 4 个；无探针/相机在全部盒外时 active=0。
+- 新增 `ReflectionProbe`（`src/render/scene/reflection_probe.*`）：局部盒变换、Euler rotation、box 内权重/包含测试、CPU 最多 4 个选择；局部轴约定与 HDRP probe influence/proxy 一致。
+- sidecar `.hdrp.json` 新增 `probes` 数组：`texture`、`position`、`rotation`、`boxExtents`（半 extents）、`blendDistance`、`intensity`、`multiplier`、`weight`、`fadeDistance`、`importance`、`roughReflections`、`enabled`、`mode`、`realtimeMode`、`timeSlicing`、`cubeResolution`；纹理路径相对 sidecar，纹理仍追加到 `RenderScene::images`。
+- 新增 `ProbeManager`：从 sidecar 最多加载 8 个 probe，复用 `EnvironmentProcessor` 生成 GGX mip（纹理按 rotation=0 生成，rotation 在 shader 的 `worldToProbe` 中应用），上传为独立 RGBA32F mip 链；realtime 无 texture 时使用 placeholder layer。
+- CPU 每帧在影响盒内按 HDRP `volume + inverted importance` 优先级选择最多 4 个 probe，优先级相同则按相机距离/声明序；选择前用 HDRP `ComputeWeightedLinearFadeDistance` 剔除 `weight=0`/超出 `fadeDistance` 的 probe；超过 8 个时告警并确定性使用 sidecar 前 8 个；无探针/相机在全部盒外时 active=0。
 - `shaders/lighting/environment.sc` 增加 box projection：世界位置/反射方向变换到 probe 局部空间，与半 extents 求 ray-AABB 出口交点，用局部交点方向采样 probe equirect；按 box 面距离 / `blendDistance` 计算影响权重。
 - probe 纹理 stage 14/15；最多两个 probe 按权重归一化混合，剩余权重回退 stage 10 sky IBL；probe 的 maxMip/intensity 独立上传。天空反射关闭时仍可使用 probe，probe 关闭/无 probe 时逐像素回到 M1 sky IBL。
 - `FrameSettings::ReflectionProbe` + `--reflection-probes`/`--no-reflection-probes` 门控；forward 与 deferred 共用 `hbgEvaluateAmbient` 的 probe 路径。
 - 修正 forward instanced 路径缺失 environment/probe/cluster uniform 与 probe 纹理绑定，避免同材质多实例金属物体丢失 IBL/probe。
-- Debug view `ReflectionProbe` 仍未实现；登记为 [m12-checklist.md](m12-checklist.md) B07。Probe 状态由 `deferred diagnostics` 日志记录。
+- Debug view `ReflectionProbe` 的 CPU 参数面板已在 A04 Phase 3 实现（无 atlas overlay）；atlas overlay 仍登记为 [m12-checklist.md](m12-checklist.md) B07。Probe 状态由 `deferred diagnostics` 日志记录。
 
 ### 验收
 
 - [x] 2 个探针的 box projection/方向旋转正确；探针边界按 `blendDistance` 平滑淡出，无硬接缝。
 - [x] 探针外/无探针时回退 sky IBL；`--no-reflection-probes` 与无 sidecar probes 的场景逐像素完全一致，天空反射仍可用。
 - [x] Forward 与 deferred 的探针反射一致：`m28_single_view` on 图 **56.52 dB**，off 图 **48.21 dB**（D3D11，Uffizi sky）。
-- [x] 最多 4 个静态探针；5 个时日志 `5 declared, only the first 4 ...` 且只加载前 4 个；shader 固定 2 个 active slot，无 sampler 越界。
+- [x] 最多加载 8 个 probe（baked/custom equirect 与 realtime placeholder）；超过时日志 `N declared, only the first 8 ...`；Phase 6A 起 shader 支持 4 个 active slot，无 sampler 越界。
 - [x] D3D11/Vulkan 一致；sidecar/选择逻辑/rotation/权重/上限有 CPU 单测。
+- [x] 2026-11-25 A04 Phase 1：`importance` 解析/夹取、HDRP volume/importance 优先级与等优先级距离回退有单测；`hbg_tests` **241/29430**。
+- [x] 2026-11-25 A04 Phase 2：`weight`/`fadeDistance`/`multiplier`/`roughReflections` 解析与夹取、HDRP 线性距离淡出/选择剔除/有效 intensity 有单测；默认参数对既有基线 0 diff，`hbg_tests` **241/29430**。
+- [x] 2026-11-25 A04 Phase 3：DebugUI 增加 “Reflection probes” 开关与探针参数列表（slot/importance/priority/volume/visibility/influence/effective intensity/maxMip/array）；`ProbeManager::debugInfo`/`FrameDiagnostics::probes` 有纯 CPU 单测；`hbg_tests` **244/29448**。
+- [x] 2026-11-25 A04 Phase 4A：sidecar `mode`/`realtimeMode`/`timeSlicing`/`cubeResolution`、HDRP pending/remaining/time-slicing 调度、realtime placeholder array、六面 cubemap→equirect CPU 转换与 `ProbeManager::updateRealtimeProbe` 已接；GPU 六面捕获/readback 未接，默认 baked 路径 0 diff；`hbg_tests` **252/29523**。
+- [x] 2026-11-25 A04 Phase 4B：GPU 六面捕获/readback 已接（6× RGBA32F RT + D24S8 depth，HDRP 面顺序，异步 blit/read，time slicing 每帧一面，非 slicing 一帧六面，捕获分辨率上限 256）；D3D11/Vulkan 手动 12–14 帧捕获验证通过（天空上/下面对应正确），无 sky 时回退 ambient；默认 baked 路径与截图 hash 不变；`hbg_tests` **253/29553**，D3D11 全量 **65 PASS / 28 SKIP / 0 FAIL**。限制：复用主相机 DrawList，无 per-face culling/light selection；cubemap atlas/GPU convolve/planar/APV 仍未接。
+- [x] 2026-11-25 A04 Phase 4C：每个 capture face 用 face `ViewState` 从完整 `EcsDrawSource`/`RenderScene` 重建 opaque/transparent DrawList；`renderForwardPass` 支持 list override；每个 face 用 face position/forward/far + face frustum 重选 local lights（range AABB 剔除）、上传 face light-data，并关闭 tile/cluster light list，结束后恢复。DebugUI 增加 face culling opaque/transparent/lights 计数。默认 baked 路径 0 diff；`hbg_tests` **256/29570**，D3D11 全量 **65 PASS / 28 SKIP / 0 FAIL**（`build/ci/a04_phase4c_d3d11_report.txt`）。仍复用主相机 shadow/cookie；spot/area light 以 range sphere 保守近似 HDRP per-face culling。
+- [x] 2026-11-25 A04 Phase 4D：capture `LightBuilder` 在 face 重选 light 后，通过 `copyShadowAndCookieBindingsFrom` 按 `Light*` 复用主相机已绑定的 shadow request index 与 cookie tile/scaleOffset；主 shadow manager 无有效 request 时清空 shadow index。主相机未选中的 probe-only cookie light 追加 cookie atlas tile 并上传；DebugUI 增加 shadowed/cookie 计数。手动 area shadow probe `shadowed=1`（D3D11）、point cookie probe `cookies=1`（D3D11/Vulkan）；默认 baked 路径 0 diff；`hbg_tests` **258/29587**，D3D11 全量 **65 PASS / 28 SKIP / 0 FAIL**（`build/ci/a04_phase4d_d3d11_report.txt`）。该阶段完整 per-face shadow/cookie 重绘仍未接（Phase 4E 已补 shadow atlas）。
+- [x] 2026-11-25 A04 Phase 4E：realtime capture 增加独立 `ShadowManager` 和 directional/punctual/area atlas framebuffer；每个 face 用 capture `LightBuilder`/face camera 重建 shadow requests，并在颜色 pass 前渲染 atlas；capture forward 绑定该 manager 的 shadow texture/context。主相机 `requests=0` 时 probe-only shadow 仍可生成（手动 point probe：capture `shadowRequests=6`、`shadowed=1`，D3D11/Vulkan）；失败回退 Phase 4D binding。cookie atlas 与视角无关，仍复用全局 tile。DebugUI 增加 `shadowReq`；默认 baked 路径 0 diff；`hbg_tests` **259/29597**，D3D11 全量 **65 PASS / 28 SKIP / 0 FAIL**（`build/ci/a04_phase4e_d3d11_report.txt`）。额外 shadow atlas 约 52MB，capture 仍走 CPU shadow draw list。
+- [x] 2026-11-26 A04 Phase 5A：realtime probe 增加 octahedral atlas，active array 扩为 4 层；layer 0/1 保留 equirect fallback，layer 2/3 存两个 active slot 的 realtime oct map。`EnvironmentProcessor::buildOctahedralAtlas` 从已有 GGX mip 生成方形 map，放在 2:1 layer 左半；`u_probe_global.w` 控制 x 缩放，`u_probe_params*.w=-1` 标记 atlas。DebugUI 增加 layers/atlas_slots；手动 probe-only D3D11 日志确认 `active probe array 512x256 (7 mips, 4 layers)` 与 slot 使用 oct atlas；默认 baked 0 diff；`hbg_tests` **261/35073**，D3D11 全量 **65 PASS / 28 SKIP / 0 FAIL**（`build/ci/a04_phase5a_d3d11_report.txt`）。限制：横向半分辨率、无 HDRP texel/mip padding、CPU 生成、无 GPU convolve、只 2 active slot。
+- [x] 2026-11-26 A04 Phase 5B：octahedral atlas 按 HDRP `Common.hlsl:1715` 的 `RepeatOctahedralUV` 生成镜像 border；`lastValidCubeMip=3`、16 texel base padding（slot 小按 `slot/8` 夹取），mip3 后 padding 每级翻倍。`u_probe_global.w` 改存 padded content width，shader 按 `LightLoopDef.hlsl:67-76` 采样。默认 baked 0 diff；D3D11/Vulkan probe-only 日志确认 `atlas padding 16/3 texels`；`hbg_tests` **263/40550**，D3D11 全量 65 PASS / 28 SKIP / 0 FAIL（`build/ci/a04_phase5b_d3d11_report.txt`）。仍为 CPU padding，无 GPU convolve/planar/atlas allocator。
+- [x] 2026-11-26 A04 Phase 5C：新增 `probe_convolve.cs.sc`，从六个捕获面按 HDRP `IBLFilterGGX`/`IntegrateLD` 做 GGX 方差采样并直接写 active array 的 padded oct mip（layer 2/3，`IMAGE2D_ARRAY_WO`）；mip padding 共用 `octahedralAtlasPadding`。compute view 3990 先于 capture 4000，下一帧标记 ready；同一 probe 复用 active array；`--no-probe-gpu-atlas` 回退 Phase 5B CPU。默认 baked 0 diff；D3D11/Vulkan 日志 `GPU octahedral atlas queued/ready`、`slot 0 uses octahedral atlas`；`hbg_tests` **264/40556**，manifest **812/812**，D3D11 全量 **65 PASS / 28 SKIP / 0 FAIL**（`build/ci/a04_phase5c_d3d11_report.txt`）。限制：capture readback/CPU equirect fallback 预过滤仍在，GPU 源 cubemap 无 mip chain。
+- [x] 2026-11-26 A04 Phase 5D：新增 `probe_downsample.fs.sc`，按 HDRP `ReflectionProbeTextureCache.PrepareCubeReflectionProbeTexture` 的 `GenerateMips` 语义为六个 capture face 生成最多 7 级 source mip（fullscreen 4-tap box，独立 mip framebuffer，view 4020..4061，晚于 capture/blit）；`probe_convolve` 用 `u_probeConvolveParams2.z` 限制 `sourceLod` 并采样 source mip。仅 GPU atlas 路径生成，失败回退 source mip0；readback/CPU equirect fallback 不变。默认 baked 0 diff；D3D11/Vulkan 日志 `capture source mips=7 at 128x128`、`GPU octahedral atlas queued/ready`；`hbg_tests` **264/40556**，manifest **814/814**，D3D11 全量 **65 PASS / 28 SKIP / 0 FAIL**（`build/ci/a04_phase5d_d3d11_report.txt`）。
+- [x] 2026-11-26 A04 Phase 5E：GPU direct realtime capture，移除 GPU atlas 路径的 capture readback/CPU equirect prefilter。`ForwardRenderer` 在 GPU atlas 启用且 probe 已有 active slot 时进入 `gpuDirect`，只渲染六面并生成 source mip，不再分配 `BGFX_TEXTURE_READ_BACK`、不执行 capture blit/read、不调用 `EnvironmentProcessor::buildFromCubemapFaces`；`ProbeManager::prepareGpuRealtimeProbe` 以捕获分辨率推导 active array（4x/2x，最多 7 mip），不构建 CPU environment，`finishGpuRealtimeProbe` 只更新 runtime/render count（maxMip 在 prepare 设置）；随后原有 `runProbeAtlasConvolve` 直接写 padded oct mip。参考 HDRP `HDRenderPipeline.cs:1928-2100` 的 RenderTexture 捕获和 `ReflectionProbeTextureCache.cs:243-324` 的 `GenerateMips`+`FilterCubemap`，不再把 GPU 源回读为 CPU equirect。GPU prepare/convolve 失败时关闭 GPU atlas 并按原 CPU readback 路径重试；`--no-probe-gpu-atlas` 保持 CPU；非 active probe 等下次选中再捕获。验证：GPU direct D3D11/Vulkan 轨道+sky 截图与 Phase 5D GPU 路径逐字节一致（D3D `4E7FC28F0AC85E5713C7F22C4A59D69B8BF5888BC813239355286FF9DB427DD9`、Vulkan `E2C5D5B8FCE5DE86E2E456F5D9538C20B37D647DF82B8E8FF94C4D3E17717458`），CPU `9BA7D6544F9127194ABE01EA139F9DD0360B7F92C27486C9DB690175A698AE99` 不变；time slicing D3D/Vulkan `1A68CC9B…`/`01AE24A9…` 与 Phase 5D 一致。日志无 `probes.captureReadback*`、`source mips=7`、`active array 512x256`；GPU vs CPU D3D 9414 px/max1、Vulkan 1774 px/max1；`hbg_tests` 264/40556；D3D 全量 65 PASS/28 SKIP/0 FAIL（`build/ci/a04_phase5e_d3d11_report.txt`）；Debug ctest 3/3。
+- [x] 2026-11-26 A04 Phase 6A：4 active probe + packed oct atlas。`kMaxActiveReflectionProbes=4`，active array 6 层（4 equirect + 2 oct atlas；每层 2 个 region，slot 0/2 左、1/3 右）；`u_probe_atlas*` 传 layer/x offset，`environment.sc` 混合 4 probe，GPU convolve/CPU upload 写对应 region；`tryStartProbeCapture` 用 round-robin cursor 防止 EveryFrame probe 饥饿。默认 baked 0 diff；`hbg_tests` 265/40575，manifest 814/814，D3D11 65 PASS/28 SKIP/0 FAIL（`build/ci/a04_phase6a_d3d11_report_final.txt`）。单 probe orbit D3D GPU `AA48…`/CPU `BECA…`（1774 px/max1）、Vulkan GPU `E2C5…`/CPU `A0A1…`（1774 px/max1）；四 probe D3D GPU `7CED…`/CPU `109B…`（140 px/max1）、Vulkan GPU `57B6…`；time slice no-sky D3D/VK `01AE…`。限制：4 个固定全局 slot、每层 2 region，未做 >4/HDRP dynamic allocator、per-pixel hierarchy/streaming、planar/APV；CPU fallback readback/prefilter 保留。
+
 - 验证场景：`m28_single_view`（1 probe）、`m28_blend_view`（2 probes，`blendDistance=2`）、`m28_rotation_view`（rotation Y=90）、`m28_boundary`（有限盒，边界混合到 sky）；相机 `(0,3,6)`，probe 盒包含相机。
 - 指标：单 probe on/off **RMSE 0.315103 / 10.03 dB**；D3D/Vulkan on **64.17 dB**、off **61.70 dB**；双 probe blend D3D/VK **64.22 dB**；rotation D3D/VK **64.21 dB**。
 - `m28_single_view` deferred/forward on **56.52 dB**；off **48.21 dB**；`--no-reflection-probes` vs 无 probe sidecar **RMSE 0**。
@@ -499,6 +514,11 @@ Presentation / Tonemap / Debug
 
 ### HDRP/Core 源码索引
 
+- HDRP `Lighting/Reflection/HDProbe.cs:730-745`：probe `importance`/`multiplier`/`weight`/`fadeDistance` 定义。
+- HDRP `Runtime/Utilities/ProbeSettings.cs:126-147`：probe lighting 默认值（importance=1、multiplier/weight=1、fadeDistance=10000）。
+- HDRP `Runtime/RenderPipeline/Utility/HDUtils.cs:969-1011`：90% 起线性距离淡出与 weighted fade。
+- HDRP `Lighting/LightLoop/LightLoop.cs:1852-1872`：`CalculateProbePriority` 的 volume + inverted importance 排序键；`1052-1053/1494-1497` 为 env light weight/multiplier。
+- HDRP `Lighting/Reflection/HDProbe.cs:295-318/346-365/840-870`：realtime pending/remaining render steps、time slicing 与 `SetIsRendered` 语义。
 - HDRP `Lighting/Reflection/HDProbe.cs:735-803`：probe weight/influence/proxy/bounds。
 - HDRP `Utilities/ProbeSettings.cs:141-175, 283-298`：weight、influence、proxy、cube resolution。
 - HDRP `Lighting/Reflection/VolumeProjection.hlsl:8-115`：`WorldToProxySpace`、`IntersectBoxProxy`、`InfluenceBoxWeight`。
@@ -509,10 +529,10 @@ Presentation / Tonemap / Debug
 
 ### 简化边界
 
-- 静态 equirect probe，texture 在 CPU 侧转成 GGX mip；不做 realtime capture、cubemap atlas、convert/convolve GPU、planar probe、probe volume/APV。
-- 最多 4 个 probe，shader 固定只混合最近 2 个；CPU 仅按相机位置/影响盒选择，不做 HDRP 的完整 probe hierarchy、importance、light layer、per-pixel culling、streaming。
+- baked/custom equirect probe 的 texture 在 CPU 侧转成 GGX mip；Phase 4A/4B/4C/4D/4E/5A/5B/5C/5D/5E/6A 增加 realtime 数据/调度、GPU 六面捕获/readback、六面 cubemap→equirect CPU 转换、per-face DrawList/light 选择、capture shadow/cookie binding 复用、独立 per-face shadow atlas、realtime octahedral atlas、HDRP texel/mip padding、GPU octahedral atlas convolve 与 GPU source face mip chain、GPU direct realtime capture（GPU 路径不再 capture readback/CPU prefilter）与 4 active probe/6-layer packed oct atlas（GPU/CPU region 写入、round-robin capture）；但完整 dynamic allocator、planar probe、probe volume/APV 与 CPU fallback 预过滤仍未接。单面捕获上限 256，time slicing 仍是整组六面更新；cookie atlas 与视角无关，仍复用全局 tile。
+- 最多加载 8 个 probe，Phase 6A 起 shader 混合最多 4 个 active probe；CPU 只有全局 importance/volume 优先级与 fade/lighting settings，不做 HDRP 的完整 per-pixel hierarchy、light layer、per-pixel culling、streaming；realtime capture 已能逐面剔除/选灯；GPU direct 路径不再 readback/CPU prefilter，`--no-probe-gpu-atlas`/失败 fallback 仍保留 CPU readback 与 equirect 预过滤；active array 为 6 层（4 层 equirect fallback + 2 层 GPU oct atlas，每层 2 个 region）。`weight` 折入强度而非复刻每探针归一化。
 - influence/proxy 共用同一 box；无 normal influence、per-face fade、box side fade、distance-based roughness、range compression、decal/SSR/SSGI 专用 probe 路径。
-- 不实现 ReflectionProbe debug view；sidecar 只提供烘焙 equirect，不做实时阴影/材质捕获。
+- ReflectionProbe debug 已提供 CPU 参数面板，但无 atlas 像素 overlay；sidecar 的 baked 路径只提供烘焙 equirect，不做实时阴影/材质捕获。
 ## M2.9 验收/性能
 
 ### 实现计划
@@ -602,7 +622,7 @@ Presentation / Tonemap / Debug
 - SSAO/SSR/SSGI 为屏幕空间 v1：无 temporal/history；SSGI 为后置加性并默认扣 0.5 ambient baseline；SSR 无透明/Color pyramid；SSAO 不影响 forward-only/transparent。
 - Cluster 为 CPU 64×64×32，不是 HDRP compute cluster；Deferred 仍用 FPTL。
 - Decals 为 3RT DBuffer、deferred opaque only；无 decal layers/VFX/forward decals。
-- Reflection Probes 为最多 4 个静态 equirect、最近 2 个混合；无 realtime capture/planar/probe volume。
+- Reflection Probes 为最多 8 个 probe、最多 4 个 active 混合；Phase 4A/4B/4C/4D/4E/5A/5B/5C/5D/5E/6A 有 realtime 调度、GPU 六面捕获/readback、per-face DrawList/light 选择、capture shadow/cookie binding 复用、per-face shadow atlas、realtime octahedral atlas、HDRP texel/mip padding、GPU octahedral atlas convolve、GPU source face mip chain、GPU direct realtime capture 与 CPU equirect fallback，但无 planar/probe volume。
 - 不做 raytracing、GPU cluster、compute light list、SSGI temporal、SSR accumulation。
 - RenderDoc 未安装时继续用双后端截图 + bgfx stats + graph diagnostics；M2 验收需补 RenderDoc（若环境可用）。
 

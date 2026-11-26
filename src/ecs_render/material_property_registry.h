@@ -21,6 +21,7 @@ struct MaterialPropertyType {
     std::uint32_t nameId = 0;
     std::uint16_t cpuSize = 0;
     std::uint16_t gpuSize = 0;
+    bool overrideable = true;
 
     bool operator==(const MaterialPropertyType&) const = default;
 };
@@ -53,10 +54,11 @@ class MaterialPropertyRegistry {
     void clear() noexcept;
 
     bool registerProperty(std::string_view name, std::uint32_t typeId, std::uint16_t cpuSize,
-                          std::uint16_t gpuSize);
+                          std::uint16_t gpuSize, bool overrideable = true);
 
     template <typename T>
-    bool registerProperty(const std::string_view name, const int gpuSizeOverride = -1) {
+    bool registerProperty(const std::string_view name, const int gpuSizeOverride = -1,
+                          const bool overrideable = true) {
         constexpr std::uint32_t cpuSize = static_cast<std::uint32_t>(sizeof(T));
         static_assert(cpuSize > 0 && cpuSize <= UINT16_MAX);
         const std::uint32_t gpuSize =
@@ -66,13 +68,16 @@ class MaterialPropertyRegistry {
         }
         return registerProperty(name, materialPropertyTypeId<T>(),
                                 static_cast<std::uint16_t>(cpuSize),
-                                static_cast<std::uint16_t>(gpuSize),
+                                static_cast<std::uint16_t>(gpuSize), overrideable,
                                 &componentPresent<T>, &componentCopy<T>,
                                 &componentWrite<T>, &componentRemove<T>);
     }
 
     const MaterialPropertyType* findByType(std::uint32_t typeId) const;
     const MaterialPropertyType* findByName(std::uint32_t nameId) const;
+    const MaterialPropertyType* findByName(std::string_view name) const;
+    std::string_view name(const MaterialPropertyType& property) const;
+    bool writable(const MaterialPropertyType& property) const;
     std::span<const MaterialPropertyType> properties() const noexcept { return m_properties; }
     bool hasComponent(const MaterialPropertyType& property, const entt::registry& registry,
                       entt::entity entity) const;
@@ -122,9 +127,9 @@ class MaterialPropertyRegistry {
     }
 
     bool registerProperty(std::string_view name, std::uint32_t typeId, std::uint16_t cpuSize,
-                          std::uint16_t gpuSize, ComponentPredicate predicate,
-                          ComponentCopier copier, ComponentWriter writer,
-                          ComponentRemover remover);
+                          std::uint16_t gpuSize, bool overrideable,
+                          ComponentPredicate predicate, ComponentCopier copier,
+                          ComponentWriter writer, ComponentRemover remover);
     void registerBuiltins();
 
     std::vector<MaterialPropertyType> m_properties;

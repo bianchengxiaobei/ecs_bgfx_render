@@ -2,7 +2,7 @@
 
 > 使用方法：按月份顺序执行；每完成一项勾选。每项都带代码引用；未引用代码的任务视为未准备好。
 > Gate 未通过不得进入下个月（可并行准备下一月的纯设计/测试，但不得合入主路径）。
-> 当前状态（2026-11-22）：M0–M12 任务完成，Gate G 通过；T2 backlog 已建立，manifest 798/798。A10 的 clean 全量 O3 与 1080p perf 中位数仍作为 opt-in 收口，不在常规 CI 中执行。
+> 当前状态（2026-11-26）：M0–M12 任务完成，Gate G 通过；T2 backlog 已建立，manifest 814/814；M13 A04 Phase 1/2/3/4A/4B/4C/4D/4E/5A/5B/5C/5D/5E/6A 已接反射探针 `importance`/HDRP volume-importance 优先级、`weight`/`fadeDistance`/`multiplier`/`roughReflections`、DebugUI 探针参数/开关、realtime mode/render-step 调度、GPU 六面捕获/异步 readback + CPU equirect/GGX 转换、per-face DrawList/light 选择、capture shadow/cookie binding 复用、per-face capture shadow atlas、realtime octahedral probe atlas、HDRP octahedral texel/mip padding、GPU octahedral atlas convolve 与 GPU source face mip chain、Phase 5E GPU direct realtime capture（不再 readback/CPU prefilter）、Phase 6A 4 active probe/6 层 packed oct atlas（每层 2 个 region，shader 混合 4 个 probe）。A10 的 clean 全量 O3 与 1080p perf 中位数仍作为 opt-in 收口，不在常规 CI 中执行。
 
 ---
 
@@ -127,7 +127,7 @@
 - [x] 测试：batch/allocator/upload/slot/增量 builder；截图 static。
 
 **Gate A（M2 初测）**：
-- [x] 1M 总量/100k 可见，1080p60：Vulkan forward 278–427 fps；D3D11 deferred 249–360 fps。M12 复核 D3D11 lit forward 已可用（默认/透明/组合/double-sided 与 reference 一致）；全部 forward/buffer 与 debug shader 变体已齐全（manifest 798/798）。
+- [x] 1M 总量/100k 可见，1080p60：Vulkan forward 278–427 fps；D3D11 deferred 249–360 fps。M12 复核 D3D11 lit forward 已可用（默认/透明/组合/double-sided 与 reference 一致）；全部 forward/buffer 与 debug shader 变体已齐全（manifest 814/814）。
 - [x] 静态场景每帧上传 0；空 dirty `EcsBatchBuilder::update` 输出 0 slots/0 bytes。
 - [x] batch/GPU 内存统计可复现：1000 active batches、1M capacity、128 MB `BatchTable` GPU bytes / `InstanceStore` physical bytes。
 
@@ -377,9 +377,9 @@
 ### 任务
 
 - [x] CI：ctest + idl check + shader build + 截图回归 + 1M 基准。
-  - 进展（2026-11-22）：新增 `tools/ci_regression.ps1`，串行执行 ctest、IDL check、shader manifest 校验、M11/M12 截图哈希、command/fallback、`resource-live live=0`、1M 内存预算与 `--multi-view-bench`/`--cull-bench` 字段检查；D3D11+Vulkan 全量（含 1M benchmark）PASS，Vulkan transient failure 由重试处理。`-ShaderBuild` 仍为可选全量 O3 重建（A10 非目标：不在 CI 跑 1 小时构建）；`shader_build.py --check` 已接入常规 CI，当前 manifest 798/798。
+  - 进展（2026-11-22）：新增 `tools/ci_regression.ps1`，串行执行 ctest、IDL check、shader manifest 校验、M11/M12 截图哈希、command/fallback、`resource-live live=0`、1M 内存预算与 `--multi-view-bench`/`--cull-bench` 字段检查；D3D11+Vulkan 全量（含 1M benchmark）PASS，Vulkan transient failure 由重试处理。`-ShaderBuild` 仍为可选全量 O3 重建（A10 非目标：不在 CI 跑 1 小时构建）；`shader_build.py --check` 已接入常规 CI，当前 manifest 814/814。
 - [x] 稳定性：1M 生成/销毁、buffer 增长、结构变更压力。
-  - 进展：`tests/ecs_render/test_stability.cpp` 覆盖 1M `RenderWorld` slot churn、1M `BatchTable` acquire/release/range 复用、32×4 结构变更回收；`test_instance_store` 覆盖 256B→≥64KiB、1024×64B chunk 数据保持。当前 `ecs_graphics_tests` 211/15917，Debug/RWDI `ctest` 均 3/3。
+  - 进展：`tests/ecs_render/test_stability.cpp` 覆盖 1M `RenderWorld` slot churn、1M `BatchTable` acquire/release/range 复用、32×4 结构变更回收；`test_instance_store` 覆盖 256B→≥64KiB、1024×64B chunk 数据保持。当前 `ecs_graphics_tests` 254/16605，Debug/RWDI `ctest` 均 3/3。
 - [x] 内存/VRAM 预算检查；泄漏检查（ResourceManager）。
   - 参考：`$HBG/src/gfx/resource_manager.h/.cpp` 的 `liveResourceCount()`/`hadLeaksAtShutdown()`/deferred destroy/`reportLeaks()`。
   - 进展：smoke 在 `Device::shutdown` 前 `flushPending(true)` 并输出 `resource-live live=0 leaked=0`；CI 对每个用例断言。1M D3D11 320×180 `--multi-view-bench`：`store_physical=512,000,000`、`batch_gpu_bytes=256,256,000`、`gpu_memory=722,677,760`、`rt_memory=56,675,752`；CI 上限 768MiB/384MiB/2GiB/512MiB。Vulkan 同样验证 live=0。
@@ -389,8 +389,8 @@
   - 参考：`$EG/.../DrawCommandGeneration.cs`（4096 visible range）、`$HBG/shaders/passes/shadow_cull.cs.sc`、`$HBG/src/render/passes/forward_renderer.cpp`（source/compaction/indirect）。
   - 进展（1280×720，RelWithDebInfo，60 帧）：1M/100k 可见 D3D11 steady 1.996/1.713ms，Vulkan 1.567/1.868ms；1M `batch_active=1000`、`batch/store=128MB`、`gpu_memory=1,089,847,296/564,768,768B`；100k `batch_active=100`、`batch/store=12.8MB`；全部 `resource-live=0`。宿主负载会显著影响帧时。
 - [x] 修复 Gate/回归问题。
-  - 进展：D3D11 lit forward/透明/normal-mask-alpha/double-sided 截图已恢复并纳入 CI，reference/ECS 逐字节一致；默认 hash `49E969…`、透明 `677667…`、组合 `EB1646…`、double-sided `5B8474…`。补齐全部 forward/buffer 与 debug shader seed，manifest 798/798；全量 D3D11+Vulkan CI（含 1M benchmark）通过，Vulkan 偶发 transient failure 由重试处理。
+  - 进展：D3D11 lit forward/透明/normal-mask-alpha/double-sided 截图已恢复并纳入 CI，reference/ECS 逐字节一致；默认 hash `49E969…`、透明 `677667…`、组合 `EB1646…`、double-sided `5B8474…`。补齐全部 forward/buffer 与 debug shader seed，manifest 814/814；全量 D3D11+Vulkan CI（含 1M benchmark）通过，Vulkan 偶发 transient failure 由重试处理。
 - [x] T2 backlog 清单。
-  - 进展：新增 `docs/16-t2-backlog.md`，按 T2-01…T2-08 列出超大属性集、APV/LPPV、picking include/exclude、sparse/8-bone、流式加载、完整 Inspector、变形 bounds 与 EG 场景视图边界；冻结项单列，不写成 TODO。
+  - 进展：新增 `docs/16-t2-backlog.md`，按 T2-01…T2-08 列出超大属性集、APV/LPPV、picking include/exclude、sparse/8-bone、流式加载、完整 Inspector、变形 bounds 与 EG 场景视图边界；冻结项单列，不写成 TODO。T2-02 LPPV Phase 1、T2-03 Phase 6/7/8 alpha-clip picking、可选 GPU ID instancing 与 picking/selection-outline 空 include 语义（base map alpha + 有效 `_BaseColor`/`_AlphaCutoff`，含实例属性覆盖、框选与蒙皮 fallback）、T2-05 Phase 2A/2B/2C/2D/2E/2F/2G/2H/2I/2J/2K（句柄 lease、chunk-owned glTF assetPacks、运行时资产追加、最后引用自动归还 pack owner、稳定 asset/view ID 增量 GPU 同步、asset-pack source/signature（含外部依赖）缓存失效、dormant cache 重载与 GPU 回收 smoke、chunk-owned lodGroups、chunk-owned lightmap、异步优先级/取消任务池、refcount 0 句柄精确 unregister）与 T2-06 应用内 Inspector/材质覆盖编辑已回填；M13 A04 Phase 1/2/3/4A/4B/4C/4D/4E/5A/5B/5C/5D/5E/6A 的 probe importance/priority、weight/fade/multiplier/roughReflections、DebugUI 探针参数/开关、realtime mode/render-step 调度、GPU 六面捕获/异步 readback、六面 cubemap→equirect CPU 转换、per-face DrawList/light 选择、capture shadow/cookie binding 复用、per-face capture shadow atlas、realtime octahedral probe atlas、HDRP octahedral texel/mip padding、GPU octahedral atlas convolve 与 GPU source face mip chain、GPU direct realtime capture（移除 GPU 路径 readback/CPU prefilter）与 4 active probe/packed oct atlas（GPU/CPU slot region、round-robin capture）已接；planar/APV、完整 HDRP dynamic allocator/per-pixel hierarchy/streaming、CPU fallback 预过滤收口仍未接。
 
 **Gate G：通过（2026-11-22）**：T0/T1 功能矩阵已覆盖；1M 稳定性/内存测试通过；D3D11+Vulkan CI（含 1M benchmark）通过；文档与 T2 清单完整。全量 O3 shader 重建仍按 A10 作为 opt-in，不阻塞 Gate。

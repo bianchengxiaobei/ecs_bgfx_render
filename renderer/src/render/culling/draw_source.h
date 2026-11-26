@@ -49,14 +49,18 @@ struct EcsOcclusionStats {
 struct EcsPickInstance {
     uint32_t slot = UINT32_MAX;
     uint32_t meshIndex = UINT32_MAX;
+    uint32_t materialIndex = UINT32_MAX;
     uint32_t indexOffset = 0;
     uint32_t indexCount = 0;
     uint32_t deformedVertexOffset = UINT32_MAX;
     uint32_t deformedVertexCount = 0;
     uint32_t subMeshIndex = 0;
     Mat4 world = Mat4::identity();
+    Vec4 baseColorFactor{1.0f, 1.0f, 1.0f, 1.0f};
+    float alphaCutoff = 0.5f;
     bool skinned = false;
     bool transparent = false;
+    bool alphaClip = false;
 
     bool valid() const { return slot != UINT32_MAX && meshIndex != UINT32_MAX && indexCount != 0; }
     uint32_t id() const { return slot == UINT32_MAX ? 0u : slot + 1u; }

@@ -126,7 +126,12 @@ enum class PassId : uint8_t {
     DebugShadowFilter,
     Ui,
     Picking,
+    PickingAlphaClip,
+    PickingInstanced,
+    PickingAlphaClipInstanced,
     SelectionOutline,
+    ProbeDownsample,
+    ProbeConvolve,
 };
 
 enum MaterialVariant : uint32_t {

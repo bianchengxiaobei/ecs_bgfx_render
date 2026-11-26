@@ -291,7 +291,8 @@ void EcsBatchDrawSource::rebuild() {
             const asset::Skin* skin = nullptr;
             if (mesh.hasSkin) {
                 const std::uint32_t skinHandle = m_renderWorld->skinHandles()[slot];
-                if (m_assets == nullptr || skinHandle >= m_assets->skinCount()) {
+                if (m_assets == nullptr ||
+                    !m_assets->isSkinRegistered(ecs_asset::SkinHandle{skinHandle})) {
                     continue;
                 }
                 skin = &m_assets->skin(ecs_asset::SkinHandle{skinHandle});
@@ -435,7 +436,8 @@ void EcsBatchDrawSource::clearPickFilters() noexcept {
     m_pickExcludeEntities.clear();
 }
 
-bool EcsBatchDrawSource::passesPickFilter(const std::uint32_t slot) const noexcept {
+bool EcsBatchDrawSource::passesPickFilter(const std::uint32_t slot,
+                                          const PickFilterMode mode) const noexcept {
     if (m_pickIncludeEnabled && m_pickIncludeSlots.find(slot) == m_pickIncludeSlots.end()) {
         return false;
     }
@@ -444,9 +446,14 @@ bool EcsBatchDrawSource::passesPickFilter(const std::uint32_t slot) const noexce
     }
     if (m_renderWorld != nullptr &&
         (m_pickIncludeEntitiesEnabled || m_pickExcludeEntitiesEnabled)) {
+        const bool includeEmpty =
+            m_pickIncludeEntitiesEnabled && m_pickIncludeEntities.empty();
+        if (includeEmpty && mode == PickFilterMode::SelectionOutline) {
+            return false;
+        }
         const std::uint32_t entityIndex =
             static_cast<std::uint32_t>(entt::to_entity(m_renderWorld->entity(slot)));
-        if (m_pickIncludeEntitiesEnabled &&
+        if (m_pickIncludeEntitiesEnabled && !includeEmpty &&
             m_pickIncludeEntities.find(entityIndex) == m_pickIncludeEntities.end()) {
             return false;
         }
@@ -459,13 +466,14 @@ bool EcsBatchDrawSource::passesPickFilter(const std::uint32_t slot) const noexce
 }
 
 bool EcsBatchDrawSource::buildPickInstance(const std::uint32_t slot,
-                                           render::EcsPickInstance& out) const {
+                                           render::EcsPickInstance& out,
+                                           const PickFilterMode mode) const {
     out = {};
     if (m_renderWorld == nullptr || m_table == nullptr || m_bridge == nullptr ||
         m_scene == nullptr || !m_renderWorld->validSlot(slot)) {
         return false;
     }
-    if (!passesPickFilter(slot)) {
+    if (!passesPickFilter(slot, mode)) {
         return false;
     }
     const std::uint32_t flags = m_renderWorld->flags()[slot];
@@ -503,13 +511,33 @@ bool EcsBatchDrawSource::buildPickInstance(const std::uint32_t slot,
     }
     const asset::SubMesh& submesh = mesh.submeshes.front();
 
+    const asset::Material& material = m_scene->materials[batch->key.materialId];
     out.slot = slot;
     out.meshIndex = meshView;
+    out.materialIndex = batch->key.materialId;
     out.subMeshIndex = 0;
     out.indexOffset = submesh.indexOffset;
     out.indexCount = submesh.indexCount;
     out.world = m_renderWorld->localToWorld()[slot];
+    out.baseColorFactor = material.baseColorFactor;
+    out.alphaCutoff = material.alphaCutoff;
+    out.alphaClip = material.alphaMode == asset::AlphaMode::Mask;
     out.skinned = mesh.hasSkin || mesh.hasMorphTargets();
+    if (m_builder != nullptr && batch->instancePropertyMask != 0) {
+        Vec4 instanceBaseColor;
+        float instanceAlphaCutoff = 0.0f;
+        std::uint32_t instancePropertyMask = 0;
+        if (m_builder->readPickInstanceProperties(*m_renderWorld, slot, instanceBaseColor,
+                                                  instanceAlphaCutoff,
+                                                  instancePropertyMask)) {
+            if ((instancePropertyMask & kInstanceBaseColorPropertyMask) != 0) {
+                out.baseColorFactor = instanceBaseColor;
+            }
+            if ((instancePropertyMask & kInstanceAlphaCutoffPropertyMask) != 0) {
+                out.alphaCutoff = instanceAlphaCutoff;
+            }
+        }
+    }
     for (const render::DrawItem& item : m_items) {
         if (item.objectIndex == slot && item.meshIndex == meshView &&
             item.deformedVertexOffset != UINT32_MAX && item.deformedVertexCount != 0) {
@@ -518,8 +546,8 @@ bool EcsBatchDrawSource::buildPickInstance(const std::uint32_t slot,
             break;
         }
     }
-    out.transparent = render::isTransparentQueue(
-        render::renderQueueType(m_scene->materials[batch->key.materialId].renderQueue));
+    out.transparent =
+        render::isTransparentQueue(render::renderQueueType(material.renderQueue));
     return true;
 }
 
@@ -540,7 +568,7 @@ void EcsBatchDrawSource::collectPickInstances(
 
 bool EcsBatchDrawSource::fillPickInstance(const std::uint32_t slot,
                                           render::EcsPickInstance& out) const {
-    return buildPickInstance(slot, out);
+    return buildPickInstance(slot, out, PickFilterMode::SelectionOutline);
 }
 
 void EcsBatchDrawSource::updateDeformation() const {

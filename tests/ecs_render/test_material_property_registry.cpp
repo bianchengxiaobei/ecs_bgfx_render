@@ -34,6 +34,9 @@ TEST_CASE("MaterialPropertyRegistry registers HDRP built-in properties") {
     CHECK(baseColor->typeId == materialPropertyTypeId<hbg::ecs::HDRPMaterialPropertyBaseColor>());
     CHECK(baseColor->cpuSize == sizeof(hbg::ecs::HDRPMaterialPropertyBaseColor));
     CHECK(baseColor->gpuSize == sizeof(hbg::ecs::HDRPMaterialPropertyBaseColor));
+    CHECK(baseColor->overrideable);
+    CHECK(registry.name(*baseColor) == "_BaseColor");
+    CHECK(registry.writable(*baseColor));
 
     const auto* emissive =
         registry.findByName(materialPropertyNameId("_EmissiveColor"));
@@ -46,6 +49,11 @@ TEST_CASE("MaterialPropertyRegistry registers HDRP built-in properties") {
     REQUIRE(alphaCutoff != nullptr);
     CHECK(alphaCutoff->cpuSize == sizeof(float));
     CHECK(alphaCutoff->gpuSize == sizeof(float));
+
+    const auto* sh = registry.findByName("unity_SHCoefficients");
+    REQUIRE(sh != nullptr);
+    CHECK_FALSE(sh->overrideable);
+    CHECK(registry.name(*sh) == "unity_SHCoefficients");
 
     CHECK(registry.findByType(materialPropertyTypeId<hbg::ecs::HDRPMaterialPropertyMetallic>()) !=
           nullptr);
@@ -159,6 +167,9 @@ TEST_CASE("MaterialPropertyRegistry clear and name identifiers are stable") {
     const std::uint32_t customType = 4242;
     REQUIRE(registry.registerProperty("_Custom", customType, 4, 4));
     CHECK(registry.findByType(customType) != nullptr);
+    CHECK_FALSE(registry.writable(*registry.findByType(customType)));
+    CHECK(registry.findByName("_Custom") != nullptr);
+    CHECK(registry.name(*registry.findByType(customType)) == "_Custom");
 
     registry.clear();
     CHECK(registry.properties().empty());

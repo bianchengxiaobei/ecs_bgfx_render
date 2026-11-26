@@ -1,4 +1,4 @@
-﻿#include "ecs/components.h"
+#include "ecs/components.h"
 #include "ecs_render/dirty_tracker.h"
 #include "ecs_render/extraction.h"
 #include "ecs_render/render_world.h"
@@ -134,6 +134,60 @@ TEST_CASE("DirtyObserver marks HDRP material property changes") {
 
     tracker.consume(DirtyFlags::All);
     registry.remove<ecs::HDRPMaterialPropertyBaseColor>(entity);
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Property));
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Structural));
+}
+
+TEST_CASE("DirtyObserver marks lightmap index edits") {
+    entt::registry registry;
+    RenderWorld renderWorld;
+    DirtyTracker tracker;
+    DirtyObserver observer(registry, renderWorld, tracker);
+
+    const entt::entity entity = makeRenderable(registry, 1.0f);
+    extractDirty(registry, renderWorld, tracker, true);
+    const std::uint32_t slot = renderWorld.find(entity);
+    REQUIRE(slot != RenderWorld::kInvalidSlot);
+    tracker.consume(DirtyFlags::All);
+
+    registry.emplace<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Property));
+
+    tracker.consume(DirtyFlags::All);
+    registry.get<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(entity).value.x = 1.0f;
+    registry.patch<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
+    CHECK(tracker.flags(slot) == DirtyFlags::Property);
+}
+
+TEST_CASE("DirtyObserver marks filter edits and rendering enable changes") {
+    entt::registry registry;
+    RenderWorld renderWorld;
+    DirtyTracker tracker;
+    DirtyObserver observer(registry, renderWorld, tracker);
+
+    const entt::entity entity = makeRenderable(registry, 1.0f);
+    extractDirty(registry, renderWorld, tracker, true);
+    const std::uint32_t slot = renderWorld.find(entity);
+    REQUIRE(slot != RenderWorld::kInvalidSlot);
+    tracker.consume(DirtyFlags::All);
+
+    registry.emplace<ecs::DisableRendering>(entity);
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Property));
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Structural));
+
+    tracker.consume(DirtyFlags::All);
+    registry.remove<ecs::DisableRendering>(entity);
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Property));
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Structural));
+
+    tracker.consume(DirtyFlags::All);
+    registry.emplace<ecs::RenderFilterSettings>(entity);
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Property));
+    CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Structural));
+
+    tracker.consume(DirtyFlags::All);
+    registry.get<ecs::RenderFilterSettings>(entity).layer = 3;
+    registry.patch<ecs::RenderFilterSettings>(entity);
     CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Property));
     CHECK(hasFlag(tracker.flags(slot), DirtyFlags::Structural));
 }

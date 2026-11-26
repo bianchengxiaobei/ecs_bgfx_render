@@ -40,6 +40,8 @@ namespace hbg::render {
 
 class EcsDrawSource;
 
+inline constexpr uint32_t kProbeCaptureMaxMips = 7;
+
 class ForwardRenderer {
   public:
     struct FrameDiagnostics {
@@ -101,6 +103,10 @@ class ForwardRenderer {
         bool ecsPickReadbackPending = false;
         bool ecsPickReady = false;
         uint32_t ecsPickSlot = UINT32_MAX;
+        bool ecsPickInstancingEnabled = false;
+        uint32_t ecsPickInstancedDraws = 0;
+        uint32_t ecsPickInstancedInstances = 0;
+        uint32_t ecsPickFallbackDraws = 0;
         uint32_t ecsDrawBatches = 0;
         uint32_t ecsTransparentItems = 0;
         bool skinComputeActive = false;
@@ -143,6 +149,7 @@ class ForwardRenderer {
         uint32_t clusterStatsMaxLights = 0;
         uint32_t clusterStatsFeatureFlagsChecked = 0;
         uint32_t clusterStatsFeatureFlagMismatch = 0;
+        ProbeDebugInfo probes;
     };
 
     struct PickResult {
@@ -183,6 +190,8 @@ class ForwardRenderer {
     const EcsDrawSource* drawSource() const { return m_ecsDrawSource; }
     void setEcsOcclusionEnabled(bool enabled);
     bool ecsOcclusionEnabled() const { return m_ecsOcclusionEnabled; }
+    void setPickInstancingEnabled(bool enabled) { m_pickInstancingEnabled = enabled; }
+    bool pickInstancingEnabled() const { return m_pickInstancingEnabled; }
     void requestPick(float normalizedX, float normalizedY);
     void requestBoxPick(float normalizedX0, float normalizedY0, float normalizedX1,
                         float normalizedY1);
@@ -210,10 +219,18 @@ class ForwardRenderer {
     bool clusterStatsReadbackPending() const { return m_clusterStatsReadbackPending; }
     bool gpuLightListBufferActive() const { return m_gpuLightListBufferActive; }
     void setShadowsEnabled(bool enabled) { m_shadowsEnabled = enabled; }
+    void setReflectionProbesEnabled(bool enabled) {
+        m_frameSettings.setEnabled(FrameSettingsField::ReflectionProbe, enabled);
+    }
+    bool reflectionProbesEnabled() const {
+        return m_frameSettings.isEnabled(FrameSettingsField::ReflectionProbe);
+    }
     void setSkinComputeEnabled(bool enabled);
     void setWireframe(bool enabled) { m_wireframe = enabled; }
     void setRenderScale(float scale);
     float renderScale() const { return m_renderScale; }
+    void setProbeGpuAtlasEnabled(bool enabled) { m_probeGpuAtlasRequested = enabled; }
+    bool probeGpuAtlasEnabled() const { return m_probeGpuAtlasSupported; }
     void setViewJitter(bool enabled) { m_jitterEnabled = enabled; }
     bool viewJitter() const { return m_jitterEnabled; }
     void setSettings(const PipelineSettings& pipelineSettings, const FrameSettings& frameSettings);
@@ -236,6 +253,8 @@ class ForwardRenderer {
 
     shader::ShaderLibrary& shaderLibrary() { return m_shaderLibrary; }
     const shader::ShaderLibrary& shaderLibrary() const { return m_shaderLibrary; }
+    MaterialSystem& materialSystem() { return m_materialSystem; }
+    const MaterialSystem& materialSystem() const { return m_materialSystem; }
 
   private:
     struct FramePassResources {
@@ -314,6 +333,7 @@ class ForwardRenderer {
     void updateLights(const RenderScene& scene);
     bool ensureLightDataTexture();
     void uploadLightData();
+    void uploadLightData(const GpuLightData& lightData);
     bool ensureLightListTexture(uint16_t renderWidth, uint16_t renderHeight);
     bool ensureLightBigTileTexture(uint16_t renderWidth, uint16_t renderHeight);
     bool ensureClusterLightListTextures(uint16_t renderWidth, uint16_t renderHeight);
@@ -466,7 +486,8 @@ class ForwardRenderer {
     bool renderGpuShadowPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                              const RenderScene& scene, const ShadowRequest& request, uint32_t requestIndex);
     void renderShadowPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
-                          const RenderScene& scene, uint32_t requestIndex);
+                          const RenderScene& scene, uint32_t requestIndex,
+                          ShadowManager* shadowManagerOverride = nullptr);
     void renderPrepass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                        const RenderScene& scene, bool depthOnly);
     void renderObjectsMotionVectors(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
@@ -541,7 +562,7 @@ class ForwardRenderer {
                                 gfx::TextureHandle environment, gfx::TextureHandle ssao);
     void renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                            const RenderScene& scene, bool transparent, bool forwardOnly,
-                           gfx::TextureHandle contactShadow);
+                           gfx::TextureHandle contactShadow, const DrawList* listOverride = nullptr);
     void renderWireframePass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                              const RenderScene& scene);
     void renderDebugMaterialPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
@@ -604,8 +625,13 @@ class ForwardRenderer {
     gfx::TextureHandle m_lightmapFallback;
     gfx::UniformHandle m_lightmapSampler;
     Vec4 m_lightmapParams{};
+    std::uint64_t m_lightmapRevision = 0;
     gfx::UniformHandle m_probeArraySampler;
     gfx::TextureHandle m_probeArrayFallback;
+    std::array<gfx::UniformHandle, 6> m_probeCaptureSamplers{};
+    gfx::UniformHandle m_probeMipParams;
+    gfx::UniformHandle m_probeConvolveParams;
+    gfx::UniformHandle m_probeConvolveParams2;
     gfx::UniformHandle m_cookieAtlasSampler;
     gfx::UniformHandle m_instancePropertyTextureSampler;
     gfx::UniformHandle m_instancePropertyTextureParams;
@@ -695,8 +721,11 @@ class ForwardRenderer {
     DrawList m_gbufferDrawList;
     DrawList m_motionVectorDrawList;
     DrawList m_wireframeDrawList;
+    DrawList m_probeCaptureOpaqueDrawList;
+    DrawList m_probeCaptureTransparentDrawList;
     const EcsDrawSource* m_ecsDrawSource = nullptr;
     bool m_ecsOcclusionEnabled = false;
+    bool m_sceneAssetSyncFailed = false;
     gfx::TextureHandle m_hiZReadbackTexture;
     gfx::TextureHandle m_hiZDebugTexture;
     gfx::TextureFormat m_hiZReadbackFormat = gfx::TextureFormat::RG32F;
@@ -717,6 +746,7 @@ class ForwardRenderer {
     gfx::UniformHandle m_pickViewProjUniform;
     gfx::UniformHandle m_pickModelUniform;
     gfx::UniformHandle m_pickIdUniform;
+    gfx::UniformHandle m_pickAlphaClipUniform;
     gfx::TextureHandle m_pickReadbackTexture;
     std::vector<uint8_t> m_pickReadbackData;
     std::vector<EcsPickInstance> m_pickInstances;
@@ -742,6 +772,10 @@ class ForwardRenderer {
     bool m_pickPassRecorded = false;
     bool m_pickReadbackPending = false;
     bool m_pickReadbackBox = false;
+    bool m_pickInstancingEnabled = false;
+    uint32_t m_pickInstancedDraws = 0;
+    uint32_t m_pickInstancedInstances = 0;
+    uint32_t m_pickFallbackDraws = 0;
     PickMode m_pickMode = PickMode::None;
     PickMode m_queuedPickMode = PickMode::None;
     bool m_selectedPickValid = false;
@@ -751,6 +785,7 @@ class ForwardRenderer {
     Vec3 m_cameraForward{0.0f, 0.0f, -1.0f};
     Vec3 m_ambientColor{0.08f, 0.09f, 0.11f};
     LightBuilder m_lightBuilder;
+    LightBuilder m_probeCaptureLightBuilder;
     CookieAtlas m_cookieAtlas;
     uint64_t m_cookieAtlasUploadHash = 0;
     bool m_cookieAtlasUploaded = false;
@@ -761,6 +796,70 @@ class ForwardRenderer {
     ShadowSettings m_shadowSettings;
     SkyManager m_skyManager;
     ProbeManager m_probeManager;
+    struct ProbeCaptureState {
+        struct CookieBinding {
+            const Light* light = nullptr;
+            uint32_t tileIndex = 0;
+            uint32_t frameIndex = UINT32_MAX;
+            Vec4 scaleOffset;
+        };
+        std::array<gfx::TextureHandle, 6> color;
+        std::array<gfx::TextureHandle, 6> readback;
+        std::array<gfx::FrameBufferHandle, 6> frameBuffers;
+        std::array<std::array<gfx::FrameBufferHandle, kProbeCaptureMaxMips>, 6> mipFrameBuffers{};
+        std::uint8_t faceMipCount = 1;
+        std::array<asset::ImageAsset, 6> faces;
+        std::array<uint32_t, 6> readbackFrames{};
+        std::array<bool, 6> readbackPending{};
+        std::array<bool, 6> awaitingBlit{};
+        std::array<bool, 6> faceReady{};
+        gfx::TextureHandle depth;
+        std::size_t probeIndex = 0;
+        ReflectionProbeRenderSteps remainingSteps = 0;
+        std::uint16_t resolution = 0;
+        std::uint32_t shadowedLights = 0;
+        std::uint32_t cookieLights = 0;
+        std::vector<CookieBinding> cookieBindings;
+        bool active = false;
+        bool resourcesReady = false;
+        bool warningLogged = false;
+        bool clampWarningLogged = false;
+        bool completionLogged = false;
+        bool gpuDirect = false;
+        bool gpuAtlasPending = false;
+        std::size_t gpuAtlasPendingProbe = 0;
+        int gpuAtlasPendingSlot = -1;
+        uint32_t gpuAtlasPendingFrame = 0;
+    };
+    ProbeCaptureState m_probeCapture;
+    std::size_t m_probeCaptureCursor = 0;
+    ShadowManager m_probeCaptureShadowManager;
+    gfx::FrameBufferHandle m_probeCaptureDirectionalShadowFrameBuffer;
+    gfx::FrameBufferHandle m_probeCapturePunctualShadowFrameBuffer;
+    gfx::FrameBufferHandle m_probeCaptureAreaShadowFrameBuffer;
+    bool m_probeCaptureShadowReady = false;
+    bool m_probeCaptureShadowWarningLogged = false;
+    bool m_probeGpuAtlasRequested = true;
+    bool m_probeGpuAtlasSupported = false;
+    bool m_probeGpuAtlasFailureLogged = false;
+    const ShadowManager* m_forwardShadowManagerOverride = nullptr;
+    void pollProbeCaptureReadback();
+    void tryStartProbeCapture();
+    void requestProbeCaptureRetry(std::size_t probeIndex);
+    void fallbackProbeCaptureToCpu(std::size_t probeIndex, const char* reason);
+    bool ensureProbeCaptureResources(std::uint16_t resolution);
+    void releaseProbeCaptureResources();
+    bool ensureProbeCaptureShadowResources();
+    void createProbeCaptureShadowFramebuffers();
+    void destroyProbeCaptureShadowFramebuffers();
+    void releaseProbeCaptureShadowResources();
+    void renderProbeCaptureShadowPasses(gfx::Encoder& encoder, const RenderScene& scene, uint32_t face);
+    void applyProbeCaptureShadowUniforms();
+    const ShadowManager& activeForwardShadowManager() const;
+    void renderProbeCaptureFaces(gfx::Encoder& encoder, const RenderScene& scene);
+    void renderProbeCaptureFaceMips(gfx::Encoder& encoder, std::uint32_t face);
+    bool runProbeAtlasConvolve(gfx::Encoder& encoder, std::size_t probeIndex);
+    void finalizeProbeGpuAtlas();
     PipelineSettings m_pipelineSettings;
     FrameSettings m_frameSettings;
     PostProcessSettings m_postProcessSettings;

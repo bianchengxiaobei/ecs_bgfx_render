@@ -7,6 +7,8 @@
 SAMPLER2D(s_environmentMap, 10);
 SAMPLER2DARRAY(s_probeMaps, 14);
 
+#define HBG_PROBE_ATLAS_MIP_PADDING 3.0
+
 vec2 hbgEquirectUV(vec3 direction)
 {
     const vec3 dir = normalize(direction);
@@ -56,9 +58,32 @@ float hbgProbeIntersectionDistance(vec3 localPosition, vec3 localDirection, vec3
     return min(tMax.x, min(tMax.y, tMax.z));
 }
 
-vec3 hbgSampleProbeTexture(int index, vec3 direction, float lod)
+vec2 hbgOctahedralUV(vec3 direction)
 {
-    return texture2DArrayLod(s_probeMaps, vec3(hbgEquirectUV(direction), float(index)), lod).rgb;
+    const vec3 dir = normalize(direction);
+    const vec3 n = dir / max(abs(dir.x) + abs(dir.y) + abs(dir.z), 1.0e-6);
+    const float t = saturate(-n.z);
+    const vec2 uv = n.xy + vec2(n.x >= 0.0 ? t : -t, n.y >= 0.0 ? t : -t);
+    return saturate(uv * 0.5 + 0.5);
+}
+
+vec2 hbgProbeAtlasUV(vec2 octahedralUV, float lod, float offsetX)
+{
+    const float contentWidth0 = clamp(u_probe_global.w, 0.0, 0.5);
+    const float padding0 = 0.5 - contentWidth0;
+    const float padding = min(padding0 * exp2(max(lod - HBG_PROBE_ATLAS_MIP_PADDING, 0.0)), 0.499999);
+    const float contentWidth = 0.5 - padding;
+    const float contentHeight = 1.0 - 2.0 * padding;
+    return octahedralUV * vec2(contentWidth, contentHeight) + vec2(offsetX + 0.5 * padding, padding);
+}
+
+vec3 hbgSampleProbeTexture(int index, vec3 direction, float lod, bool octahedral, vec4 atlas)
+{
+    const vec2 octahedralUV = hbgOctahedralUV(direction);
+    const vec2 equirectUV = hbgEquirectUV(direction);
+    const vec2 uv = octahedral ? hbgProbeAtlasUV(octahedralUV, lod, atlas.x) : equirectUV;
+    const float layer = octahedral ? atlas.y : float(index);
+    return texture2DArrayLod(s_probeMaps, vec3(uv, layer), lod).rgb;
 }
 
 vec3 hbgSampleProbe(int index, vec3 worldPosition, vec3 reflectionDirection, float perceptualRoughness,
@@ -68,11 +93,27 @@ vec3 hbgSampleProbe(int index, vec3 worldPosition, vec3 reflectionDirection, flo
     mat4 worldToProbe = u_probe_worldToProbe0;
     vec4 probeExtents = u_probe_extents0;
     vec4 probeParams = u_probe_params0;
+    vec4 probeAtlas = u_probe_atlas0;
     if (index == 1)
     {
         worldToProbe = u_probe_worldToProbe1;
         probeExtents = u_probe_extents1;
         probeParams = u_probe_params1;
+        probeAtlas = u_probe_atlas1;
+    }
+    else if (index == 2)
+    {
+        worldToProbe = u_probe_worldToProbe2;
+        probeExtents = u_probe_extents2;
+        probeParams = u_probe_params2;
+        probeAtlas = u_probe_atlas2;
+    }
+    else if (index == 3)
+    {
+        worldToProbe = u_probe_worldToProbe3;
+        probeExtents = u_probe_extents3;
+        probeParams = u_probe_params3;
+        probeAtlas = u_probe_atlas3;
     }
     if (probeParams.x < 0.5)
     {
@@ -99,7 +140,8 @@ vec3 hbgSampleProbe(int index, vec3 worldPosition, vec3 reflectionDirection, flo
     const float maxMip = max(probeParams.z, 0.0);
     const float lod = clamp(perceptualRoughness * (1.7 - 0.7 * perceptualRoughness) * maxMip, 0.0, maxMip);
     weight = influence;
-    return hbgSampleProbeTexture(index, sampleDirection, lod) * probeParams.y;
+    const bool octahedral = probeParams.w < -0.5;
+    return hbgSampleProbeTexture(index, sampleDirection, lod, octahedral, probeAtlas) * probeParams.y;
 }
 
 vec3 hbgSampleProbeReflection(vec3 worldPosition, vec3 reflectionDirection, float perceptualRoughness,
@@ -113,16 +155,20 @@ vec3 hbgSampleProbeReflection(vec3 worldPosition, vec3 reflectionDirection, floa
 
     float weight0 = 0.0;
     float weight1 = 0.0;
+    float weight2 = 0.0;
+    float weight3 = 0.0;
     const vec3 color0 = hbgSampleProbe(0, worldPosition, reflectionDirection, perceptualRoughness, weight0);
     const vec3 color1 = hbgSampleProbe(1, worldPosition, reflectionDirection, perceptualRoughness, weight1);
-    const float totalWeight = weight0 + weight1;
+    const vec3 color2 = hbgSampleProbe(2, worldPosition, reflectionDirection, perceptualRoughness, weight2);
+    const vec3 color3 = hbgSampleProbe(3, worldPosition, reflectionDirection, perceptualRoughness, weight3);
+    const float totalWeight = weight0 + weight1 + weight2 + weight3;
     if (totalWeight <= 1.0e-5)
     {
         return vec3(0.0, 0.0, 0.0);
     }
 
     probeWeight = hbgSaturate(totalWeight);
-    return (color0 + color1) / totalWeight;
+    return (color0 + color1 + color2 + color3) / totalWeight;
 }
 
 vec3 hbgSampleReflection(vec3 worldPosition, vec3 reflectionDirection, float perceptualRoughness,

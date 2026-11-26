@@ -319,10 +319,20 @@ class MaterialUniformBinder {
 struct ProbeUniforms {
     Mat4 worldToProbe0;
     Mat4 worldToProbe1;
+    Mat4 worldToProbe2;
+    Mat4 worldToProbe3;
     Vec4 extents0;
     Vec4 extents1;
+    Vec4 extents2;
+    Vec4 extents3;
     Vec4 params0;
     Vec4 params1;
+    Vec4 params2;
+    Vec4 params3;
+    Vec4 atlas0;
+    Vec4 atlas1;
+    Vec4 atlas2;
+    Vec4 atlas3;
     Vec4 global;
 };
 
@@ -330,13 +340,23 @@ class ProbeUniformBinder {
   public:
     static constexpr std::string_view kPrefix = "u_probe_";
 
-    inline static const std::array<UniformDesc, 7> kDescriptors = {
+    inline static const std::array<UniformDesc, 17> kDescriptors = {
         UniformDesc{"u_probe_worldToProbe0", UniformType::Mat4, 1},
         UniformDesc{"u_probe_worldToProbe1", UniformType::Mat4, 1},
+        UniformDesc{"u_probe_worldToProbe2", UniformType::Mat4, 1},
+        UniformDesc{"u_probe_worldToProbe3", UniformType::Mat4, 1},
         UniformDesc{"u_probe_extents0", UniformType::Vec4, 1},
         UniformDesc{"u_probe_extents1", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_extents2", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_extents3", UniformType::Vec4, 1},
         UniformDesc{"u_probe_params0", UniformType::Vec4, 1},
         UniformDesc{"u_probe_params1", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_params2", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_params3", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_atlas0", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_atlas1", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_atlas2", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_atlas3", UniformType::Vec4, 1},
         UniformDesc{"u_probe_global", UniformType::Vec4, 1},
     };
 
@@ -348,11 +368,21 @@ class ProbeUniformBinder {
     void upload(const ProbeUniforms& uniforms) const {
         m_block.set(0, uniforms.worldToProbe0);
         m_block.set(1, uniforms.worldToProbe1);
-        m_block.set(2, uniforms.extents0);
-        m_block.set(3, uniforms.extents1);
-        m_block.set(4, uniforms.params0);
-        m_block.set(5, uniforms.params1);
-        m_block.set(6, uniforms.global);
+        m_block.set(2, uniforms.worldToProbe2);
+        m_block.set(3, uniforms.worldToProbe3);
+        m_block.set(4, uniforms.extents0);
+        m_block.set(5, uniforms.extents1);
+        m_block.set(6, uniforms.extents2);
+        m_block.set(7, uniforms.extents3);
+        m_block.set(8, uniforms.params0);
+        m_block.set(9, uniforms.params1);
+        m_block.set(10, uniforms.params2);
+        m_block.set(11, uniforms.params3);
+        m_block.set(12, uniforms.atlas0);
+        m_block.set(13, uniforms.atlas1);
+        m_block.set(14, uniforms.atlas2);
+        m_block.set(15, uniforms.atlas3);
+        m_block.set(16, uniforms.global);
     }
 
   private:

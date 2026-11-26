@@ -43,6 +43,16 @@ struct GpuMaterial {
     gfx::TextureHandle emissiveTexture;
     gfx::generated::MaterialUniforms uniforms;
     uint64_t variantKey = 0;
+    uint64_t dependencyKey = 0;
+};
+
+struct MaterialSystemStats {
+    std::size_t meshUploads = 0;
+    std::size_t meshReleases = 0;
+    std::size_t materialUploads = 0;
+    std::size_t materialReleases = 0;
+    std::size_t textureUploads = 0;
+    std::size_t textureReleases = 0;
 };
 
 struct GpuDecalTextures {
@@ -71,6 +81,7 @@ class MaterialSystem {
     MaterialSystem& operator=(const MaterialSystem&) = delete;
 
     bool init(gfx::ResourceManager& resources, const RenderScene& scene);
+    bool sync(gfx::ResourceManager& resources, const RenderScene& scene);
     bool ensureWireframeBuffers(gfx::ResourceManager& resources, const RenderScene& scene);
     void shutdown(gfx::ResourceManager& resources);
 
@@ -78,20 +89,27 @@ class MaterialSystem {
     const std::vector<GpuMaterial>& materials() const { return m_materials; }
     const std::vector<GpuDecalTextures>& decals() const { return m_decals; }
     const MaterialSamplers& samplers() const { return m_samplers; }
+    const MaterialSystemStats& stats() const { return m_stats; }
 
   private:
+    void releaseTexturesForImage(gfx::ResourceManager& resources, std::uint64_t imageId);
     gfx::TextureHandle textureForImage(gfx::ResourceManager& resources, const RenderScene& scene,
                                        const asset::TextureRef& ref, bool srgb, bool normalMap);
 
     gfx::ResourceManager* m_resources = nullptr;
     std::vector<GpuMesh> m_meshes;
+    std::vector<std::uint64_t> m_meshIds;
     std::vector<GpuMaterial> m_materials;
+    std::vector<std::uint64_t> m_materialIds;
+    std::vector<std::uint64_t> m_imageIds;
     std::vector<GpuDecalTextures> m_decals;
     std::unordered_map<uint64_t, gfx::TextureHandle> m_textureCache;
     MaterialSamplers m_samplers;
     gfx::TextureHandle m_whiteSrgb;
     gfx::TextureHandle m_whiteLinear;
     gfx::TextureHandle m_normalFlat;
+    MaterialSystemStats m_stats;
+    std::size_t m_imageCount = 0;
 };
 
 } // namespace hbg::render

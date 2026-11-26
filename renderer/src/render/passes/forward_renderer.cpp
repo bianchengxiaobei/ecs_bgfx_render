@@ -15,7 +15,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <string>
+#include <tuple>
 
 #ifndef HBG_SHADER_ROOT
 #define HBG_SHADER_ROOT ""
@@ -35,12 +37,41 @@ constexpr FullscreenVertex kFullscreenVertices[] = {
 };
 
 constexpr uint16_t kInstanceStride = static_cast<uint16_t>(sizeof(float) * 16);
+constexpr uint32_t kPickInstanceFloatCount = 20;
+constexpr uint16_t kPickInstanceStride =
+    static_cast<uint16_t>(sizeof(float) * kPickInstanceFloatCount);
 constexpr uint32_t kInstancePropertyMask = 0x7fu;
 constexpr uint32_t kInstanceLightmapPropertyMask = 1u << 5;
+constexpr uint32_t kPickIdMask = 0x00ffffffu;
+
+float pickAlphaThreshold(const EcsPickInstance& instance) {
+    if (instance.baseColorFactor.w <= 0.0f) {
+        return instance.alphaCutoff > 0.0f ? 2.0f : 0.0f;
+    }
+    return instance.alphaCutoff / instance.baseColorFactor.w;
+}
 constexpr uint64_t kMaxEcsShadowGpuBytes = 128ull << 20;
 constexpr uint32_t kFallbackMaxTextureSize = 16384u;
 constexpr uint32_t kMaxTextureUploadWidth = 65535u / sizeof(uint32_t);
 constexpr bgfx::ViewId kClusterStatsBlitView = 4093;
+constexpr bgfx::ViewId kProbeCaptureShadowViewBase = 3000;
+constexpr bgfx::ViewId kProbeAtlasConvolveView = 3990;
+constexpr bgfx::ViewId kProbeCaptureViewBase = 4000;
+constexpr bgfx::ViewId kProbeCaptureBlitViewBase = 4010;
+constexpr bgfx::ViewId kProbeCaptureMipViewBase = 4020;
+constexpr uint32_t kProbeCaptureMaxResolution = 256;
+constexpr uint32_t kProbeCaptureFaceCount = 6;
+
+uint8_t probeCaptureMipCount(const uint32_t resolution) {
+    if (resolution == 0) {
+        return 1;
+    }
+    uint8_t mips = 1;
+    while (mips < kProbeCaptureMaxMips && (resolution >> mips) > 0) {
+        ++mips;
+    }
+    return mips;
+}
 
 ForwardRenderer::ClusterStats summarizeClusterOffsets(const std::vector<uint32_t>& offsets) {
     ForwardRenderer::ClusterStats stats;
@@ -55,6 +86,13 @@ ForwardRenderer::ClusterStats summarizeClusterOffsets(const std::vector<uint32_t
         stats.maxLights = std::max(stats.maxLights, count);
     }
     return stats;
+}
+
+uint32_t packClearColor(const Vec3& color) {
+    const auto channel = [](float value) {
+        return static_cast<uint32_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+    };
+    return (channel(color.x) << 24u) | (channel(color.y) << 16u) | (channel(color.z) << 8u) | 0xffu;
 }
 
 uint32_t backendMaxTextureSize() {
@@ -619,7 +657,26 @@ bool ForwardRenderer::setShadowSettings(const ShadowSettings& settings) {
     if (!m_valid) {
         return true;
     }
-    return m_shadowManager.setSettings(m_shadowSettings);
+    const bool mainReady = m_shadowManager.setSettings(m_shadowSettings);
+    if (m_probeCaptureShadowReady) {
+        destroyProbeCaptureShadowFramebuffers();
+        ShadowSettings captureSettings = m_shadowSettings;
+        captureSettings.cachedPunctualShadows = false;
+        captureSettings.cachedAreaShadows = false;
+        if (!m_probeCaptureShadowManager.setSettings(captureSettings)) {
+            releaseProbeCaptureShadowResources();
+            HBG_LOGW("probes: per-face capture shadow atlas update failed; using main shadow bindings");
+        } else {
+            createProbeCaptureShadowFramebuffers();
+            if (!m_probeCaptureDirectionalShadowFrameBuffer.valid() ||
+                !m_probeCapturePunctualShadowFrameBuffer.valid() ||
+                !m_probeCaptureAreaShadowFrameBuffer.valid()) {
+                releaseProbeCaptureShadowResources();
+                HBG_LOGW("probes: per-face capture shadow framebuffer update failed; using main shadow bindings");
+            }
+        }
+    }
+    return mainReady;
 }
 
 void ForwardRenderer::updateContactShadowUniforms() {
@@ -705,8 +762,10 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, const RenderScene& s
     m_resources = &resources;
     m_width = width;
     m_height = height;
+    m_sceneAssetSyncFailed = false;
     m_postProcessWallTotalMs = 0.0;
     m_postProcessWallFrames = 0;
+    m_probeGpuAtlasFailureLogged = false;
     setSettings(PipelineSettings::defaults(), FrameSettings::defaults(FrameSettingsRenderType::Camera));
 
     if (!m_materialSystem.init(resources, scene)) {
@@ -717,6 +776,7 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, const RenderScene& s
     if (!ensureLightmapTexture(resources, scene)) {
         HBG_LOGW("lightmap: texture array upload failed; lightmapped entities will be dark");
     }
+    m_lightmapRevision = scene.lightmapRevision;
 
     if (!ensureLocalFogMaskTextures(resources, scene)) {
         HBG_LOGW("local fog: mask texture upload failed; masked volumes will use constant density");
@@ -799,6 +859,8 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, const RenderScene& s
         resources.createUniform({"u_pickViewProj", gfx::UniformType::Mat4, 1});
     m_pickModelUniform = resources.createUniform({"u_pickModel", gfx::UniformType::Mat4, 1});
     m_pickIdUniform = resources.createUniform({"u_pickId", gfx::UniformType::Vec4, 1});
+    m_pickAlphaClipUniform =
+        resources.createUniform({"u_pickAlphaClip", gfx::UniformType::Vec4, 1});
     m_shadowAtlasSampler = resources.createUniform({"s_shadowAtlas", gfx::UniformType::Sampler, 1});
     m_fogSourceSampler = resources.createUniform({"s_fogSource", gfx::UniformType::Sampler, 1});
     m_fogHistorySampler = resources.createUniform({"s_fogHistory", gfx::UniformType::Sampler, 1});
@@ -816,6 +878,13 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, const RenderScene& s
     m_environmentSampler = resources.createUniform({"s_environmentMap", gfx::UniformType::Sampler, 1});
     m_lightmapSampler = resources.createUniform({"s_lightmapColor", gfx::UniformType::Sampler, 1});
     m_probeArraySampler = resources.createUniform({"s_probeMaps", gfx::UniformType::Sampler, 1});
+    for (std::size_t face = 0; face < m_probeCaptureSamplers.size(); ++face) {
+        const std::string name = "s_probeCaptureFace" + std::to_string(face);
+        m_probeCaptureSamplers[face] = resources.createUniform({name.c_str(), gfx::UniformType::Sampler, 1});
+    }
+    m_probeMipParams = resources.createUniform({"u_probeMipParams", gfx::UniformType::Vec4, 1});
+    m_probeConvolveParams = resources.createUniform({"u_probeConvolveParams", gfx::UniformType::Vec4, 1});
+    m_probeConvolveParams2 = resources.createUniform({"u_probeConvolveParams2", gfx::UniformType::Vec4, 1});
     m_cookieAtlasSampler = resources.createUniform({"s_cookieAtlas", gfx::UniformType::Sampler, 1});
     m_instancePropertyTextureSampler =
         resources.createUniform({"s_instancePropertyTexture", gfx::UniformType::Sampler, 1});
@@ -880,6 +949,34 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, const RenderScene& s
     m_lightmapFallback = resources.createTexture(lightmapFallbackDesc);
     m_cookieAtlasFallback = createSolidTexture(resources, 255, 255, 255, 255, "cookieAtlas.fallback");
 
+    const bgfx::Caps* probeCaps = bgfx::getCaps();
+    bool probeUniformsReady =
+        m_probeMipParams.valid() && m_probeConvolveParams.valid() && m_probeConvolveParams2.valid();
+    for (const gfx::UniformHandle sampler : m_probeCaptureSamplers) {
+        probeUniformsReady = probeUniformsReady && sampler.valid();
+    }
+    const bool probeComputeCaps =
+        probeCaps != nullptr && (probeCaps->supported & BGFX_CAPS_COMPUTE) != 0 &&
+        (probeCaps->supported & BGFX_CAPS_IMAGE_RW) != 0 &&
+        (probeCaps->formats[bgfx::TextureFormat::RGBA32F] & BGFX_CAPS_FORMAT_TEXTURE_IMAGE_WRITE) != 0;
+    const gfx::ProgramHandle probeConvolveProgram =
+        m_shaderLibrary.program(shader::ProgramKey{shader::PassId::ProbeConvolve, 0, 0});
+    m_probeGpuAtlasSupported =
+        m_probeGpuAtlasRequested && probeComputeCaps && probeUniformsReady && probeConvolveProgram.valid();
+    m_probeManager.setGpuAtlasEnabled(m_probeGpuAtlasSupported);
+    if (m_probeGpuAtlasRequested && !m_probeGpuAtlasSupported && !m_probeGpuAtlasFailureLogged) {
+        HBG_LOGW("probes: GPU atlas convolve unavailable (compute={}, imageRW={}, rgba32fWrite={}, uniforms={}, "
+                 "program={}); using CPU atlas",
+                 probeCaps != nullptr && (probeCaps->supported & BGFX_CAPS_COMPUTE) != 0,
+                 probeCaps != nullptr && (probeCaps->supported & BGFX_CAPS_IMAGE_RW) != 0,
+                 probeCaps != nullptr &&
+                     (probeCaps->formats[bgfx::TextureFormat::RGBA32F] & BGFX_CAPS_FORMAT_TEXTURE_IMAGE_WRITE) != 0,
+                 probeUniformsReady, probeConvolveProgram.valid());
+        m_probeGpuAtlasFailureLogged = true;
+    } else if (m_probeGpuAtlasSupported) {
+        HBG_LOGI("probes: GPU octahedral atlas convolution enabled");
+    }
+
     std::string probeError;
     if (!m_probeManager.load(resources, scene.probes, scene.images, &probeError)) {
         HBG_LOGW("probes: static reflection probe upload failed: {}", probeError);
@@ -909,6 +1006,7 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, const RenderScene& s
         !m_depthSourceSampler.valid() || !m_normalSampler.valid() || !m_motionVectorSampler.valid() ||
         !m_depthPyramidSampler.valid() || !m_depthDebugSampler.valid() || !m_shadowAtlasSampler.valid() ||
         !m_pickViewProjUniform.valid() || !m_pickModelUniform.valid() || !m_pickIdUniform.valid() ||
+        !m_pickAlphaClipUniform.valid() ||
         !m_fogSourceSampler.valid() || !m_fogHistorySampler.valid() || !m_fogLowResSampler.valid() ||
         !std::all_of(m_fogMaskSamplers.begin(), m_fogMaskSamplers.end(),
                      [](gfx::UniformHandle uniform) { return uniform.valid(); }) ||
@@ -1176,7 +1274,9 @@ void ForwardRenderer::updateLights(const RenderScene& scene) {
 void ForwardRenderer::updateEnvironmentUniforms() {
     const bool skyReflection = m_frameSettings.isEnabled(FrameSettingsField::SkyReflection);
     const bool probesEnabled = m_frameSettings.isEnabled(FrameSettingsField::ReflectionProbe);
-    m_probeManager.select(m_cameraPosition, probesEnabled, skyReflection);
+    if (m_resources != nullptr) {
+        m_probeManager.select(*m_resources, m_cameraPosition, probesEnabled, skyReflection);
+    }
     m_probeUniforms = m_probeManager.uniforms();
 
     m_environmentUniforms = {};
@@ -1947,11 +2047,12 @@ void ForwardRenderer::uploadCookieAtlas() {
     m_cookieAtlas.clearDirty();
 }
 
-void ForwardRenderer::uploadLightData() {
+void ForwardRenderer::uploadLightData() { uploadLightData(m_lightBuilder.data()); }
+
+void ForwardRenderer::uploadLightData(const GpuLightData& lightData) {
     if (!ensureLightDataTexture()) {
         return;
     }
-    const GpuLightData& lightData = m_lightBuilder.data();
     const std::size_t textureTexels = static_cast<std::size_t>(kLightDataTextureRows) * kLightDataTextureWidth;
     if (m_lightDataUpload.size() != textureTexels) {
         m_lightDataUpload.assign(textureTexels, Vec4());
@@ -3452,6 +3553,879 @@ void ForwardRenderer::pollHiZReadback() {
     }
 }
 
+void ForwardRenderer::releaseProbeCaptureResources() {
+    if (m_resources == nullptr) {
+        m_probeCapture = {};
+        return;
+    }
+    for (gfx::FrameBufferHandle& frameBuffer : m_probeCapture.frameBuffers) {
+        if (frameBuffer.valid()) {
+            m_resources->destroyFrameBuffer(frameBuffer);
+        }
+        frameBuffer = {};
+    }
+    for (std::array<gfx::FrameBufferHandle, kProbeCaptureMaxMips>& faceMips :
+         m_probeCapture.mipFrameBuffers) {
+        for (gfx::FrameBufferHandle& frameBuffer : faceMips) {
+            if (frameBuffer.valid()) {
+                m_resources->destroyFrameBuffer(frameBuffer);
+            }
+            frameBuffer = {};
+        }
+    }
+    m_probeCapture.faceMipCount = 1;
+    for (gfx::TextureHandle& texture : m_probeCapture.color) {
+        if (texture.valid()) {
+            m_resources->destroyTexture(texture);
+        }
+        texture = {};
+    }
+    for (gfx::TextureHandle& texture : m_probeCapture.readback) {
+        if (texture.valid()) {
+            m_resources->destroyTexture(texture);
+        }
+        texture = {};
+    }
+    if (m_probeCapture.depth.valid()) {
+        m_resources->destroyTexture(m_probeCapture.depth);
+    }
+    m_probeCapture.depth = {};
+    m_probeCapture.resolution = 0;
+    m_probeCapture.resourcesReady = false;
+    m_probeCapture.active = false;
+    m_probeCapture.gpuDirect = false;
+    m_probeCapture.readbackPending = {};
+    m_probeCapture.awaitingBlit = {};
+    m_probeCapture.faceReady = {};
+    m_probeCapture.shadowedLights = 0;
+    m_probeCapture.cookieLights = 0;
+    m_probeCapture.cookieBindings.clear();
+    m_probeCapture.gpuAtlasPending = false;
+    m_probeCapture.gpuAtlasPendingProbe = 0;
+    m_probeCapture.gpuAtlasPendingSlot = -1;
+    m_probeCapture.gpuAtlasPendingFrame = 0;
+}
+
+bool ForwardRenderer::ensureProbeCaptureShadowResources() {
+    if (m_probeCaptureShadowReady) {
+        return true;
+    }
+    if (m_resources == nullptr || !shadowsActive()) {
+        return false;
+    }
+
+    m_probeCaptureShadowManager.shutdown(*m_resources);
+    ShadowSettings captureSettings = m_shadowSettings;
+    captureSettings.cachedPunctualShadows = false;
+    captureSettings.cachedAreaShadows = false;
+    if (!m_probeCaptureShadowManager.init(*m_resources, captureSettings)) {
+        if (!m_probeCaptureShadowWarningLogged) {
+            HBG_LOGW("probes: per-face capture shadow atlas initialization failed; using main shadow bindings");
+            m_probeCaptureShadowWarningLogged = true;
+        }
+        m_probeCaptureShadowManager.shutdown(*m_resources);
+        return false;
+    }
+
+    createProbeCaptureShadowFramebuffers();
+    if (!m_probeCaptureDirectionalShadowFrameBuffer.valid() ||
+        !m_probeCapturePunctualShadowFrameBuffer.valid() ||
+        !m_probeCaptureAreaShadowFrameBuffer.valid()) {
+        if (!m_probeCaptureShadowWarningLogged) {
+            HBG_LOGW("probes: per-face capture shadow framebuffer creation failed; using main shadow bindings");
+            m_probeCaptureShadowWarningLogged = true;
+        }
+        releaseProbeCaptureShadowResources();
+        return false;
+    }
+
+    m_probeCaptureShadowReady = true;
+    HBG_LOGI("probes: per-face capture shadow atlases {}x{} / {}x{} (area {}x{})",
+             m_probeCaptureShadowManager.directionalAtlasSize(),
+             m_probeCaptureShadowManager.directionalAtlasSize(),
+             m_probeCaptureShadowManager.punctualAtlasSize(),
+             m_probeCaptureShadowManager.punctualAtlasSize(),
+             m_probeCaptureShadowManager.areaAtlasSize(),
+             m_probeCaptureShadowManager.areaAtlasSize());
+    return true;
+}
+
+void ForwardRenderer::createProbeCaptureShadowFramebuffers() {
+    destroyProbeCaptureShadowFramebuffers();
+    if (m_resources == nullptr) {
+        return;
+    }
+
+    const auto createFrameBuffer = [this](gfx::TextureHandle texture, const char* name) {
+        if (!texture.valid()) {
+            return gfx::FrameBufferHandle{};
+        }
+        gfx::FrameBufferKey key;
+        key.attachments = {texture};
+        return m_resources->createFrameBuffer(key, name);
+    };
+    m_probeCaptureDirectionalShadowFrameBuffer =
+        createFrameBuffer(m_probeCaptureShadowManager.directionalTexture(), "probes.captureShadowDirectional");
+    m_probeCapturePunctualShadowFrameBuffer =
+        createFrameBuffer(m_probeCaptureShadowManager.punctualTexture(), "probes.captureShadowPunctual");
+    m_probeCaptureAreaShadowFrameBuffer =
+        createFrameBuffer(m_probeCaptureShadowManager.areaTexture(), "probes.captureShadowArea");
+}
+
+void ForwardRenderer::destroyProbeCaptureShadowFramebuffers() {
+    if (m_resources != nullptr) {
+        for (gfx::FrameBufferHandle* frameBuffer :
+             {&m_probeCaptureDirectionalShadowFrameBuffer, &m_probeCapturePunctualShadowFrameBuffer,
+              &m_probeCaptureAreaShadowFrameBuffer}) {
+            if (frameBuffer->valid()) {
+                m_resources->destroyFrameBuffer(*frameBuffer);
+            }
+            *frameBuffer = {};
+        }
+    } else {
+        m_probeCaptureDirectionalShadowFrameBuffer = {};
+        m_probeCapturePunctualShadowFrameBuffer = {};
+        m_probeCaptureAreaShadowFrameBuffer = {};
+    }
+}
+
+void ForwardRenderer::releaseProbeCaptureShadowResources() {
+    destroyProbeCaptureShadowFramebuffers();
+    if (m_resources != nullptr) {
+        m_probeCaptureShadowManager.shutdown(*m_resources);
+    }
+    m_probeCaptureShadowReady = false;
+}
+
+bool ForwardRenderer::ensureProbeCaptureResources(const std::uint16_t resolution) {
+    if (m_resources == nullptr || resolution == 0) {
+        return false;
+    }
+    if (m_probeCapture.resourcesReady && m_probeCapture.resolution == resolution) {
+        return true;
+    }
+    releaseProbeCaptureResources();
+
+    gfx::TextureDesc depthDesc;
+    depthDesc.width = resolution;
+    depthDesc.height = resolution;
+    depthDesc.format = gfx::TextureFormat::D24S8;
+    depthDesc.depthStencil = true;
+    depthDesc.flags = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
+    depthDesc.name = "probes.captureDepth";
+    m_probeCapture.depth = m_resources->createTexture(depthDesc);
+    if (!m_probeCapture.depth.valid()) {
+        HBG_LOGW("probes: failed to create {}x{} realtime capture depth", resolution, resolution);
+        releaseProbeCaptureResources();
+        return false;
+    }
+
+    const uint8_t requestedMipCount =
+        m_probeGpuAtlasSupported ? probeCaptureMipCount(resolution) : 1;
+    bool mipChainReady = requestedMipCount > 1;
+    for (uint32_t face = 0; face < kProbeCaptureFaceCount; ++face) {
+        gfx::TextureDesc colorDesc;
+        colorDesc.width = resolution;
+        colorDesc.height = resolution;
+        colorDesc.mipCount = requestedMipCount;
+        colorDesc.format = gfx::TextureFormat::RGBA32F;
+        colorDesc.renderTarget = true;
+        colorDesc.flags = BGFX_SAMPLER_UVW_CLAMP;
+        colorDesc.name = "probes.captureColor" + std::to_string(face);
+        m_probeCapture.color[face] = m_resources->createTexture(colorDesc);
+
+        if (!m_probeGpuAtlasSupported) {
+            gfx::TextureDesc readbackDesc;
+            readbackDesc.width = resolution;
+            readbackDesc.height = resolution;
+            readbackDesc.format = gfx::TextureFormat::RGBA32F;
+            readbackDesc.flags = BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK | BGFX_SAMPLER_UVW_CLAMP;
+            readbackDesc.name = "probes.captureReadback" + std::to_string(face);
+            m_probeCapture.readback[face] = m_resources->createTexture(readbackDesc);
+        }
+
+        if (!m_probeCapture.color[face].valid() ||
+            (!m_probeGpuAtlasSupported && !m_probeCapture.readback[face].valid())) {
+            HBG_LOGW("probes: failed to create realtime capture target for face {}", face);
+            releaseProbeCaptureResources();
+            return false;
+        }
+
+        gfx::FrameBufferKey key;
+        key.attachments = {m_probeCapture.color[face], m_probeCapture.depth};
+        m_probeCapture.frameBuffers[face] =
+            m_resources->createFrameBuffer(key, "probes.captureFramebuffer" + std::to_string(face));
+        if (!m_probeCapture.frameBuffers[face].valid()) {
+            HBG_LOGW("probes: failed to create realtime capture framebuffer for face {}", face);
+            releaseProbeCaptureResources();
+            return false;
+        }
+
+        if (!mipChainReady) {
+            continue;
+        }
+        for (uint32_t mip = 1; mip < requestedMipCount; ++mip) {
+            gfx::FrameBufferKey mipKey;
+            mipKey.attachments = {m_probeCapture.color[face]};
+            mipKey.mips = {static_cast<uint16_t>(mip)};
+            m_probeCapture.mipFrameBuffers[face][mip] = m_resources->createFrameBuffer(
+                mipKey, "probes.captureMip" + std::to_string(face) + "_" + std::to_string(mip));
+            if (!m_probeCapture.mipFrameBuffers[face][mip].valid()) {
+                HBG_LOGW("probes: failed to create source mip target for face {} mip {}", face, mip);
+                mipChainReady = false;
+                break;
+            }
+        }
+    }
+
+    if (!mipChainReady && requestedMipCount > 1) {
+        for (std::array<gfx::FrameBufferHandle, kProbeCaptureMaxMips>& faceMips :
+             m_probeCapture.mipFrameBuffers) {
+            for (gfx::FrameBufferHandle& frameBuffer : faceMips) {
+                if (frameBuffer.valid()) {
+                    m_resources->destroyFrameBuffer(frameBuffer);
+                }
+                frameBuffer = {};
+            }
+        }
+        HBG_LOGW("probes: GPU source mip chain unavailable; using mip 0 for probe convolution");
+    }
+
+    m_probeCapture.faceMipCount = mipChainReady ? requestedMipCount : 1;
+    m_probeCapture.resolution = resolution;
+    m_probeCapture.resourcesReady = true;
+    HBG_LOGD("probes: capture source mips={} at {}x{}", m_probeCapture.faceMipCount, resolution,
+             resolution);
+    return true;
+}
+
+const ShadowManager& ForwardRenderer::activeForwardShadowManager() const {
+    return m_forwardShadowManagerOverride != nullptr ? *m_forwardShadowManagerOverride : m_shadowManager;
+}
+
+void ForwardRenderer::applyProbeCaptureShadowUniforms() {
+    const ShadowManager& shadows = m_probeCaptureShadowManager;
+    const Vec4 previous = m_passUniforms.shadowParams;
+    if (!shadows.requests().empty()) {
+        const ShadowRequest& primary = shadows.requests().front();
+        m_passUniforms.shadowMatrix = primary.worldToShadow;
+        m_passUniforms.shadowViewProj = primary.viewProj;
+        m_passUniforms.shadowCascadeSplits = shadows.cascadeSplits();
+        m_passUniforms.shadowParams =
+            Vec4(1.0f, previous.y, shadows.directionalRequestCount() > 0 ? 1.0f : 0.0f,
+                 static_cast<float>(shadows.directionalRequestCount()));
+    } else {
+        m_passUniforms.shadowMatrix = Mat4::identity();
+        m_passUniforms.shadowViewProj = Mat4::identity();
+        m_passUniforms.shadowCascadeSplits = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+        m_passUniforms.shadowParams = Vec4(0.0f, previous.y, 0.0f, 0.0f);
+    }
+    m_passUniforms.lightCounts.w =
+        static_cast<float>(m_probeCaptureLightBuilder.data().shadowedCount);
+    m_passUniforms.lightListParams2.w = shadows.areaRequestCount() > 0 ? 1.0f : 0.0f;
+}
+
+void ForwardRenderer::renderProbeCaptureShadowPasses(gfx::Encoder& encoder, const RenderScene& scene,
+                                                     uint32_t face) {
+    if (!m_probeCaptureShadowReady || !m_probeCaptureShadowManager.valid()) {
+        return;
+    }
+    const std::vector<ShadowRequest>& requests = m_probeCaptureShadowManager.requests();
+    const uint32_t faceSlotSize = static_cast<uint32_t>(kMaxShadowRequests);
+    const uint32_t drawnBefore = m_shadowDrawnItems;
+    for (uint32_t index = 0; index < requests.size(); ++index) {
+        const ShadowRequest& request = requests[index];
+        gfx::FrameBufferHandle frameBuffer;
+        if (request.atlas == ShadowAtlasType::Directional) {
+            frameBuffer = m_probeCaptureDirectionalShadowFrameBuffer;
+        } else if (request.atlas == ShadowAtlasType::Punctual) {
+            frameBuffer = m_probeCapturePunctualShadowFrameBuffer;
+        } else {
+            frameBuffer = m_probeCaptureAreaShadowFrameBuffer;
+        }
+        if (!frameBuffer.valid()) {
+            continue;
+        }
+        const bgfx::ViewId view = static_cast<bgfx::ViewId>(
+            kProbeCaptureShadowViewBase + face * faceSlotSize + index);
+        renderShadowPass(encoder, view, frameBuffer, scene, index, &m_probeCaptureShadowManager);
+    }
+    HBG_LOGD("probes: capture face {} shadow requests={} drawn={}", face, requests.size(),
+             m_shadowDrawnItems - drawnBefore);
+}
+
+void ForwardRenderer::requestProbeCaptureRetry(std::size_t probeIndex) {
+    if (ReflectionProbeRuntimeState* state = m_probeManager.runtimeState(probeIndex); state != nullptr) {
+        const ReflectionProbe* probe = m_probeManager.descriptor(probeIndex);
+        if (probe != nullptr && probe->realtimeMode == ReflectionProbeRealtimeMode::OnEnable) {
+            state->wasRenderedAfterOnEnable = false;
+        } else if (probe != nullptr && probe->realtimeMode == ReflectionProbeRealtimeMode::OnDemand) {
+            state->wasRenderedSinceLastOnDemandRequest = false;
+        }
+        state->hasPendingRenderRequest = true;
+        state->remainingSteps = 0;
+    }
+    m_probeCapture.active = false;
+    m_probeCapture.gpuDirect = false;
+    m_probeCapture.readbackPending = {};
+    m_probeCapture.awaitingBlit = {};
+    m_probeCapture.faceReady = {};
+}
+
+void ForwardRenderer::fallbackProbeCaptureToCpu(std::size_t probeIndex, const char* reason) {
+    if (!m_probeGpuAtlasFailureLogged) {
+        HBG_LOGW("probes: {}", reason);
+        m_probeGpuAtlasFailureLogged = true;
+    }
+    m_probeGpuAtlasSupported = false;
+    m_probeManager.setGpuAtlasEnabled(false);
+    releaseProbeCaptureResources();
+    requestProbeCaptureRetry(probeIndex);
+}
+
+void ForwardRenderer::tryStartProbeCapture() {
+    if (m_resources == nullptr || m_probeCapture.active || m_probeCapture.gpuAtlasPending ||
+        m_probeCapture.warningLogged ||
+        !m_frameSettings.isEnabled(FrameSettingsField::ReflectionProbe)) {
+        return;
+    }
+
+    const std::size_t probeCount = m_probeManager.loadedCount();
+    for (std::size_t offset = 0; offset < probeCount; ++offset) {
+        const std::size_t index = (m_probeCaptureCursor + offset) % probeCount;
+        const ReflectionProbe* probe = m_probeManager.descriptor(index);
+        ReflectionProbeRuntimeState* state = m_probeManager.runtimeState(index);
+        if (probe == nullptr || state == nullptr || !probeRequiresRealtimeUpdate(*probe, *state) ||
+            probeVisibility(*probe, m_cameraPosition) <= 0.0f) {
+            continue;
+        }
+
+        const bool gpuDirect = m_probeGpuAtlasSupported;
+        if (gpuDirect && m_probeManager.activeSlotForProbe(index) < 0) {
+            continue;
+        }
+
+        probeSetIsRendered(*probe, *state);
+        const ReflectionProbeRenderSteps steps = probeNextRenderSteps(*probe, *state, m_frameIndex);
+        if ((steps & static_cast<ReflectionProbeRenderSteps>(kReflectionProbeAllCubeFaces)) == 0) {
+            continue;
+        }
+
+        const uint32_t requestedResolution = probe->cubeResolution;
+        const uint32_t resolution = std::min(requestedResolution, kProbeCaptureMaxResolution);
+        if (resolution == 0 || !ensureProbeCaptureResources(static_cast<std::uint16_t>(resolution))) {
+            m_probeCapture.warningLogged = true;
+            return;
+        }
+        ensureProbeCaptureShadowResources();
+        if (resolution != requestedResolution && !m_probeCapture.clampWarningLogged) {
+            HBG_LOGW("probes: realtime capture of '{}' clamped from {} to {} for {} capture", probe->name,
+                     requestedResolution, resolution, gpuDirect ? "GPU" : "CPU readback");
+            m_probeCapture.clampWarningLogged = true;
+        }
+
+        if (gpuDirect) {
+            std::string prepareError;
+            if (!m_probeManager.prepareGpuRealtimeProbe(*m_resources, index, resolution, &prepareError)) {
+                HBG_LOGW("probes: GPU direct capture prepare failed for '{}': {}; falling back to CPU",
+                         probe->name, prepareError);
+                fallbackProbeCaptureToCpu(index, "GPU direct capture prepare failed");
+                return;
+            }
+            if (m_probeManager.activeSlotForProbe(index) < 0) {
+                requestProbeCaptureRetry(index);
+                return;
+            }
+            for (asset::ImageAsset& face : m_probeCapture.faces) {
+                face = {};
+            }
+        }
+
+        m_probeCapture.active = true;
+        m_probeCapture.probeIndex = index;
+        m_probeCaptureCursor = (index + 1u) % probeCount;
+        m_probeCapture.remainingSteps = kReflectionProbeAllCubeFaces;
+        m_probeCapture.readbackPending = {};
+        m_probeCapture.awaitingBlit = {};
+        m_probeCapture.faceReady = {};
+        m_probeCapture.readbackFrames = {};
+        m_probeCapture.shadowedLights = 0;
+        m_probeCapture.cookieLights = 0;
+        m_probeCapture.cookieBindings.clear();
+        m_probeCapture.gpuDirect = gpuDirect;
+        state->remainingSteps = kReflectionProbeAllCubeFaces;
+        if (m_frameIndex == 0) {
+            HBG_LOGI("probes: realtime capture started for '{}' at {}x{} ({})", probe->name, resolution,
+                     resolution, gpuDirect ? "GPU direct" : "CPU readback");
+        }
+        return;
+    }
+}
+
+void ForwardRenderer::finalizeProbeGpuAtlas() {
+    if (!m_probeCapture.gpuAtlasPending || m_frameIndex <= m_probeCapture.gpuAtlasPendingFrame) {
+        return;
+    }
+    const std::size_t probeIndex = m_probeCapture.gpuAtlasPendingProbe;
+    const int slot = m_probeCapture.gpuAtlasPendingSlot;
+    m_probeCapture.gpuAtlasPending = false;
+    m_probeCapture.gpuAtlasPendingProbe = 0;
+    m_probeCapture.gpuAtlasPendingSlot = -1;
+    if (slot < 0 || m_probeManager.activeSlotForProbe(probeIndex) != slot) {
+        return;
+    }
+    if (m_probeManager.markGpuAtlasReady(static_cast<std::size_t>(slot), probeIndex)) {
+        HBG_LOGD("probes: GPU octahedral atlas ready for '{}' in slot {}",
+                 m_probeManager.descriptor(probeIndex) != nullptr ? m_probeManager.descriptor(probeIndex)->name.c_str()
+                                                                  : "<unknown>",
+                 slot);
+    }
+}
+
+bool ForwardRenderer::runProbeAtlasConvolve(gfx::Encoder& encoder, const std::size_t probeIndex) {
+    if (!m_probeGpuAtlasSupported || m_resources == nullptr || !m_probeCapture.resourcesReady) {
+        return false;
+    }
+    const int slot = m_probeManager.activeSlotForProbe(probeIndex);
+    const gfx::TextureHandle atlas = m_probeManager.textureArray();
+    const std::uint32_t sourceResolution = m_probeCapture.resolution;
+    if (slot < 0 || !atlas.valid() || sourceResolution == 0 || m_probeManager.arrayMipCount() == 0) {
+        return false;
+    }
+    const gfx::ProgramHandle program =
+        m_shaderLibrary.program(shader::ProgramKey{shader::PassId::ProbeConvolve, 0, 0});
+    if (!program.valid()) {
+        return false;
+    }
+
+    const std::uint8_t layer = static_cast<std::uint8_t>(probeAtlasLayer(static_cast<std::size_t>(slot)));
+    const std::uint32_t arrayHeight = m_probeManager.arrayHeight();
+    const std::uint32_t arrayWidth = m_probeManager.arrayWidth();
+    encoder.setViewName(kProbeAtlasConvolveView, "probes.atlasConvolve");
+    encoder.setViewRect(kProbeAtlasConvolveView, 0, 0, static_cast<uint16_t>(arrayWidth),
+                         static_cast<uint16_t>(arrayHeight));
+    for (std::uint32_t mip = 0; mip < m_probeManager.arrayMipCount(); ++mip) {
+        const std::uint32_t size = std::max(1u, arrayHeight >> mip);
+        const std::uint32_t padding = m_probeManager.atlasPaddingForMip(mip);
+        const std::uint32_t contentSize = std::max(1u, size - padding);
+        const Vec4 params(static_cast<float>(size), static_cast<float>(contentSize),
+                          static_cast<float>(padding), static_cast<float>(mip));
+        const std::uint32_t atlasX =
+            static_cast<std::uint32_t>(slot % static_cast<int>(kProbeAtlasProbesPerLayer)) * size;
+        const Vec4 params2(static_cast<float>(layer), static_cast<float>(sourceResolution),
+                           static_cast<float>(m_probeCapture.faceMipCount), static_cast<float>(atlasX));
+        encoder.setUniform(m_probeConvolveParams, &params, 1);
+        encoder.setUniform(m_probeConvolveParams2, &params2, 1);
+        for (std::size_t face = 0; face < m_probeCapture.color.size(); ++face) {
+            encoder.setTexture(static_cast<std::uint8_t>(face), m_probeCaptureSamplers[face],
+                               m_probeCapture.color[face], BGFX_SAMPLER_UVW_CLAMP);
+        }
+        encoder.setImage(6, atlas, static_cast<std::uint8_t>(mip), bgfx::Access::Write,
+                         gfx::TextureFormat::RGBA32F);
+        const std::uint32_t groups = (size + 7u) / 8u;
+        encoder.dispatch(kProbeAtlasConvolveView, program, groups, groups, 1);
+    }
+    return true;
+}
+
+void ForwardRenderer::pollProbeCaptureReadback() {
+    finalizeProbeGpuAtlas();
+    if (!m_probeCapture.active || !m_probeCapture.resourcesReady || m_resources == nullptr) {
+        return;
+    }
+
+    bool allReady = true;
+    if (m_probeCapture.gpuDirect) {
+        for (const bool ready : m_probeCapture.faceReady) {
+            allReady = allReady && ready;
+        }
+    } else {
+        const bool originBottomLeft = bgfx::getCaps() != nullptr && bgfx::getCaps()->originBottomLeft;
+        for (uint32_t face = 0; face < kProbeCaptureFaceCount; ++face) {
+            if (m_probeCapture.faceReady[face]) {
+                continue;
+            }
+            if (m_probeCapture.readbackPending[face]) {
+                if (m_frameIndex < m_probeCapture.readbackFrames[face]) {
+                    allReady = false;
+                    continue;
+                }
+                m_probeCapture.readbackPending[face] = false;
+                if (originBottomLeft) {
+                    asset::ImageAsset& image = m_probeCapture.faces[face];
+                    const std::size_t rowBytes = static_cast<std::size_t>(image.width) * 16u;
+                    std::vector<uint8_t> row(rowBytes);
+                    for (uint32_t y = 0; y < image.height / 2u; ++y) {
+                        uint8_t* top = image.pixels.data() + static_cast<std::size_t>(y) * rowBytes;
+                        uint8_t* bottom = image.pixels.data() +
+                                          static_cast<std::size_t>(image.height - 1u - y) * rowBytes;
+                        std::memcpy(row.data(), top, rowBytes);
+                        std::memcpy(top, bottom, rowBytes);
+                        std::memcpy(bottom, row.data(), rowBytes);
+                    }
+                }
+                m_probeCapture.faceReady[face] = true;
+            }
+            if (!m_probeCapture.faceReady[face]) {
+                allReady = false;
+            }
+        }
+    }
+
+    if (!allReady) {
+        return;
+    }
+
+    const std::size_t probeIndex = m_probeCapture.probeIndex;
+    const ReflectionProbe* probe = m_probeManager.descriptor(probeIndex);
+    if (m_probeCapture.gpuDirect) {
+        if (probe == nullptr) {
+            m_probeCapture.active = false;
+            m_probeCapture.gpuDirect = false;
+            m_probeCapture.readbackPending = {};
+            m_probeCapture.awaitingBlit = {};
+            m_probeCapture.faceReady = {};
+            return;
+        }
+        const int slot = m_probeManager.activeSlotForProbe(probeIndex);
+        if (slot < 0) {
+            HBG_LOGD("probes: GPU direct capture for '{}' lost its active slot; retrying", probe->name);
+            requestProbeCaptureRetry(probeIndex);
+            return;
+        }
+        gfx::Encoder gpuEncoder(*m_resources);
+        if (!runProbeAtlasConvolve(gpuEncoder, probeIndex)) {
+            fallbackProbeCaptureToCpu(probeIndex,
+                                      "GPU direct probe convolution failed; falling back to CPU");
+            return;
+        }
+        std::string finishError;
+        if (!m_probeManager.finishGpuRealtimeProbe(probeIndex, &finishError)) {
+            HBG_LOGW("probes: GPU direct capture upload failed for '{}': {}", probe->name, finishError);
+            requestProbeCaptureRetry(probeIndex);
+            return;
+        }
+
+        m_probeCapture.gpuAtlasPending = true;
+        m_probeCapture.gpuAtlasPendingProbe = probeIndex;
+        m_probeCapture.gpuAtlasPendingSlot = slot;
+        m_probeCapture.gpuAtlasPendingFrame = m_frameIndex;
+        if (m_probeCapture.completionLogged) {
+            HBG_LOGD("probes: realtime capture completed for '{}' at {}x{} (GPU direct)", probe->name,
+                     m_probeCapture.resolution, m_probeCapture.resolution);
+        } else {
+            HBG_LOGI("probes: realtime capture completed for '{}' at {}x{} (GPU direct)", probe->name,
+                     m_probeCapture.resolution, m_probeCapture.resolution);
+            m_probeCapture.completionLogged = true;
+        }
+        HBG_LOGD("probes: GPU octahedral atlas queued for '{}' in slot {}", probe->name, slot);
+
+        m_probeCapture.active = false;
+        m_probeCapture.gpuDirect = false;
+        m_probeCapture.readbackPending = {};
+        m_probeCapture.awaitingBlit = {};
+        m_probeCapture.faceReady = {};
+        return;
+    }
+
+    std::string error;
+    if (!m_probeManager.updateRealtimeProbe(*m_resources, probeIndex, m_probeCapture.faces, &error)) {
+        HBG_LOGW("probes: realtime capture upload failed: {}", error);
+        requestProbeCaptureRetry(probeIndex);
+    } else if (probe != nullptr) {
+        if (m_probeCapture.completionLogged) {
+            HBG_LOGD("probes: realtime capture completed for '{}' at {}x{}", probe->name,
+                     m_probeCapture.resolution, m_probeCapture.resolution);
+        } else {
+            HBG_LOGI("probes: realtime capture completed for '{}' at {}x{}", probe->name,
+                     m_probeCapture.resolution, m_probeCapture.resolution);
+            m_probeCapture.completionLogged = true;
+        }
+    }
+
+    m_probeCapture.active = false;
+    m_probeCapture.gpuDirect = false;
+    m_probeCapture.readbackPending = {};
+    m_probeCapture.awaitingBlit = {};
+    m_probeCapture.faceReady = {};
+}
+
+void ForwardRenderer::renderProbeCaptureFaceMips(gfx::Encoder& encoder, const std::uint32_t face) {
+    if (m_probeCapture.faceMipCount <= 1 || face >= kProbeCaptureFaceCount ||
+        !m_probeCapture.color[face].valid() || !m_fullscreenVertexBuffer.valid() ||
+        !m_probeMipParams.valid()) {
+        return;
+    }
+    const gfx::ProgramHandle program =
+        m_shaderLibrary.program(shader::ProgramKey{shader::PassId::ProbeDownsample, 0, 0});
+    if (!program.valid()) {
+        m_probeCapture.faceMipCount = 1;
+        HBG_LOGW("probes: source mip downsample program unavailable; using mip 0 for convolution");
+        return;
+    }
+
+    for (uint32_t mip = 1; mip < m_probeCapture.faceMipCount; ++mip) {
+        const uint32_t sourceSizeValue = m_probeCapture.resolution >> (mip - 1);
+        const uint16_t sourceSize =
+            static_cast<uint16_t>(sourceSizeValue > 0 ? sourceSizeValue : 1);
+        const uint32_t targetSizeValue = m_probeCapture.resolution >> mip;
+        const uint16_t targetSize =
+            static_cast<uint16_t>(targetSizeValue > 0 ? targetSizeValue : 1);
+        const gfx::FrameBufferHandle target = m_probeCapture.mipFrameBuffers[face][mip];
+        if (!target.valid()) {
+            continue;
+        }
+
+        const bgfx::ViewId view = static_cast<bgfx::ViewId>(
+            kProbeCaptureMipViewBase + face * kProbeCaptureMaxMips + mip);
+        encoder.setViewName(view, "probes.captureMip");
+        encoder.setViewRect(view, 0, 0, targetSize, targetSize);
+        encoder.setViewFrameBuffer(view, target);
+        encoder.setViewClear(view, BGFX_CLEAR_NONE, 0, 1.0f, 0);
+        encoder.setState(gfx::state::kNoDepth);
+        const Vec4 params(1.0f / static_cast<float>(sourceSize),
+                          1.0f / static_cast<float>(sourceSize), 0.0f, 0.0f);
+        encoder.setUniform(m_probeMipParams, &params, 1);
+        encoder.setTextureMip(0, m_probeCaptureSamplers[0], m_probeCapture.color[face],
+                              static_cast<uint8_t>(mip - 1), 1,
+                              BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
+        encoder.setVertexBuffer(0, m_fullscreenVertexBuffer);
+        encoder.submit(view, program);
+    }
+}
+
+void ForwardRenderer::renderProbeCaptureFaces(gfx::Encoder& encoder, const RenderScene& scene) {
+    if (!m_probeCapture.active || !m_probeCapture.resourcesReady || m_resources == nullptr) {
+        return;
+    }
+    const ReflectionProbe* probe = m_probeManager.descriptor(m_probeCapture.probeIndex);
+    if (probe == nullptr) {
+        m_probeCapture.active = false;
+        return;
+    }
+    m_probeCapture.cookieBindings.erase(
+        std::remove_if(m_probeCapture.cookieBindings.begin(), m_probeCapture.cookieBindings.end(),
+                       [this](const ProbeCaptureState::CookieBinding& entry) {
+                           return entry.frameIndex != m_frameIndex;
+                       }),
+        m_probeCapture.cookieBindings.end());
+    const bool hasAwaitingBlit =
+        std::any_of(m_probeCapture.awaitingBlit.begin(), m_probeCapture.awaitingBlit.end(),
+                    [](bool pending) { return pending; });
+    if (m_probeCapture.remainingSteps == 0 && !hasAwaitingBlit) {
+        return;
+    }
+
+    const std::uint16_t resolution = m_probeCapture.resolution;
+    const bool homogeneousDepth = bgfx::getCaps() != nullptr && bgfx::getCaps()->homogeneousDepth;
+    const ViewState previousViewState = m_viewState;
+    const gfx::generated::GlobalUniforms previousGlobalUniforms = m_globalUniforms;
+    const gfx::generated::PassUniforms previousPassUniforms = m_passUniforms;
+    const gfx::generated::ClusterUniforms previousClusterUniforms = m_clusterUniforms;
+    const bool previousDepthPrepass = m_depthPrepassActive;
+    const gfx::TextureHandle environment =
+        m_skyManager.valid() ? m_skyManager.texture() : m_environmentFallback;
+    const uint32_t clearColor = packClearColor(m_ambientColor);
+
+    for (uint32_t face = 0; face < kProbeCaptureFaceCount; ++face) {
+        if (!m_probeCapture.awaitingBlit[face]) {
+            continue;
+        }
+        asset::ImageAsset& image = m_probeCapture.faces[face];
+        image.name = probe->name + "_face_" + std::to_string(face);
+        image.width = resolution;
+        image.height = resolution;
+        image.format = gfx::TextureFormat::RGBA32F;
+        image.pixels.resize(static_cast<std::size_t>(resolution) * resolution * 16u);
+
+        const bgfx::ViewId blitView =
+            static_cast<bgfx::ViewId>(kProbeCaptureBlitViewBase + face);
+        bgfx::blit(blitView,
+                   {.handle = m_resources->native(m_probeCapture.readback[face]), .width = resolution,
+                    .height = resolution},
+                   {.handle = m_resources->native(m_probeCapture.color[face]), .width = resolution,
+                    .height = resolution});
+        bgfx::touch(blitView);
+        m_probeCapture.readbackFrames[face] =
+            bgfx::read({.handle = m_resources->native(m_probeCapture.readback[face]),
+                        .width = resolution,
+                        .height = resolution},
+                       image.pixels.data());
+        m_probeCapture.awaitingBlit[face] = false;
+        m_probeCapture.readbackPending[face] = m_probeCapture.readbackFrames[face] != 0;
+        m_probeCapture.faceReady[face] = false;
+        if (!m_probeCapture.readbackPending[face] && !m_probeCapture.warningLogged) {
+            HBG_LOGW("probes: realtime capture readback failed for face {}", face);
+            m_probeCapture.warningLogged = true;
+            m_probeCapture.active = false;
+        }
+    }
+
+    const bool timeSliced = probe->timeSlicing;
+    for (uint32_t face = 0; face < kProbeCaptureFaceCount; ++face) {
+        const ReflectionProbeRenderSteps step =
+            static_cast<ReflectionProbeRenderSteps>(1u << face);
+        if ((m_probeCapture.remainingSteps & step) == 0) {
+            continue;
+        }
+
+        Camera captureCamera;
+        captureCamera.name = "probe_capture_face_" + std::to_string(face);
+        captureCamera.world = inverse(reflectionProbeFaceView(probe->position, face));
+        captureCamera.yfov = 1.57079632679f;
+        captureCamera.aspect = 1.0f;
+        captureCamera.nearClip = std::max(m_camera.nearClip, 0.01f);
+        captureCamera.farClip = std::max(m_camera.farClip, 100.0f);
+
+        m_viewState = ViewState{};
+        m_viewState.update(captureCamera, resolution, resolution, 1.0f, false, homogeneousDepth);
+        m_depthPrepassActive = false;
+        updateGlobalUniforms();
+
+        DrawListDesc captureDesc;
+        captureDesc.passTags = kForwardPassMask;
+        captureDesc.sortingCriteria = kOpaqueSortingCriteria;
+        if (m_frameSettings.isEnabled(FrameSettingsField::OpaqueObjects)) {
+            captureDesc.queueRange = kRenderQueueRangeAllOpaque;
+            if (m_ecsDrawSource != nullptr) {
+                m_probeCaptureOpaqueDrawList.buildFromSource(*m_ecsDrawSource, m_viewState, captureDesc);
+            } else {
+                m_probeCaptureOpaqueDrawList.build(scene, m_viewState, captureDesc);
+            }
+        } else {
+            m_probeCaptureOpaqueDrawList.clear();
+        }
+
+        if (m_frameSettings.isEnabled(FrameSettingsField::TransparentObjects)) {
+            captureDesc.queueRange = kRenderQueueRangeAllTransparentWithLowRes;
+            captureDesc.sortingCriteria = kTransparentSortingCriteria;
+            if (m_ecsDrawSource != nullptr) {
+                m_probeCaptureTransparentDrawList.buildFromSource(*m_ecsDrawSource, m_viewState, captureDesc);
+            } else {
+                m_probeCaptureTransparentDrawList.build(scene, m_viewState, captureDesc);
+            }
+        } else {
+            m_probeCaptureTransparentDrawList.clear();
+        }
+
+        m_probeCaptureLightBuilder.build(
+            scene, m_viewState.cameraPosition(), m_viewState.cameraForward(), captureCamera.farClip, false,
+            false, &m_shadowSettings, m_lightListCapacity, m_pipelineSettings.supportLightLayers,
+            &m_viewState.constants().frustumPlanes);
+        const bool useCaptureShadows = m_probeCaptureShadowReady && shadowsActive();
+        const bool copyMainShadows =
+            !useCaptureShadows && m_shadowManager.valid() && m_shadowManager.shadowedLightCount() > 0;
+        m_probeCaptureLightBuilder.copyShadowAndCookieBindingsFrom(m_lightBuilder, copyMainShadows);
+        if (useCaptureShadows) {
+            m_probeCaptureShadowManager.update(scene, m_viewState.constants(), captureCamera,
+                                              m_probeCaptureLightBuilder);
+        }
+
+        bool cookieAtlasDirty = false;
+        uint32_t cookieLightCount = 0;
+        const std::vector<const Light*>& captureLights = m_probeCaptureLightBuilder.selectedLights();
+        for (uint32_t lightIndex = 0; lightIndex < captureLights.size(); ++lightIndex) {
+            const Light* light = captureLights[lightIndex];
+            if (light == nullptr || light->cookieMode == LightCookieMode::None) {
+                continue;
+            }
+            const uint32_t cookieTexel = lightIndex * kGpuLightTexels + 7;
+            if (m_probeCaptureLightBuilder.data().texels[cookieTexel].z > 0.0f) {
+                ++cookieLightCount;
+                continue;
+            }
+            const auto binding = std::find_if(
+                m_probeCapture.cookieBindings.begin(), m_probeCapture.cookieBindings.end(),
+                [light, frameIndex = m_frameIndex](const ProbeCaptureState::CookieBinding& entry) {
+                    return entry.light == light && entry.frameIndex == frameIndex;
+                });
+            if (binding != m_probeCapture.cookieBindings.end()) {
+                m_probeCaptureLightBuilder.setCookieAtlas(lightIndex, binding->tileIndex,
+                                                          binding->scaleOffset);
+                ++cookieLightCount;
+                continue;
+            }
+            uint32_t tileIndex = 0;
+            Vec4 scaleOffset;
+            if (m_cookieAtlas.allocate(*light, &tileIndex, &scaleOffset)) {
+                m_probeCaptureLightBuilder.setCookieAtlas(lightIndex, tileIndex, scaleOffset);
+                m_probeCapture.cookieBindings.push_back(
+                    ProbeCaptureState::CookieBinding{light, tileIndex, m_frameIndex, scaleOffset});
+                cookieAtlasDirty = true;
+                ++cookieLightCount;
+            }
+        }
+        if (cookieAtlasDirty) {
+            uploadCookieAtlas();
+        }
+        m_probeCapture.shadowedLights = m_probeCaptureLightBuilder.data().shadowedCount;
+        m_probeCapture.cookieLights = cookieLightCount;
+
+        const GpuLightData& captureLightData = m_probeCaptureLightBuilder.data();
+        uploadLightData(captureLightData);
+        m_passUniforms.lightDirection =
+            Vec4(captureLightData.primaryDirection.x, captureLightData.primaryDirection.y,
+                 captureLightData.primaryDirection.z, captureLightData.primaryIntensity);
+        m_passUniforms.lightColor =
+            Vec4(captureLightData.primaryColor.x, captureLightData.primaryColor.y,
+                 captureLightData.primaryColor.z, 0.0f);
+        m_passUniforms.lightCounts =
+            Vec4(static_cast<float>(captureLightData.lightCount),
+                 static_cast<float>(captureLightData.directionalCount),
+                 static_cast<float>(captureLightData.punctualCount),
+                 static_cast<float>(captureLightData.shadowedCount));
+        m_passUniforms.lightListParams.w = 0.0f;
+        m_passUniforms.lightListParams2.z = 0.0f;
+        m_clusterUniforms.depthParams.w = 0.0f;
+        if (useCaptureShadows) {
+            renderProbeCaptureShadowPasses(encoder, scene, face);
+            applyProbeCaptureShadowUniforms();
+        }
+        HBG_LOGD("probes: capture face {} culling opaque={} transparent={} lights={} shadowed={} cookies={} "
+                 "shadowRequests={}",
+                 face, m_probeCaptureOpaqueDrawList.size(), m_probeCaptureTransparentDrawList.size(),
+                 captureLightData.lightCount, captureLightData.shadowedCount, cookieLightCount,
+                 useCaptureShadows ? m_probeCaptureShadowManager.requests().size() : 0);
+
+        const bgfx::ViewId view = static_cast<bgfx::ViewId>(kProbeCaptureViewBase + face);
+        encoder.setViewRect(view, 0, 0, resolution, resolution);
+        encoder.setViewFrameBuffer(view, m_probeCapture.frameBuffers[face]);
+        encoder.setViewTransform(view, m_viewState.constants().view.data(),
+                                 m_viewState.constants().proj.data());
+        encoder.setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, clearColor, 1.0f, 0);
+        m_forwardShadowManagerOverride = useCaptureShadows ? &m_probeCaptureShadowManager : nullptr;
+        if (m_skyManager.valid()) {
+            renderSkyPass(encoder, view, m_probeCapture.frameBuffers[face], environment);
+        }
+        renderForwardPass(encoder, view, m_probeCapture.frameBuffers[face], scene, false, false, {},
+                          &m_probeCaptureOpaqueDrawList);
+        renderForwardPass(encoder, view, m_probeCapture.frameBuffers[face], scene, true, false, {},
+                          &m_probeCaptureTransparentDrawList);
+        m_forwardShadowManagerOverride = nullptr;
+        encoder.touch(view);
+        renderProbeCaptureFaceMips(encoder, face);
+        if (m_probeCapture.gpuDirect) {
+            m_probeCapture.faceReady[face] = true;
+        } else {
+            m_probeCapture.awaitingBlit[face] = true;
+        }
+
+        m_probeCapture.remainingSteps &=
+            static_cast<ReflectionProbeRenderSteps>(~step);
+        if (timeSliced) {
+            break;
+        }
+    }
+
+    m_forwardShadowManagerOverride = nullptr;
+    m_viewState = previousViewState;
+    m_globalUniforms = previousGlobalUniforms;
+    m_passUniforms = previousPassUniforms;
+    m_clusterUniforms = previousClusterUniforms;
+    m_depthPrepassActive = previousDepthPrepass;
+    uploadLightData();
+}
+
 void ForwardRenderer::submitHiZReadback() {
     if (!m_ecsOcclusionEnabled || m_ecsDrawSource == nullptr || !m_hiZMaxRecorded ||
         m_hiZReadbackPending || !m_hiZReadbackTexture.valid() || m_resources == nullptr ||
@@ -3814,6 +4788,9 @@ void ForwardRenderer::addSelectionOutlinePass(RenderGraph& graph,
 void ForwardRenderer::renderPickingPass(gfx::Encoder& encoder, const bgfx::ViewId view,
                                         const gfx::FrameBufferHandle frameBuffer,
                                         const uint16_t width, const uint16_t height) {
+    m_pickInstancedDraws = 0;
+    m_pickInstancedInstances = 0;
+    m_pickFallbackDraws = 0;
     if (m_resources == nullptr || !m_pickViewProjUniform.valid() ||
         !m_pickModelUniform.valid() || !m_pickIdUniform.valid()) {
         return;
@@ -3823,16 +4800,36 @@ void ForwardRenderer::renderPickingPass(gfx::Encoder& encoder, const bgfx::ViewI
     if (!program.valid()) {
         return;
     }
+    const gfx::ProgramHandle alphaClipProgram =
+        m_shaderLibrary.program(shader::ProgramKey{shader::PassId::PickingAlphaClip, 0, 0});
+    const gfx::ProgramHandle instancedProgram =
+        m_pickInstancingEnabled
+            ? m_shaderLibrary.program(shader::ProgramKey{shader::PassId::PickingInstanced, 0, 0})
+            : gfx::ProgramHandle{};
+    const gfx::ProgramHandle alphaClipInstancedProgram =
+        m_pickInstancingEnabled
+            ? m_shaderLibrary.program(
+                  shader::ProgramKey{shader::PassId::PickingAlphaClipInstanced, 0, 0})
+            : gfx::ProgramHandle{};
 
     encoder.setViewRect(view, 0, 0, width, height);
     encoder.setViewFrameBuffer(view, frameBuffer);
     encoder.setViewClear(view, BGFX_CLEAR_COLOR, 0x00000000, 1.0f, 0);
 
     const std::vector<GpuMesh>& meshes = m_materialSystem.meshes();
+    const std::vector<GpuMaterial>& materials = m_materialSystem.materials();
+    const gfx::UniformHandle baseColorSampler = m_materialSystem.samplers().baseColorMap;
     const bool transparentVisible =
         m_frameSettings.isEnabled(FrameSettingsField::TransparentObjects);
     const bool opaqueVisible = m_frameSettings.isEnabled(FrameSettingsField::OpaqueObjects);
-    for (const EcsPickInstance& instance : m_pickInstances) {
+
+    using PickGroupKey = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, bool>;
+    const bool instancing = m_pickInstancingEnabled && instancedProgram.valid();
+    std::map<PickGroupKey, std::vector<uint32_t>> groups;
+    std::vector<uint32_t> fallback;
+    fallback.reserve(m_pickInstances.size());
+    for (uint32_t index = 0; index < m_pickInstances.size(); ++index) {
+        const EcsPickInstance& instance = m_pickInstances[index];
         if ((instance.transparent && !transparentVisible) ||
             (!instance.transparent && !opaqueVisible) || instance.meshIndex >= meshes.size()) {
             continue;
@@ -3842,8 +4839,94 @@ void ForwardRenderer::renderPickingPass(gfx::Encoder& encoder, const bgfx::ViewI
             continue;
         }
         const uint32_t id = instance.id();
-        if (id == 0 || id > 0x00ffffffu) {
+        if (id == 0 || id > kPickIdMask) {
             continue;
+        }
+        if (!instancing || (m_skinComputeActive && instance.deformedVertexOffset != UINT32_MAX &&
+                            instance.deformedVertexCount != 0)) {
+            fallback.push_back(index);
+            continue;
+        }
+        bool alphaClip = false;
+        if (instance.alphaClip) {
+            if (!alphaClipInstancedProgram.valid() || !baseColorSampler.valid() ||
+                instance.materialIndex >= materials.size() ||
+                !materials[instance.materialIndex].baseColorTexture.valid()) {
+                fallback.push_back(index);
+                continue;
+            }
+            alphaClip = true;
+        }
+        const uint32_t materialIndex = alphaClip ? instance.materialIndex : UINT32_MAX;
+        groups[PickGroupKey{instance.meshIndex, instance.indexOffset, instance.indexCount,
+                            materialIndex, alphaClip}]
+            .push_back(index);
+    }
+
+    for (const auto& [key, groupInstances] : groups) {
+        const auto [meshIndex, indexOffset, indexCount, materialIndex, alphaClip] = key;
+        const uint32_t count = static_cast<uint32_t>(groupInstances.size());
+        if (count == 0) {
+            continue;
+        }
+        if (gfx::InstanceData::available(count, kPickInstanceStride) < count) {
+            fallback.insert(fallback.end(), groupInstances.begin(), groupInstances.end());
+            continue;
+        }
+        gfx::InstanceData instances;
+        if (!instances.allocate(count, kPickInstanceStride)) {
+            fallback.insert(fallback.end(), groupInstances.begin(), groupInstances.end());
+            continue;
+        }
+        float* data = instances.floats();
+        for (uint32_t index = 0; index < count; ++index) {
+            const EcsPickInstance& instance = m_pickInstances[groupInstances[index]];
+            const uint32_t id = instance.id();
+            float* destination = data + static_cast<std::size_t>(index) * kPickInstanceFloatCount;
+            std::memcpy(destination, instance.world.data(), 16 * sizeof(float));
+            destination[16] = static_cast<float>(id & 0xffu) / 255.0f;
+            destination[17] = static_cast<float>((id >> 8u) & 0xffu) / 255.0f;
+            destination[18] = static_cast<float>((id >> 16u) & 0xffu) / 255.0f;
+            destination[19] = pickAlphaThreshold(instance);
+        }
+        const GpuMesh& mesh = meshes[meshIndex];
+        encoder.setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                         BGFX_STATE_DEPTH_TEST_LEQUAL);
+        encoder.setUniform(m_pickViewProjUniform,
+                           m_viewState.constants().nonJitteredViewProj.data());
+        encoder.setInstanceDataBuffer(instances);
+        encoder.setVertexBuffer(0, mesh.vertexBuffer);
+        encoder.setIndexBuffer(mesh.indexBuffer, indexOffset, indexCount);
+        if (alphaClip) {
+            encoder.setTexture(0, baseColorSampler, materials[materialIndex].baseColorTexture);
+        }
+        encoder.submit(view, alphaClip ? alphaClipInstancedProgram : instancedProgram);
+        ++m_pickInstancedDraws;
+        m_pickInstancedInstances += count;
+    }
+
+    for (const uint32_t index : fallback) {
+        if (index >= m_pickInstances.size()) {
+            continue;
+        }
+        const EcsPickInstance& instance = m_pickInstances[index];
+        if ((instance.transparent && !transparentVisible) ||
+            (!instance.transparent && !opaqueVisible) || instance.meshIndex >= meshes.size()) {
+            continue;
+        }
+        const GpuMesh& mesh = meshes[instance.meshIndex];
+        if (!mesh.vertexBuffer.valid() || !mesh.indexBuffer.valid() || instance.indexCount == 0) {
+            continue;
+        }
+        const uint32_t id = instance.id();
+        if (id == 0 || id > kPickIdMask) {
+            continue;
+        }
+        const GpuMaterial* alphaClipMaterial = nullptr;
+        if (instance.alphaClip && alphaClipProgram.valid() && baseColorSampler.valid() &&
+            instance.materialIndex < materials.size() &&
+            materials[instance.materialIndex].baseColorTexture.valid()) {
+            alphaClipMaterial = &materials[instance.materialIndex];
         }
         const Vec4 color(static_cast<float>(id & 0xffu) / 255.0f,
                          static_cast<float>((id >> 8u) & 0xffu) / 255.0f,
@@ -3854,9 +4937,15 @@ void ForwardRenderer::renderPickingPass(gfx::Encoder& encoder, const bgfx::ViewI
                            m_viewState.constants().nonJitteredViewProj.data());
         encoder.setUniform(m_pickModelUniform, instance.world.data());
         encoder.setUniform(m_pickIdUniform, &color);
+        if (alphaClipMaterial != nullptr) {
+            const Vec4 alphaClip(instance.baseColorFactor.w, instance.alphaCutoff, 0.0f, 0.0f);
+            encoder.setUniform(m_pickAlphaClipUniform, &alphaClip);
+            encoder.setTexture(0, baseColorSampler, alphaClipMaterial->baseColorTexture);
+        }
         bindPickVertexBuffer(encoder, instance, mesh);
         encoder.setIndexBuffer(mesh.indexBuffer, instance.indexOffset, instance.indexCount);
-        encoder.submit(view, program);
+        encoder.submit(view, alphaClipMaterial != nullptr ? alphaClipProgram : program);
+        ++m_pickFallbackDraws;
     }
 }
 
@@ -4088,6 +5177,10 @@ ForwardRenderer::FrameDiagnostics ForwardRenderer::frameDiagnostics() const {
     diagnostics.ecsPickReadbackPending = pickReadbackPending();
     diagnostics.ecsPickReady = m_pickResult.ready;
     diagnostics.ecsPickSlot = m_pickResult.slot;
+    diagnostics.ecsPickInstancingEnabled = m_pickInstancingEnabled;
+    diagnostics.ecsPickInstancedDraws = m_pickInstancedDraws;
+    diagnostics.ecsPickInstancedInstances = m_pickInstancedInstances;
+    diagnostics.ecsPickFallbackDraws = m_pickFallbackDraws;
     diagnostics.ecsDrawBatches = static_cast<std::uint32_t>(m_opaqueDrawList.batches().size());
     diagnostics.ecsTransparentItems = static_cast<std::uint32_t>(m_transparentDrawList.size());
     for (const DrawItem& item : m_opaqueDrawList.items()) {
@@ -4135,6 +5228,36 @@ ForwardRenderer::FrameDiagnostics ForwardRenderer::frameDiagnostics() const {
     diagnostics.clusterStatsFeatureFlagMismatch = m_clusterStats.featureFlagMismatch;
     diagnostics.skinComputeActive = m_skinComputeActive;
     diagnostics.skinComputeDispatches = m_skinComputeDispatches;
+    diagnostics.probes = m_probeManager.debugInfo();
+    diagnostics.probes.realtimeCaptureActive = m_probeCapture.active;
+    diagnostics.probes.realtimeCaptureGpuDirect = m_probeCapture.active && m_probeCapture.gpuDirect;
+    diagnostics.probes.realtimeCaptureReadback =
+        !diagnostics.probes.realtimeCaptureGpuDirect &&
+        std::any_of(m_probeCapture.readbackPending.begin(), m_probeCapture.readbackPending.end(),
+                    [](bool pending) { return pending; });
+    diagnostics.probes.realtimeCapturePending = diagnostics.probes.realtimeCaptureReadback;
+    diagnostics.probes.realtimeCaptureSourceMips =
+        m_probeCapture.active ? m_probeCapture.faceMipCount : 0;
+    diagnostics.probes.realtimeCaptureProbe =
+        m_probeCapture.active ? static_cast<std::uint32_t>(m_probeCapture.probeIndex) : UINT32_MAX;
+    diagnostics.probes.realtimeCaptureFacesReady = static_cast<std::uint32_t>(
+        std::count(m_probeCapture.faceReady.begin(), m_probeCapture.faceReady.end(), true));
+    diagnostics.probes.realtimeCaptureOpaqueItems =
+        m_probeCapture.active ? static_cast<std::uint32_t>(m_probeCaptureOpaqueDrawList.size()) : 0;
+    diagnostics.probes.realtimeCaptureTransparentItems =
+        m_probeCapture.active ? static_cast<std::uint32_t>(m_probeCaptureTransparentDrawList.size()) : 0;
+    diagnostics.probes.realtimeCaptureLights =
+        m_probeCapture.active ? m_probeCaptureLightBuilder.data().lightCount : 0;
+    diagnostics.probes.realtimeCaptureShadowedLights =
+        m_probeCapture.active ? m_probeCapture.shadowedLights : 0;
+    diagnostics.probes.realtimeCaptureShadowRequests =
+        m_probeCapture.active && m_probeCaptureShadowReady
+            ? static_cast<std::uint32_t>(m_probeCaptureShadowManager.requests().size())
+            : 0;
+    diagnostics.probes.realtimeCaptureCookieLights =
+        m_probeCapture.active ? m_probeCapture.cookieLights : 0;
+    diagnostics.probes.realtimeCaptureResolution =
+        m_probeCapture.active ? m_probeCapture.resolution : 0;
     return diagnostics;
 }
 
@@ -4285,7 +5408,7 @@ void ForwardRenderer::buildDrawLists(const RenderScene& scene) {
         m_motionVectorDrawList.clear();
     }
 
-    if (shadowsActive() && m_shadowManager.valid()) {
+    if (shadowsActive() && (m_shadowManager.valid() || (m_probeCapture.active && m_probeCaptureShadowReady))) {
         desc.passTags = shaderPassMask(ShaderPass::ShadowCaster);
         desc.queueRange = kRenderQueueRangeAllOpaque;
         desc.sortingCriteria = kOpaqueSortingCriteria;
@@ -6493,24 +7616,25 @@ bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view,
     bindProbeTextures(encoder);
     bindInstancePropertyTexture(encoder, first);
     encoder.setTexture(5, m_lightDataSampler, m_lightDataTexture, BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
-    if (m_shadowManager.directionalTexture().valid()) {
-        encoder.setTexture(6, m_shadowSampler, m_shadowManager.directionalTexture(),
+    const ShadowManager& shadows = activeForwardShadowManager();
+    if (shadows.directionalTexture().valid()) {
+        encoder.setTexture(6, m_shadowSampler, shadows.directionalTexture(),
                            BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT | BGFX_SAMPLER_COMPARE_LEQUAL);
     }
-    if (m_shadowManager.contextBuffer().valid()) {
-        encoder.setStorageBuffer(8, m_shadowManager.contextBuffer(), bgfx::Access::Read);
+    if (shadows.contextBuffer().valid()) {
+        encoder.setStorageBuffer(8, shadows.contextBuffer(), bgfx::Access::Read);
     }
-    if (m_shadowManager.activePunctualTexture().valid()) {
-        encoder.setTexture(9, m_shadowPunctualSampler, m_shadowManager.activePunctualTexture(),
+    if (shadows.activePunctualTexture().valid()) {
+        encoder.setTexture(9, m_shadowPunctualSampler, shadows.activePunctualTexture(),
                            BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT | BGFX_SAMPLER_COMPARE_LEQUAL);
     }
-    if (m_shadowManager.directionalTexture().valid()) {
-        encoder.setTexture(12, m_shadowPointSampler, m_shadowManager.directionalTexture(),
+    if (shadows.directionalTexture().valid()) {
+        encoder.setTexture(12, m_shadowPointSampler, shadows.directionalTexture(),
                            BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
     }
-    const gfx::TextureHandle areaDepth = m_shadowManager.areaRequestCount() > 0
-                                            ? m_shadowManager.activeAreaTexture()
-                                            : m_shadowManager.activePunctualTexture();
+    const gfx::TextureHandle areaDepth = shadows.areaRequestCount() > 0
+                                            ? shadows.activeAreaTexture()
+                                            : shadows.activePunctualTexture();
     if (areaDepth.valid()) {
         encoder.setTexture(13, m_shadowPointPunctualSampler, areaDepth,
                            BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
@@ -6560,8 +7684,10 @@ bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view,
 }
 
 void ForwardRenderer::renderShadowPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
-                                       const RenderScene& scene, uint32_t requestIndex) {
-    if (!shadowsActive() || !m_shadowManager.valid() || requestIndex >= m_shadowManager.requests().size()) {
+                                       const RenderScene& scene, uint32_t requestIndex,
+                                       ShadowManager* shadowManagerOverride) {
+    ShadowManager& shadowManager = shadowManagerOverride != nullptr ? *shadowManagerOverride : m_shadowManager;
+    if (!shadowsActive() || !shadowManager.valid() || requestIndex >= shadowManager.requests().size()) {
         return;
     }
     const gfx::ProgramHandle shadowProgram = m_shaderLibrary.program(shader::ProgramKey{shader::PassId::Shadow, 0, 0});
@@ -6569,18 +7695,18 @@ void ForwardRenderer::renderShadowPass(gfx::Encoder& encoder, bgfx::ViewId view,
         return;
     }
 
-    const ShadowRequest& request = m_shadowManager.requests()[requestIndex];
+    const ShadowRequest& request = shadowManager.requests()[requestIndex];
     if (request.isCached) {
-        m_shadowManager.beginCachedPass(encoder, view, frameBuffer, request.atlasSize);
+        shadowManager.beginCachedPass(encoder, view, frameBuffer, request.atlasSize);
         return;
     }
-    if (m_shadowGpuCullingActive && m_shadowGpuIndirectActive &&
+    if (shadowManagerOverride == nullptr && m_shadowGpuCullingActive && m_shadowGpuIndirectActive &&
         renderGpuShadowPass(encoder, view, frameBuffer, scene, request, requestIndex)) {
         return;
     }
     m_passUniforms.shadowMatrix = request.worldToShadow;
     m_passUniforms.shadowViewProj = request.viewProj;
-    m_shadowManager.beginPass(encoder, view, frameBuffer, request);
+    shadowManager.beginPass(encoder, view, frameBuffer, request);
 
     DrawList shadowList;
     shadowList.buildCulled(m_shadowDrawList, request.frustumPlanes);
@@ -7457,7 +8583,7 @@ void ForwardRenderer::renderGBufferPass(gfx::Encoder& encoder, bgfx::ViewId view
 
 void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                                         const RenderScene& scene, bool transparent, bool forwardOnly,
-                                        gfx::TextureHandle contactShadow) {
+                                        gfx::TextureHandle contactShadow, const DrawList* listOverride) {
     const FrameSettingsField visibility =
         transparent ? FrameSettingsField::TransparentObjects : FrameSettingsField::OpaqueObjects;
     if (!m_frameSettings.isEnabled(visibility)) {
@@ -7537,24 +8663,25 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
         bindProbeTextures(encoder);
         bindInstancePropertyTexture(encoder, item);
         encoder.setTexture(5, m_lightDataSampler, m_lightDataTexture, BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
-        if (m_shadowManager.directionalTexture().valid()) {
-            encoder.setTexture(6, m_shadowSampler, m_shadowManager.directionalTexture(),
+        const ShadowManager& shadows = activeForwardShadowManager();
+        if (shadows.directionalTexture().valid()) {
+            encoder.setTexture(6, m_shadowSampler, shadows.directionalTexture(),
                                BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT | BGFX_SAMPLER_COMPARE_LEQUAL);
         }
-        if (m_shadowManager.contextBuffer().valid()) {
-            encoder.setStorageBuffer(8, m_shadowManager.contextBuffer(), bgfx::Access::Read);
+        if (shadows.contextBuffer().valid()) {
+            encoder.setStorageBuffer(8, shadows.contextBuffer(), bgfx::Access::Read);
         }
-        if (m_shadowManager.activePunctualTexture().valid()) {
-            encoder.setTexture(9, m_shadowPunctualSampler, m_shadowManager.activePunctualTexture(),
+        if (shadows.activePunctualTexture().valid()) {
+            encoder.setTexture(9, m_shadowPunctualSampler, shadows.activePunctualTexture(),
                                BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT | BGFX_SAMPLER_COMPARE_LEQUAL);
         }
-        if (m_shadowManager.directionalTexture().valid()) {
-            encoder.setTexture(12, m_shadowPointSampler, m_shadowManager.directionalTexture(),
+        if (shadows.directionalTexture().valid()) {
+            encoder.setTexture(12, m_shadowPointSampler, shadows.directionalTexture(),
                                BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
         }
-        const gfx::TextureHandle areaDepth = m_shadowManager.areaRequestCount() > 0
-                                                ? m_shadowManager.activeAreaTexture()
-                                                : m_shadowManager.activePunctualTexture();
+        const gfx::TextureHandle areaDepth = shadows.areaRequestCount() > 0
+                                                ? shadows.activeAreaTexture()
+                                                : shadows.activePunctualTexture();
         if (areaDepth.valid()) {
             encoder.setTexture(13, m_shadowPointPunctualSampler, areaDepth,
                                BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
@@ -7593,7 +8720,9 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
         encoder.submit(view, program, depth);
     };
 
-    const DrawList& list = forwardOnly ? m_forwardOpaqueDrawList : forwardDrawList(transparent);
+    const DrawList& list =
+        listOverride != nullptr ? *listOverride
+                                : (forwardOnly ? m_forwardOpaqueDrawList : forwardDrawList(transparent));
     if (transparent) {
         for (const DrawItem& item : list.items()) {
             drawItem(item);
@@ -8094,6 +9223,20 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     if (!m_valid || width == 0 || height == 0) {
         return;
     }
+    if (m_resources != nullptr && !m_materialSystem.sync(*m_resources, scene)) {
+        if (!m_sceneAssetSyncFailed) {
+            HBG_LOGE("forward renderer: scene asset sync failed");
+            m_sceneAssetSyncFailed = true;
+        }
+        return;
+    }
+    m_sceneAssetSyncFailed = false;
+    if (m_resources != nullptr && scene.lightmapRevision != m_lightmapRevision) {
+        m_lightmapRevision = scene.lightmapRevision;
+        if (!ensureLightmapTexture(*m_resources, scene)) {
+            HBG_LOGW("lightmap: texture array upload failed; lightmapped entities will be dark");
+        }
+    }
     if (width != m_width || height != m_height) {
         resize(width, height);
     }
@@ -8110,6 +9253,9 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     m_gpuLightListActive = false;
     m_gpuLightListPasses = 0;
     updateCamera(scene, width, height);
+    if (m_resources != nullptr) {
+        pollProbeCaptureReadback();
+    }
     ensureLightListTexture(m_viewState.renderWidth(), m_viewState.renderHeight());
     if (m_gpuLightListEnabled) {
         ensureLightBigTileTexture(m_viewState.renderWidth(), m_viewState.renderHeight());
@@ -8119,6 +9265,7 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
         ensureLightListBuffers(m_viewState.renderWidth(), m_viewState.renderHeight());
     }
     updateLights(scene);
+    tryStartProbeCapture();
     const float deltaTime = m_hasLastRenderTime ? std::max(time - m_lastRenderTime, 0.0f) : 1.0f / 60.0f;
     m_lastRenderTime = time;
     m_hasLastRenderTime = true;
@@ -8962,6 +10109,7 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     }
 
     if (graphExecuted) {
+        renderProbeCaptureFaces(encoder, scene);
         submitClusterStatsReadback();
         submitHiZReadback();
         submitPickReadback();
@@ -8993,11 +10141,16 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
     }
     releaseEcsIndirectBuffers();
     releaseShadowGpuBuffers();
+    releaseProbeCaptureShadowResources();
+    m_forwardShadowManagerOverride = nullptr;
     m_shaderLibrary.shutdown(resources);
     m_materialSystem.shutdown(resources);
     m_shadowManager.shutdown(resources);
     m_skyManager.shutdown(resources);
+    releaseProbeCaptureResources();
+    m_probeCapture = {};
     m_probeManager.shutdown(resources);
+    m_probeGpuAtlasSupported = false;
 
     if (m_environmentFallback.valid()) {
         resources.destroyTexture(m_environmentFallback);
@@ -9019,9 +10172,28 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
         resources.destroyUniform(m_lightmapSampler);
         m_lightmapSampler = {};
     }
+    m_lightmapRevision = 0;
     if (m_probeArraySampler.valid()) {
         resources.destroyUniform(m_probeArraySampler);
         m_probeArraySampler = {};
+    }
+    for (gfx::UniformHandle& sampler : m_probeCaptureSamplers) {
+        if (sampler.valid()) {
+            resources.destroyUniform(sampler);
+            sampler = {};
+        }
+    }
+    if (m_probeMipParams.valid()) {
+        resources.destroyUniform(m_probeMipParams);
+        m_probeMipParams = {};
+    }
+    if (m_probeConvolveParams.valid()) {
+        resources.destroyUniform(m_probeConvolveParams);
+        m_probeConvolveParams = {};
+    }
+    if (m_probeConvolveParams2.valid()) {
+        resources.destroyUniform(m_probeConvolveParams2);
+        m_probeConvolveParams2 = {};
     }
     if (m_cookieAtlasSampler.valid()) {
         resources.destroyUniform(m_cookieAtlasSampler);
@@ -9222,6 +10394,10 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
     if (m_pickIdUniform.valid()) {
         resources.destroyUniform(m_pickIdUniform);
         m_pickIdUniform = {};
+    }
+    if (m_pickAlphaClipUniform.valid()) {
+        resources.destroyUniform(m_pickAlphaClipUniform);
+        m_pickAlphaClipUniform = {};
     }
     if (m_shadowAtlasSampler.valid()) {
         resources.destroyUniform(m_shadowAtlasSampler);

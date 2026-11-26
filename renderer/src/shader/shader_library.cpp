@@ -267,7 +267,12 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto debugShadowFilter = backend->find("debugShadowFilter");
     const auto ui = backend->find("ui");
     const auto picking = backend->find("picking");
+    const auto pickingAlphaClip = backend->find("pickingAlphaClip");
+    const auto pickingInstanced = backend->find("pickingInstanced");
+    const auto pickingAlphaClipInstanced = backend->find("pickingAlphaClipInstanced");
     const auto selectionOutline = backend->find("selectionOutline");
+    const auto probeDownsample = backend->find("probeDownsample");
+    const auto probeConvolve = backend->find("probeConvolve");
     if (forward == backend->end() || forwardInstanced == backend->end() ||
         forwardUnlit == backend->end() || forwardUnlitInstanced == backend->end() ||
         forwardBaseColorInstanced == backend->end() || forwardUnlitBaseColorInstanced == backend->end() ||
@@ -323,7 +328,11 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
         dofGatherPass == backend->end() || dofCombinePass == backend->end() ||
         debugDofCocPass == backend->end() || debugFxaaPass == backend->end() ||
         motionBlurPass == backend->end() || ui == backend->end() ||
-        picking == backend->end() || selectionOutline == backend->end()) {
+        picking == backend->end() || pickingAlphaClip == backend->end() ||
+        pickingInstanced == backend->end() ||
+        pickingAlphaClipInstanced == backend->end() ||
+        selectionOutline == backend->end() || probeDownsample == backend->end() ||
+        probeConvolve == backend->end()) {
         HBG_LOGE("shader manifest backend '{}' is incomplete", m_backend);
         return false;
     }
@@ -541,7 +550,12 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.debugShadowFilter = readFiles(*debugShadowFilter, false);
     m_files.ui = readFiles(*ui, false);
     m_files.picking = readFiles(*picking, false);
+    m_files.pickingAlphaClip = readFiles(*pickingAlphaClip, false);
+    m_files.pickingInstanced = readFiles(*pickingInstanced, false);
+    m_files.pickingAlphaClipInstanced = readFiles(*pickingAlphaClipInstanced, false);
     m_files.selectionOutline = readFiles(*selectionOutline, false);
+    m_files.probeDownsample = readFiles(*probeDownsample, false);
+    m_files.probeConvolve = readCompute(*probeConvolve);
     m_valid = !m_files.forward.vertex.empty() && !m_files.forward.fragments.empty() &&
               !m_files.forwardInstanced.vertex.empty() && !m_files.forwardInstanced.fragments.empty() &&
               !m_files.forwardUnlit.vertex.empty() && !m_files.forwardUnlit.fragments.empty() &&
@@ -614,8 +628,16 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.motionBlur.fragments.empty() &&
               !m_files.ui.vertex.empty() && !m_files.ui.fragments.empty() &&
               !m_files.picking.vertex.empty() && !m_files.picking.fragments.empty() &&
+              !m_files.pickingAlphaClip.vertex.empty() &&
+              !m_files.pickingAlphaClip.fragments.empty() &&
+              !m_files.pickingInstanced.vertex.empty() &&
+              !m_files.pickingInstanced.fragments.empty() &&
+              !m_files.pickingAlphaClipInstanced.vertex.empty() &&
+              !m_files.pickingAlphaClipInstanced.fragments.empty() &&
               !m_files.selectionOutline.vertex.empty() &&
-              !m_files.selectionOutline.fragments.empty();
+              !m_files.selectionOutline.fragments.empty() &&
+              !m_files.probeDownsample.vertex.empty() && !m_files.probeDownsample.fragments.empty() &&
+              !m_files.probeConvolve.compute.empty();
     if (!m_valid) {
         HBG_LOGE("shader manifest backend '{}' has invalid pass entries", m_backend);
     }
@@ -1149,8 +1171,28 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         files = &m_files.picking;
         variant = 0;
         break;
+    case PassId::PickingAlphaClip:
+        files = &m_files.pickingAlphaClip;
+        variant = 0;
+        break;
+    case PassId::PickingInstanced:
+        files = &m_files.pickingInstanced;
+        variant = 0;
+        break;
+    case PassId::PickingAlphaClipInstanced:
+        files = &m_files.pickingAlphaClipInstanced;
+        variant = 0;
+        break;
     case PassId::SelectionOutline:
         files = &m_files.selectionOutline;
+        variant = 0;
+        break;
+    case PassId::ProbeDownsample:
+        files = &m_files.probeDownsample;
+        variant = 0;
+        break;
+    case PassId::ProbeConvolve:
+        files = &m_files.probeConvolve;
         variant = 0;
         break;
     }

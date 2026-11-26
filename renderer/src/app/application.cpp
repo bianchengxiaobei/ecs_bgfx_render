@@ -52,11 +52,15 @@ int Application::run(const AppOptions& options) {
             options.debugDisplayMode, options.debugLightClusterSlice, !options.disableLightCluster, options.cameraOrbit,
             !options.disableShadows, options.clusterStatsReadback, m_pipelineSettings, m_frameSettings,
             m_shadowSettings, m_ssaoSettings, m_ssrSettings, m_ssgiSettings, m_postProcessProfile,
-            m_volumetricFogSettings, options.renderScale, options.skyPath, options.skyIntensity, options.skyRotation);
+            m_volumetricFogSettings, options.renderScale, options.skyPath, options.skyIntensity, options.skyRotation,
+            options.probeGpuAtlas.value_or(true));
         shutdown();
         return ok ? 0 : 1;
     }
 
+    if (options.probeGpuAtlas) {
+        m_forwardRenderer.setProbeGpuAtlasEnabled(*options.probeGpuAtlas);
+    }
     if (!options.scenePath.empty() && !loadScene(options.scenePath)) {
         shutdown();
         return 1;
@@ -83,6 +87,7 @@ int Application::run(const AppOptions& options) {
         settings.lightClusterSlice = options.debugLightClusterSlice;
         settings.wireframe = options.debugWireframe;
         settings.shadows = !options.disableShadows;
+        settings.reflectionProbes = m_frameSettings.isEnabled(render::FrameSettingsField::ReflectionProbe);
         settings.hiZOcclusion = options.hiZ || options.debugDisplayMode == render::DebugDisplayMode::HiZ;
         settings.gpuLightList = m_pipelineSettings.supportGpuLightList;
         settings.renderScale = options.renderScale;
@@ -384,6 +389,10 @@ bool Application::loadScene(const std::string& path) {
 
 void Application::shutdown() {
     if (m_device.isValid()) {
+        for (int drainFrame = 0; drainFrame < 2; ++drainFrame) {
+            bgfx::frame();
+            m_device.resources().endFrame();
+        }
         if (m_debugUi.valid()) {
             m_debugUi.shutdown(m_device.resources());
         }
@@ -418,6 +427,7 @@ void Application::frame(const WindowInput& input, double deltaSeconds, bool fina
             diagnostics.ecsOcclusionReadbackPending, diagnostics.ecsOcclusionWidth,
             diagnostics.ecsOcclusionHeight, diagnostics.ecsOcclusionTested,
             diagnostics.ecsOcclusionOccluded);
+        m_debugUi.setProbeDebugInfo(diagnostics.probes);
         m_debugUi.beginFrame(input, width, height, deltaSeconds);
         if (m_debugUi.consumeClusterStatsReadbackRequest() && m_forwardRenderer.valid()) {
             m_forwardRenderer.requestClusterStatsReadback();
@@ -428,6 +438,9 @@ void Application::frame(const WindowInput& input, double deltaSeconds, bool fina
             m_forwardRenderer.setGpuLightListEnabled(settings.gpuLightList);
         }
         m_forwardRenderer.setShadowsEnabled(settings.shadows);
+        if (settings.reflectionProbes != m_forwardRenderer.reflectionProbesEnabled()) {
+            m_forwardRenderer.setReflectionProbesEnabled(settings.reflectionProbes);
+        }
         m_forwardRenderer.setWireframe(settings.wireframe);
         const bool hiZRequested =
             settings.hiZOcclusion || settings.fullscreen == render::DebugDisplayMode::HiZ;

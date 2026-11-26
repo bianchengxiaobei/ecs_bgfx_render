@@ -3,9 +3,14 @@
 #include "core/bounds.h"
 #include "ecs/components.h"
 #include "ecs/systems/frozen.h"
+#include "ecs/systems/lod.h"
 #include "ecs_lighting/lightmap.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <limits>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -86,6 +91,13 @@ std::string imageName(const asset::ImageAsset& image, std::size_t index) {
     return image.name.empty() ? "Image" + std::to_string(index) : image.name;
 }
 
+std::string withPrefix(const std::string_view prefix, std::string name) {
+    if (prefix.empty()) {
+        return name;
+    }
+    return std::string(prefix) + name;
+}
+
 void reserveStorage(entt::registry& registry, std::size_t count) {
     if (count == 0) {
         return;
@@ -99,10 +111,90 @@ void reserveStorage(entt::registry& registry, std::size_t count) {
 
 } // namespace
 
+bool createLODGroupEntity(ecs::World& world, const LODGroup& group, entt::entity& entity,
+                          std::string* error) {
+    if (error != nullptr) {
+        error->clear();
+    }
+    entity = entt::null;
+    if (group.levels.empty() || group.levels.size() > 8) {
+        return setError(error, "LOD group requires between one and eight levels");
+    }
+    if (!std::isfinite(group.size) || group.size <= 0.0f) {
+        return setError(error, "LOD group size must be finite and greater than zero");
+    }
+    if (!std::isfinite(group.referencePoint.x) || !std::isfinite(group.referencePoint.y) ||
+        !std::isfinite(group.referencePoint.z)) {
+        return setError(error, "LOD group reference point must be finite");
+    }
+
+    const float infinity = std::numeric_limits<float>::infinity();
+    ecs::MeshLODGroupComponent component;
+    component.lodDistances0 = Vec4(infinity, infinity, infinity, infinity);
+    component.lodDistances1 = Vec4(infinity, infinity, infinity, infinity);
+    component.localReferencePoint = group.referencePoint;
+
+    for (std::size_t index = 0; index < group.levels.size(); ++index) {
+        const LODLevel& level = group.levels[index];
+        if (!std::isfinite(level.screenRelativeHeight) || level.screenRelativeHeight <= 0.0f) {
+            return setError(
+                error,
+                "LOD level screenRelativeHeight must be finite and greater than zero");
+        }
+        if (index > 0 &&
+            level.screenRelativeHeight >= group.levels[index - 1].screenRelativeHeight) {
+            return setError(error,
+                            "LOD level screenRelativeHeight must decrease with each level");
+        }
+        const float distance = group.size / level.screenRelativeHeight;
+        if (!std::isfinite(distance)) {
+            return setError(error, "LOD level distance must be finite");
+        }
+        switch (index) {
+        case 0:
+            component.lodDistances0.x = distance;
+            break;
+        case 1:
+            component.lodDistances0.y = distance;
+            break;
+        case 2:
+            component.lodDistances0.z = distance;
+            break;
+        case 3:
+            component.lodDistances0.w = distance;
+            break;
+        case 4:
+            component.lodDistances1.x = distance;
+            break;
+        case 5:
+            component.lodDistances1.y = distance;
+            break;
+        case 6:
+            component.lodDistances1.z = distance;
+            break;
+        case 7:
+            component.lodDistances1.w = distance;
+            break;
+        default:
+            break;
+        }
+    }
+
+    entity = world.create();
+    entt::registry& registry = world.registry();
+    registry.emplace<ecs::LocalToWorld>(entity, ecs::LocalToWorld{Mat4::identity()});
+    registry.emplace<ecs::MeshLODGroupComponent>(entity, component);
+    registry.emplace<ecs::LODGroupWorldReferencePoint>(
+        entity, ecs::LODGroupWorldReferencePoint{group.referencePoint});
+    return true;
+}
+
 bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                          const InstanceGroup& group, const InstanceBlob& blob,
                          std::string* error, const ecs_lighting::ProbeSet* probes,
-                         std::vector<entt::entity>* importedEntities) {
+                         std::vector<entt::entity>* importedEntities,
+                         const std::vector<ecs_lighting::LightProbeVolume>* probeVolumes,
+                         const InstanceLOD* lod) {
     if (group.probeUsage == ecs_lighting::ProbeUsage::Custom && !group.hasCustomSH) {
         return setError(error, "custom probe instance group requires sh");
     }
@@ -111,6 +203,23 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
         return setError(error, "instance group references an unknown mesh: " + group.mesh);
     }
     const MaterialHandle materialHandle = assets.findMaterial(group.material);
+    if (!materialHandle.valid()) {
+        return setError(error, "instance group references an unknown material: " + group.material);
+    }
+    return importInstanceGroup(world, assets, group, blob, meshHandle, materialHandle, error,
+                               probes, importedEntities, probeVolumes, lod);
+}
+
+bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
+                         const InstanceGroup& group, const InstanceBlob& blob,
+                         const MeshHandle meshHandle, const MaterialHandle materialHandle,
+                         std::string* error, const ecs_lighting::ProbeSet* probes,
+                         std::vector<entt::entity>* importedEntities,
+                         const std::vector<ecs_lighting::LightProbeVolume>* probeVolumes,
+                         const InstanceLOD* lod) {
+    if (!meshHandle.valid()) {
+        return setError(error, "instance group references an unknown mesh: " + group.mesh);
+    }
     if (!materialHandle.valid()) {
         return setError(error, "instance group references an unknown material: " + group.material);
     }
@@ -126,6 +235,43 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
         (group.submesh < 0 || static_cast<std::size_t>(group.submesh) >= mesh.submeshes.size())) {
         return setError(error, "instance group references an unknown submesh");
     }
+    const ecs_lighting::LightProbeVolume* proxyVolume = nullptr;
+    std::uint32_t proxyVolumeIndex = 0;
+    if (group.probeUsage == ecs_lighting::ProbeUsage::ProxyVolume) {
+        if (group.probeVolume.empty()) {
+            return setError(error, "proxy volume probe instance group requires volume");
+        }
+        if (probeVolumes == nullptr || probeVolumes->empty()) {
+            return setError(error, "proxy volume probe instance group requires probe volumes");
+        }
+        const auto it = std::find_if(
+            probeVolumes->begin(), probeVolumes->end(),
+            [&group](const ecs_lighting::LightProbeVolume& volume) {
+                return volume.name == group.probeVolume;
+            });
+        if (it == probeVolumes->end()) {
+            return setError(error, "instance group references an unknown probe volume: " +
+                                       group.probeVolume);
+        }
+        proxyVolumeIndex =
+            static_cast<std::uint32_t>(std::distance(probeVolumes->begin(), it));
+        proxyVolume = &*it;
+        if (!ecs_lighting::validateLightProbeVolume(*proxyVolume, error)) {
+            return false;
+        }
+    }
+
+    const ecs::MeshLODGroupComponent* lodGroupComponent = nullptr;
+    if (lod != nullptr && lod->lodMask != 0) {
+        if (lod->lodMask < 0 || (lod->lodMask & ~0xff) != 0) {
+            return setError(error, "instance group LOD mask must contain bits 0 through 7");
+        }
+        lodGroupComponent = world.registry().try_get<ecs::MeshLODGroupComponent>(lod->group);
+        if (lodGroupComponent == nullptr) {
+            return setError(error, "instance group references an unknown LOD group");
+        }
+    }
+
     const ecs::MaterialMeshInfo materialMeshInfo = ecs::MaterialMeshInfo::fromArrayIndices(
         static_cast<std::int32_t>(materialHandle.value),
         static_cast<std::int32_t>(meshHandle.value),
@@ -152,6 +298,21 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
         registry.emplace<ecs::RenderBounds>(entity, ecs::RenderBounds{mesh.bounds});
         registry.emplace<ecs::MaterialMeshInfo>(entity, materialMeshInfo);
         registry.emplace<ecs::RenderFilterSettings>(entity, filter);
+
+        if (lodGroupComponent != nullptr) {
+            const Vec3 position(localToWorld.value.values[12], localToWorld.value.values[13],
+                                localToWorld.value.values[14]);
+            registry.emplace<ecs::MeshLODComponent>(
+                entity, ecs::MeshLODComponent{lod->group, entt::null, lod->lodMask});
+            registry.emplace<ecs::LODRange>(entity,
+                                            ecs::makeLODRange(*lodGroupComponent, lod->lodMask));
+            registry.emplace<ecs::LODWorldReferencePoint>(
+                entity, ecs::LODWorldReferencePoint{position});
+            registry.emplace<ecs::RootLODRange>(
+                entity, ecs::RootLODRange{ecs::LODRange{0.0f, 1048576.0f}});
+            registry.emplace<ecs::RootLODWorldReferencePoint>(
+                entity, ecs::RootLODWorldReferencePoint{Vec3{}});
+        }
         if (mesh.hasMorphTargets()) {
             ecs::BlendShapeWeights weights;
             weights.count = static_cast<std::uint32_t>(
@@ -198,6 +359,20 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
             }
             break;
         }
+        case ecs_lighting::ProbeUsage::ProxyVolume: {
+            registry.emplace<ecs::ProxyVolumeProbeTag>(
+                entity, ecs::ProxyVolumeProbeTag{proxyVolumeIndex});
+            const Vec3 position(localToWorld.value.values[12],
+                                localToWorld.value.values[13],
+                                localToWorld.value.values[14]);
+            ecs::SHCoefficients sh;
+            if (!ecs_lighting::sampleLightProbeVolumeSH(*proxyVolume, position, sh, error)) {
+                return false;
+            }
+            registry.emplace<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(
+                entity, ecs::BuiltinMaterialPropertyUnity_SHCoefficients{sh});
+            break;
+        }
         }
 
         if (!blob.previousTransforms.empty()) {
@@ -236,28 +411,102 @@ bool importEcsSidecar(ecs::World& world, const AssetRegistry& assets,
         return false;
     }
 
+    std::vector<entt::entity> importedEntities;
+    std::vector<entt::entity> createdLODGroups;
+    const auto cleanup = [&world, &importedEntities, &createdLODGroups]() {
+        for (const entt::entity entity : importedEntities) {
+            world.destroy(entity);
+        }
+        importedEntities.clear();
+        for (const entt::entity entity : createdLODGroups) {
+            world.destroy(entity);
+        }
+        createdLODGroups.clear();
+    };
+    const auto fail = [&cleanup, error](std::string message) {
+        cleanup();
+        return setError(error, std::move(message));
+    };
+
+    std::map<std::string, entt::entity> lodGroupEntities;
+    std::map<std::string, const LODGroup*> lodGroups;
+    for (const LODGroup& lodGroup : sidecar.lodGroups) {
+        entt::entity entity = entt::null;
+        if (!createLODGroupEntity(world, lodGroup, entity, error)) {
+            cleanup();
+            return false;
+        }
+        createdLODGroups.push_back(entity);
+        lodGroupEntities.emplace(lodGroup.name, entity);
+        lodGroups.emplace(lodGroup.name, &lodGroup);
+    }
+
     const std::filesystem::path baseDirectory = sidecarPath.parent_path();
     for (const InstanceGroup& group : sidecar.instanceGroups) {
         const std::filesystem::path transformsPath =
             group.transforms.is_absolute() ? group.transforms : baseDirectory / group.transforms;
         InstanceBlob blob;
         if (!loadInstanceBlob(transformsPath, blob, error)) {
+            cleanup();
             return false;
         }
-        if (!importInstanceGroup(world, assets, group, blob, error, &sidecar.probes)) {
-            return false;
+
+        const auto importLevel = [&](const InstanceGroup& levelGroup,
+                                     const InstanceLOD* lod) {
+            if (!importInstanceGroup(world, assets, levelGroup, blob, error, &sidecar.probes,
+                                     &importedEntities, &sidecar.probeVolumes, lod)) {
+                return false;
+            }
+            if (stats != nullptr) {
+                stats->entities += levelGroup.count;
+            }
+            return true;
+        };
+
+        if (group.lodGroup.empty()) {
+            if (!importLevel(group, nullptr)) {
+                cleanup();
+                return false;
+            }
+        } else {
+            const auto lodGroupIt = lodGroups.find(group.lodGroup);
+            const auto entityIt = lodGroupEntities.find(group.lodGroup);
+            if (lodGroupIt == lodGroups.end() || entityIt == lodGroupEntities.end()) {
+                return fail("instance group references an unknown LOD group: " + group.lodGroup);
+            }
+            const LODGroup& lodGroup = *lodGroupIt->second;
+            for (std::size_t levelIndex = 0; levelIndex < lodGroup.levels.size(); ++levelIndex) {
+                const LODLevel& level = lodGroup.levels[levelIndex];
+                InstanceGroup levelGroup = group;
+                levelGroup.mesh = level.mesh;
+                if (!level.material.empty()) {
+                    levelGroup.material = level.material;
+                }
+                levelGroup.lodGroup.clear();
+                const InstanceLOD lod{entityIt->second,
+                                      static_cast<std::int32_t>(1u << levelIndex)};
+                if (!importLevel(levelGroup, &lod)) {
+                    cleanup();
+                    return false;
+                }
+            }
         }
+
         if (stats != nullptr) {
             ++stats->instanceGroups;
-            stats->entities += group.count;
         }
     }
 
     if (stats != nullptr) {
+        stats->lodGroups = sidecar.lodGroups.size();
         stats->lightmapLayers = loadedLightmaps.colors.size();
         stats->lightmapDirectionLayers = loadedLightmaps.directions.size();
         stats->lightmapShadowMaskLayers = loadedLightmaps.shadowMasks.size();
         stats->probes = sidecar.probes.probes.size();
+        stats->probeVolumes = sidecar.probeVolumes.size();
+        for (const ecs_lighting::LightProbeVolume& volume : sidecar.probeVolumes) {
+            stats->probeVolumeProbes += volume.sh.size();
+        }
     }
     if (lightmaps != nullptr) {
         *lightmaps = std::move(loadedLightmaps);
@@ -265,7 +514,8 @@ bool importEcsSidecar(ecs::World& world, const AssetRegistry& assets,
     return true;
 }
 
-SceneAssetImport importSceneAssets(const render::RenderScene& scene, AssetRegistry& assets) {
+SceneAssetImport importSceneAssets(const render::RenderScene& scene, AssetRegistry& assets,
+                                   const std::string_view namePrefix) {
     SceneAssetImport result;
 
     if (!validateMaterialTextures(scene, &result.error)) {
@@ -274,7 +524,7 @@ SceneAssetImport importSceneAssets(const render::RenderScene& scene, AssetRegist
 
     result.textures.reserve(scene.images.size());
     for (std::size_t index = 0; index < scene.images.size(); ++index) {
-        const std::string name = imageName(scene.images[index], index);
+        const std::string name = withPrefix(namePrefix, imageName(scene.images[index], index));
         asset::ImageAsset image = scene.images[index];
         image.name = name;
         result.textures.push_back(assets.addImage(name, std::move(image)));
@@ -282,7 +532,7 @@ SceneAssetImport importSceneAssets(const render::RenderScene& scene, AssetRegist
 
     result.meshes.reserve(scene.meshes.size());
     for (std::size_t index = 0; index < scene.meshes.size(); ++index) {
-        const std::string name = meshName(scene.meshes[index], index);
+        const std::string name = withPrefix(namePrefix, meshName(scene.meshes[index], index));
         asset::Mesh mesh = scene.meshes[index];
         mesh.name = name;
         result.meshes.push_back(assets.addMesh(name, std::move(mesh)));
@@ -290,7 +540,8 @@ SceneAssetImport importSceneAssets(const render::RenderScene& scene, AssetRegist
 
     result.materials.reserve(scene.materials.size());
     for (std::size_t index = 0; index < scene.materials.size(); ++index) {
-        const std::string name = materialName(scene.materials[index], index);
+        const std::string name =
+            withPrefix(namePrefix, materialName(scene.materials[index], index));
         asset::Material material = scene.materials[index];
         material.name = name;
 

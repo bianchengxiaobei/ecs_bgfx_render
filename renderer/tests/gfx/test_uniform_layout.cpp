@@ -122,12 +122,22 @@ static_assert(sizeof(DecalUniforms) == 176);
 static_assert(std::is_standard_layout_v<ProbeUniforms>);
 static_assert(offsetof(ProbeUniforms, worldToProbe0) == 0);
 static_assert(offsetof(ProbeUniforms, worldToProbe1) == 64);
-static_assert(offsetof(ProbeUniforms, extents0) == 128);
-static_assert(offsetof(ProbeUniforms, extents1) == 144);
-static_assert(offsetof(ProbeUniforms, params0) == 160);
-static_assert(offsetof(ProbeUniforms, params1) == 176);
-static_assert(offsetof(ProbeUniforms, global) == 192);
-static_assert(sizeof(ProbeUniforms) == 208);
+static_assert(offsetof(ProbeUniforms, worldToProbe2) == 128);
+static_assert(offsetof(ProbeUniforms, worldToProbe3) == 192);
+static_assert(offsetof(ProbeUniforms, extents0) == 256);
+static_assert(offsetof(ProbeUniforms, extents1) == 272);
+static_assert(offsetof(ProbeUniforms, extents2) == 288);
+static_assert(offsetof(ProbeUniforms, extents3) == 304);
+static_assert(offsetof(ProbeUniforms, params0) == 320);
+static_assert(offsetof(ProbeUniforms, params1) == 336);
+static_assert(offsetof(ProbeUniforms, params2) == 352);
+static_assert(offsetof(ProbeUniforms, params3) == 368);
+static_assert(offsetof(ProbeUniforms, atlas0) == 384);
+static_assert(offsetof(ProbeUniforms, atlas1) == 400);
+static_assert(offsetof(ProbeUniforms, atlas2) == 416);
+static_assert(offsetof(ProbeUniforms, atlas3) == 432);
+static_assert(offsetof(ProbeUniforms, global) == 448);
+static_assert(sizeof(ProbeUniforms) == 464);
 
 TEST_CASE("generated global uniform descriptors match the IDL") {
     const auto& descriptors = GlobalUniformBinder::kDescriptors;
@@ -316,17 +326,21 @@ TEST_CASE("generated pass and material descriptors match the IDL") {
     CHECK(decal[4].type == UniformType::Vec4);
 
     const auto& probe = ProbeUniformBinder::kDescriptors;
-    REQUIRE(probe.size() == 7);
+    REQUIRE(probe.size() == 17);
     CHECK(probe[0].name == "u_probe_worldToProbe0");
     CHECK(probe[0].type == UniformType::Mat4);
     CHECK(probe[1].name == "u_probe_worldToProbe1");
     CHECK(probe[1].type == UniformType::Mat4);
-    CHECK(probe[2].name == "u_probe_extents0");
-    CHECK(probe[3].name == "u_probe_extents1");
-    CHECK(probe[4].name == "u_probe_params0");
-    CHECK(probe[5].name == "u_probe_params1");
-    CHECK(probe[6].name == "u_probe_global");
-    CHECK(probe[6].type == UniformType::Vec4);
+    CHECK(probe[2].name == "u_probe_worldToProbe2");
+    CHECK(probe[3].name == "u_probe_worldToProbe3");
+    CHECK(probe[4].name == "u_probe_extents0");
+    CHECK(probe[7].name == "u_probe_extents3");
+    CHECK(probe[8].name == "u_probe_params0");
+    CHECK(probe[11].name == "u_probe_params3");
+    CHECK(probe[12].name == "u_probe_atlas0");
+    CHECK(probe[15].name == "u_probe_atlas3");
+    CHECK(probe[16].name == "u_probe_global");
+    CHECK(probe[16].type == UniformType::Vec4);
 
 }
 
@@ -390,6 +404,10 @@ TEST_CASE("generated shader declarations are in sync with C++ descriptors") {
     CHECK(text.find("uniform vec4 u_decal_baseColor;") != std::string::npos);
     CHECK(text.find("uniform mat4 u_probe_worldToProbe0;") != std::string::npos);
     CHECK(text.find("uniform mat4 u_probe_worldToProbe1;") != std::string::npos);
+    CHECK(text.find("uniform mat4 u_probe_worldToProbe2;") != std::string::npos);
+    CHECK(text.find("uniform mat4 u_probe_worldToProbe3;") != std::string::npos);
     CHECK(text.find("uniform vec4 u_probe_extents0;") != std::string::npos);
+    CHECK(text.find("uniform vec4 u_probe_atlas0;") != std::string::npos);
+    CHECK(text.find("uniform vec4 u_probe_atlas3;") != std::string::npos);
     CHECK(text.find("uniform vec4 u_probe_global;") != std::string::npos);
 }

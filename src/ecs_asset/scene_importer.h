@@ -7,25 +7,51 @@
 #include "render/scene/render_scene.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hbg::ecs_asset {
+
+struct InstanceLOD {
+    entt::entity group = entt::null;
+    std::int32_t lodMask = 0;
+};
+
+bool createLODGroupEntity(ecs::World& world, const LODGroup& group, entt::entity& entity,
+                          std::string* error = nullptr);
 
 bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                          const InstanceGroup& group, const InstanceBlob& blob,
                          std::string* error = nullptr,
                          const ecs_lighting::ProbeSet* probes = nullptr,
-                         std::vector<entt::entity>* importedEntities = nullptr);
+                         std::vector<entt::entity>* importedEntities = nullptr,
+                         const std::vector<ecs_lighting::LightProbeVolume>* probeVolumes =
+                             nullptr,
+                         const InstanceLOD* lod = nullptr);
+
+bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
+                         const InstanceGroup& group, const InstanceBlob& blob,
+                         MeshHandle meshHandle, MaterialHandle materialHandle,
+                         std::string* error = nullptr,
+                         const ecs_lighting::ProbeSet* probes = nullptr,
+                         std::vector<entt::entity>* importedEntities = nullptr,
+                         const std::vector<ecs_lighting::LightProbeVolume>* probeVolumes =
+                             nullptr,
+                         const InstanceLOD* lod = nullptr);
 
 struct EcsSidecarImportStats {
     std::size_t instanceGroups = 0;
     std::size_t entities = 0;
+    std::size_t lodGroups = 0;
     std::size_t lightmapLayers = 0;
     std::size_t lightmapDirectionLayers = 0;
     std::size_t lightmapShadowMaskLayers = 0;
     std::size_t probes = 0;
+    std::size_t probeVolumes = 0;
+    std::size_t probeVolumeProbes = 0;
 };
 
 bool importEcsSidecar(ecs::World& world, const AssetRegistry& assets,
@@ -43,7 +69,8 @@ struct SceneAssetImport {
     bool ok() const { return error.empty(); }
 };
 
-SceneAssetImport importSceneAssets(const render::RenderScene& scene, AssetRegistry& assets);
+SceneAssetImport importSceneAssets(const render::RenderScene& scene, AssetRegistry& assets,
+                                   std::string_view namePrefix = {});
 
 struct SceneImportOptions {
     bool staticScene = false;

@@ -5,9 +5,11 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -66,6 +68,32 @@ bool applySet(std::string* error, std::unordered_set<std::string>& names,
         return setError(error, owner + " contains duplicate property '" + name + "'");
     }
     return true;
+}
+
+bool finiteValue(const Vec4& value) {
+    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) &&
+           std::isfinite(value.w);
+}
+
+void removeRecordedProperties(entt::registry& registry, const entt::entity entity,
+                              const ecs_render::MaterialPropertyRegistry& properties) {
+    ecs::MaterialOverridePropertyRecord* record =
+        registry.try_get<ecs::MaterialOverridePropertyRecord>(entity);
+    if (record == nullptr) {
+        return;
+    }
+    std::vector<std::uint32_t> remaining;
+    for (const std::uint32_t typeId : record->propertyTypeIds) {
+        const ecs_render::MaterialPropertyType* type = properties.findByType(typeId);
+        if (type == nullptr || !properties.removeProperty(*type, registry, entity)) {
+            remaining.push_back(typeId);
+        }
+    }
+    if (remaining.empty()) {
+        registry.remove<ecs::MaterialOverridePropertyRecord>(entity);
+    } else {
+        record->propertyTypeIds = std::move(remaining);
+    }
 }
 
 } // namespace
@@ -209,6 +237,97 @@ std::string materialOverridesToJson(const std::span<const MaterialOverride> over
     return root.dump(2) + "\n";
 }
 
+bool validateMaterialPropertyOverride(
+    const MaterialPropertyOverride& property,
+    const ecs_render::MaterialPropertyRegistry& properties, std::string* error) {
+    const ecs_render::MaterialPropertyType* type = properties.findByName(property.name);
+    if (type == nullptr) {
+        return setError(error, "material override property '" + property.name +
+                                   "' is not registered");
+    }
+    if (!type->overrideable) {
+        return setError(error, "material override property '" + property.name +
+                                   "' is not editable");
+    }
+    if (!properties.writable(*type)) {
+        return setError(error, "material override property '" + property.name +
+                                   "' has no component writer");
+    }
+
+    constexpr std::uint32_t kFloatSize = sizeof(float);
+    const std::uint32_t components =
+        type->cpuSize % kFloatSize == 0 ? type->cpuSize / kFloatSize : 0;
+    if (components == 0 || components > 4) {
+        return setError(error, "material override property '" + property.name +
+                                   "' has unsupported component count " +
+                                   std::to_string(components));
+    }
+
+    const bool baseColor =
+        type->nameId == ecs_render::materialPropertyNameId("_BaseColor");
+    const bool componentCountValid =
+        baseColor ? (property.componentCount == 3 || property.componentCount == 4)
+                  : property.componentCount == components;
+    if (!componentCountValid) {
+        return setError(error, "material override property '" + property.name +
+                                   "' expects " + std::to_string(components) +
+                                   (baseColor ? " or 3 float components" : " float components"));
+    }
+    if (!finiteValue(property.value)) {
+        return setError(error, "material override property '" + property.name +
+                                   "' contains a non-finite value");
+    }
+    return true;
+}
+
+bool validateMaterialOverrides(const std::span<const MaterialOverride> overrides,
+                               const ecs_render::MaterialPropertyRegistry& properties,
+                               std::string* error) {
+    std::unordered_set<std::string> names;
+    for (const MaterialOverride& materialOverride : overrides) {
+        if (materialOverride.name.empty()) {
+            return setError(error, "material override name must not be empty");
+        }
+        if (materialOverride.baseMaterial.empty()) {
+            return setError(error, "material override '" + materialOverride.name +
+                                       "' baseMaterial must not be empty");
+        }
+        if (!names.insert(materialOverride.name).second) {
+            return setError(error, "duplicate material override name '" +
+                                       materialOverride.name + "'");
+        }
+        std::unordered_set<std::string> propertyNames;
+        for (const MaterialPropertyOverride& property : materialOverride.properties) {
+            if (!propertyNames.insert(property.name).second) {
+                return setError(error, "material override '" + materialOverride.name +
+                                           "' contains duplicate property '" +
+                                           property.name + "'");
+            }
+            if (!validateMaterialPropertyOverride(property, properties, error)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool validateMaterialOverrides(const std::span<const MaterialOverride> overrides,
+                               const AssetRegistry& assets,
+                               const ecs_render::MaterialPropertyRegistry& properties,
+                               std::string* error) {
+    if (!validateMaterialOverrides(overrides, properties, error)) {
+        return false;
+    }
+    for (const MaterialOverride& materialOverride : overrides) {
+        if (!assets.findMaterial(materialOverride.baseMaterial).valid()) {
+            return setError(error, "material override '" + materialOverride.name +
+                                       "' references unknown material '" +
+                                       materialOverride.baseMaterial + "'");
+        }
+    }
+    return true;
+}
+
 bool validateMaterialOverrides(const std::span<const MaterialOverride> overrides,
                                const AssetRegistry& assets, std::string* error) {
     std::unordered_set<std::string> names;
@@ -239,27 +358,57 @@ bool applyMaterialOverride(ecs::World& world, const entt::entity entity,
                                    "' targets an invalid entity");
     }
 
+    std::vector<const ecs_render::MaterialPropertyType*> types;
+    types.reserve(materialOverride.properties.size());
     for (const MaterialPropertyOverride& property : materialOverride.properties) {
-        const ecs_render::MaterialPropertyType* type =
-            properties.findByName(ecs_render::materialPropertyNameId(property.name));
-        if (type == nullptr || type->cpuSize == 0) {
-            continue;
+        if (!validateMaterialPropertyOverride(property, properties, error)) {
+            return false;
         }
+        types.push_back(properties.findByName(property.name));
+    }
+
+    removeRecordedProperties(registry, entity, properties);
+
+    std::vector<std::uint32_t> recordedTypeIds;
+    recordedTypeIds.reserve(types.size());
+    for (std::size_t index = 0; index < materialOverride.properties.size(); ++index) {
+        const MaterialPropertyOverride& property = materialOverride.properties[index];
+        const ecs_render::MaterialPropertyType& type = *types[index];
 
         Vec4 value = property.value;
         const bool baseColor =
-            type->nameId == ecs_render::materialPropertyNameId("_BaseColor");
+            type.nameId == ecs_render::materialPropertyNameId("_BaseColor");
         if (baseColor && property.componentCount < 4) {
             value.w = 1.0f;
         }
 
-        std::vector<std::byte> data(type->cpuSize, std::byte{0});
+        std::vector<std::byte> data(type.cpuSize, std::byte{0});
         const std::size_t valueBytes =
-            std::min<std::size_t>(type->cpuSize,
+            std::min<std::size_t>(type.cpuSize,
                                   sizeof(float) * (baseColor ? 4u : property.componentCount));
         const float components[4] = {value.x, value.y, value.z, value.w};
         std::memcpy(data.data(), components, valueBytes);
-        properties.writeProperty(*type, registry, entity, data.data(), data.size());
+        if (!properties.writeProperty(type, registry, entity, data.data(), data.size())) {
+            for (const std::uint32_t typeId : recordedTypeIds) {
+                const ecs_render::MaterialPropertyType* written =
+                    properties.findByType(typeId);
+                if (written != nullptr) {
+                    properties.removeProperty(*written, registry, entity);
+                }
+            }
+            return setError(error, "failed to write material override property '" +
+                                       property.name + "'");
+        }
+        recordedTypeIds.push_back(type.typeId);
+    }
+
+    if (recordedTypeIds.empty()) {
+        registry.remove<ecs::MaterialOverridePropertyRecord>(entity);
+    } else {
+        ecs::MaterialOverridePropertyRecord record;
+        record.propertyTypeIds = std::move(recordedTypeIds);
+        registry.emplace_or_replace<ecs::MaterialOverridePropertyRecord>(
+            entity, std::move(record));
     }
     return true;
 }
@@ -271,6 +420,20 @@ bool applyMaterialOverride(ecs::World& world, const entt::entity entity,
     return applyMaterialOverride(world, entity, materialOverride, properties, error);
 }
 
+void trackMaterialOverrideProperty(ecs::World& world, const entt::entity entity,
+                                   const std::uint32_t propertyTypeId) {
+    entt::registry& registry = world.registry();
+    if (!registry.valid(entity) || propertyTypeId == 0) {
+        return;
+    }
+    ecs::MaterialOverridePropertyRecord& record =
+        registry.get_or_emplace<ecs::MaterialOverridePropertyRecord>(entity);
+    if (std::find(record.propertyTypeIds.begin(), record.propertyTypeIds.end(),
+                  propertyTypeId) == record.propertyTypeIds.end()) {
+        record.propertyTypeIds.push_back(propertyTypeId);
+    }
+}
+
 void clearMaterialOverrideProperties(
     ecs::World& world, const entt::entity entity,
     const ecs_render::MaterialPropertyRegistry& properties) {
@@ -278,14 +441,71 @@ void clearMaterialOverrideProperties(
     if (!registry.valid(entity)) {
         return;
     }
-    for (const ecs_render::MaterialPropertyType& property : properties.properties()) {
-        properties.removeProperty(property, registry, entity);
-    }
+    removeRecordedProperties(registry, entity, properties);
 }
 
 void clearMaterialOverrideProperties(ecs::World& world, const entt::entity entity) {
     const ecs_render::MaterialPropertyRegistry properties;
     clearMaterialOverrideProperties(world, entity, properties);
+}
+
+void MaterialOverrideHistory::clear() noexcept {
+    m_undo.clear();
+    m_redo.clear();
+}
+
+void MaterialOverrideHistory::commit(const std::span<const MaterialOverride> overrides,
+                                     const std::size_t selection) {
+    Snapshot snapshot;
+    snapshot.overrides.assign(overrides.begin(), overrides.end());
+    snapshot.selection = selection;
+    if (!m_undo.empty() && m_undo.back().overrides == snapshot.overrides) {
+        m_undo.back().selection = snapshot.selection;
+        m_redo.clear();
+        return;
+    }
+    m_undo.push_back(std::move(snapshot));
+    if (m_undo.size() > kMaxEntries) {
+        m_undo.erase(m_undo.begin());
+    }
+    m_redo.clear();
+}
+
+bool MaterialOverrideHistory::undo(std::vector<MaterialOverride>& overrides,
+                                   std::size_t& selection) {
+    if (m_undo.empty()) {
+        return false;
+    }
+    Snapshot current;
+    current.overrides = overrides;
+    current.selection = selection;
+    m_redo.push_back(std::move(current));
+
+    Snapshot previous = std::move(m_undo.back());
+    m_undo.pop_back();
+    overrides = std::move(previous.overrides);
+    selection = previous.selection;
+    return true;
+}
+
+bool MaterialOverrideHistory::redo(std::vector<MaterialOverride>& overrides,
+                                   std::size_t& selection) {
+    if (m_redo.empty()) {
+        return false;
+    }
+    Snapshot current;
+    current.overrides = overrides;
+    current.selection = selection;
+    m_undo.push_back(std::move(current));
+    if (m_undo.size() > kMaxEntries) {
+        m_undo.erase(m_undo.begin());
+    }
+
+    Snapshot next = std::move(m_redo.back());
+    m_redo.pop_back();
+    overrides = std::move(next.overrides);
+    selection = next.selection;
+    return true;
 }
 
 } // namespace hbg::ecs_asset

@@ -48,6 +48,38 @@ bool finiteVec4(const Vec4& value) {
            std::isfinite(value.z) && std::isfinite(value.w);
 }
 
+struct AxisSample {
+    std::uint32_t base = 0;
+    std::uint32_t next = 0;
+    float fraction = 0.0f;
+};
+
+AxisSample sampleAxis(const float position, const float min, const float max,
+                      const std::uint32_t count) {
+    if (count <= 1) {
+        return {};
+    }
+    const float range = max - min;
+    const float normalized = range > 0.0f ? (position - min) / range : 0.0f;
+    const float scaled = std::clamp(normalized, 0.0f, 1.0f) *
+                         static_cast<float>(count - 1);
+    const auto base = static_cast<std::uint32_t>(
+        std::min(scaled, static_cast<float>(count - 1)));
+    return {base, std::min(base + 1, count - 1), scaled - static_cast<float>(base)};
+}
+
+void addScaledSH(ecs::SHCoefficients& destination, const ecs::SHCoefficients& source,
+                 const float weight) {
+    for (std::size_t coefficient = 0; coefficient < destination.sh.size(); ++coefficient) {
+        const Vec4& value = source.sh[coefficient];
+        Vec4& result = destination.sh[coefficient];
+        result.x += value.x * weight;
+        result.y += value.y * weight;
+        result.z += value.z * weight;
+        result.w += value.w * weight;
+    }
+}
+
 } // namespace
 
 ecs::SHCoefficients makeConstantSH(const Vec3 color) {
@@ -112,6 +144,86 @@ bool validateProbeSet(const ProbeSet& set, std::string* error) {
                                        " is degenerate");
         }
     }
+    return true;
+}
+
+bool validateLightProbeVolume(const LightProbeVolume& volume, std::string* error) {
+    if (volume.name.empty()) {
+        return setError(error, "light probe volume requires a name");
+    }
+    if (!finiteVec3(volume.min) || !finiteVec3(volume.max)) {
+        return setError(error, "light probe volume '" + volume.name +
+                                   "' bounds must be finite");
+    }
+    if (volume.max.x <= volume.min.x || volume.max.y <= volume.min.y ||
+        volume.max.z <= volume.min.z) {
+        return setError(error, "light probe volume '" + volume.name +
+                                   "' max must be greater than min on every axis");
+    }
+    if (volume.resolution[0] == 0 || volume.resolution[1] == 0 ||
+        volume.resolution[2] == 0) {
+        return setError(error, "light probe volume '" + volume.name +
+                                   "' resolution must be non-zero");
+    }
+
+    const std::uint64_t expected =
+        static_cast<std::uint64_t>(volume.resolution[0]) * volume.resolution[1] *
+        volume.resolution[2];
+    if (expected != volume.sh.size()) {
+        return setError(error, "light probe volume '" + volume.name + "' requires " +
+                                   std::to_string(expected) + " SH entries but has " +
+                                   std::to_string(volume.sh.size()));
+    }
+    for (std::size_t index = 0; index < volume.sh.size(); ++index) {
+        for (const Vec4& coefficient : volume.sh[index].sh) {
+            if (!finiteVec4(coefficient)) {
+                return setError(error, "light probe volume '" + volume.name +
+                                           "' SH " + std::to_string(index) +
+                                           " must be finite");
+            }
+        }
+    }
+    return true;
+}
+
+bool sampleLightProbeVolumeSH(const LightProbeVolume& volume, const Vec3 position,
+                              ecs::SHCoefficients& sh, std::string* error) {
+    if (volume.resolution[0] == 0 || volume.resolution[1] == 0 ||
+        volume.resolution[2] == 0 || volume.sh.size() != volume.probeCount()) {
+        return setError(error, "light probe volume '" + volume.name +
+                                   "' has an invalid resolution or SH count");
+    }
+
+    const AxisSample x = sampleAxis(position.x, volume.min.x, volume.max.x,
+                                    volume.resolution[0]);
+    const AxisSample y = sampleAxis(position.y, volume.min.y, volume.max.y,
+                                    volume.resolution[1]);
+    const AxisSample z = sampleAxis(position.z, volume.min.z, volume.max.z,
+                                    volume.resolution[2]);
+    const auto probeIndex = [&volume](const std::uint32_t px, const std::uint32_t py,
+                                      const std::uint32_t pz) {
+        return (static_cast<std::size_t>(pz) * volume.resolution[1] + py) *
+                   volume.resolution[0] +
+               px;
+    };
+
+    ecs::SHCoefficients result;
+    for (std::uint32_t corner = 0; corner < 8; ++corner) {
+        const bool useX1 = (corner & 1u) != 0;
+        const bool useY1 = (corner & 2u) != 0;
+        const bool useZ1 = (corner & 4u) != 0;
+        const float weight = (useX1 ? x.fraction : 1.0f - x.fraction) *
+                             (useY1 ? y.fraction : 1.0f - y.fraction) *
+                             (useZ1 ? z.fraction : 1.0f - z.fraction);
+        if (weight <= 0.0f) {
+            continue;
+        }
+        const std::size_t index = probeIndex(useX1 ? x.next : x.base,
+                                             useY1 ? y.next : y.base,
+                                             useZ1 ? z.next : z.base);
+        addScaledSH(result, volume.sh[index], weight);
+    }
+    sh = result;
     return true;
 }
 
@@ -187,6 +299,47 @@ Vec3 evaluateSH9(const ecs::SHCoefficients& sh, const Vec3 normal) {
     result.z += sh.sh[6].z * vC;
     return Vec3(std::max(result.x, 0.0f), std::max(result.y, 0.0f),
                 std::max(result.z, 0.0f));
+}
+
+std::size_t updateProxyVolumeProbeEntities(
+    entt::registry& registry, const std::vector<LightProbeVolume>& volumes,
+    std::string* error) {
+    if (volumes.empty()) {
+        return 0;
+    }
+    for (const LightProbeVolume& volume : volumes) {
+        if (!validateLightProbeVolume(volume, error)) {
+            return 0;
+        }
+    }
+
+    std::size_t updated = 0;
+    auto view = registry.view<ecs::ProxyVolumeProbeTag, ecs::LocalToWorld,
+                              ecs::BuiltinMaterialPropertyUnity_SHCoefficients>();
+    for (const entt::entity entity : view) {
+        const ecs::ProxyVolumeProbeTag& tag = view.get<ecs::ProxyVolumeProbeTag>(entity);
+        if (tag.volumeIndex >= volumes.size()) {
+            setError(error, "proxy volume probe references an unknown volume");
+            return updated;
+        }
+        const ecs::LocalToWorld& transform = view.get<ecs::LocalToWorld>(entity);
+        const Vec3 position(transform.value.values[12], transform.value.values[13],
+                            transform.value.values[14]);
+        ecs::SHCoefficients coefficients;
+        if (!sampleLightProbeVolumeSH(volumes[tag.volumeIndex], position, coefficients, error)) {
+            return updated;
+        }
+        ecs::BuiltinMaterialPropertyUnity_SHCoefficients& component =
+            view.get<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(entity);
+        if (component.value != coefficients) {
+            registry.patch<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(
+                entity, [&coefficients](ecs::BuiltinMaterialPropertyUnity_SHCoefficients& value) {
+                    value.value = coefficients;
+                });
+            ++updated;
+        }
+    }
+    return updated;
 }
 
 std::size_t updateBlendProbeEntities(entt::registry& registry, const ProbeSet& set,

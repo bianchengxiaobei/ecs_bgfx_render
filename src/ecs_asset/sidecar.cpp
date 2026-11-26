@@ -1,5 +1,6 @@
 ﻿#include "ecs_asset/sidecar.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <exception>
@@ -254,6 +255,142 @@ bool parseSH(const json& value, ecs::SHCoefficients& sh, std::string* error,
     return true;
 }
 
+bool parseAssetPacks(const json& ecs, EcsSidecar& sidecar, std::string* error) {
+    const auto packs = ecs.find("assetPacks");
+    if (packs == ecs.end()) {
+        return true;
+    }
+    if (!packs->is_array()) {
+        return setError(error, "ecs.assetPacks must be an array");
+    }
+
+    for (const json& value : *packs) {
+        if (!value.is_object()) {
+            return setError(error, "ecs.assetPacks entries must be objects");
+        }
+        AssetPack pack;
+        if (const auto it = value.find("name"); it != value.end() && it->is_string()) {
+            pack.name = it->get<std::string>();
+        }
+        if (const auto it = value.find("gltf"); it != value.end() && it->is_string()) {
+            pack.gltf = std::filesystem::path(it->get<std::string>());
+        }
+        if (pack.name.empty()) {
+            return setError(error, "assetPacks[].name is required");
+        }
+        if (pack.gltf.empty()) {
+            return setError(error, "assetPacks[].gltf is required");
+        }
+        const bool duplicate = std::any_of(
+            sidecar.assetPacks.begin(), sidecar.assetPacks.end(),
+            [&pack](const AssetPack& existing) { return existing.name == pack.name; });
+        if (duplicate) {
+            return setError(error, "assetPacks contains duplicate name: " + pack.name);
+        }
+        sidecar.assetPacks.push_back(std::move(pack));
+    }
+    return true;
+}
+
+bool parseProbeVolumes(const json& ecs, EcsSidecar& sidecar, std::string* error) {
+    const auto volumes = ecs.find("probeVolumes");
+    if (volumes == ecs.end()) {
+        return true;
+    }
+    if (!volumes->is_array()) {
+        return setError(error, "ecs.probeVolumes must be an array");
+    }
+
+    const auto parseVec3 = [&](const json& value, Vec3& result, const std::string& field,
+                               const std::string& name) {
+        if (!value.is_array() || value.size() != 3) {
+            return setError(error, "probeVolumes[]." + field +
+                                       " must contain three numbers for '" + name + "'");
+        }
+        std::array<float*, 3> components{&result.x, &result.y, &result.z};
+        for (std::size_t component = 0; component < 3; ++component) {
+            if (!value[component].is_number()) {
+                return setError(error, "probeVolumes[]." + field +
+                                           " must contain only numbers for '" + name + "'");
+            }
+            *components[component] = value[component].get<float>();
+            if (!std::isfinite(*components[component])) {
+                return setError(error, "probeVolumes[]." + field +
+                                           " must be finite for '" + name + "'");
+            }
+        }
+        return true;
+    };
+
+    for (const json& value : *volumes) {
+        if (!value.is_object()) {
+            return setError(error, "ecs.probeVolumes entries must be objects");
+        }
+        ecs_lighting::LightProbeVolume volume;
+        const auto name = value.find("name");
+        if (name == value.end() || !name->is_string() || name->get<std::string>().empty()) {
+            return setError(error, "probeVolumes[] requires a non-empty name");
+        }
+        volume.name = name->get<std::string>();
+        const auto min = value.find("min");
+        const auto max = value.find("max");
+        const auto resolution = value.find("resolution");
+        const auto shValues = value.find("sh");
+        if (min == value.end() || max == value.end() || resolution == value.end() ||
+            shValues == value.end()) {
+            return setError(error, "probeVolumes[] requires min, max, resolution, and sh for '" +
+                                       volume.name + "'");
+        }
+        if (!parseVec3(*min, volume.min, "min", volume.name) ||
+            !parseVec3(*max, volume.max, "max", volume.name)) {
+            return false;
+        }
+        if (!resolution->is_array() || resolution->size() != 3) {
+            return setError(error, "probeVolumes[].resolution must contain three unsigned integers for '" +
+                                       volume.name + "'");
+        }
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            if (!(*resolution)[axis].is_number_unsigned()) {
+                return setError(error, "probeVolumes[].resolution must contain three unsigned integers for '" +
+                                           volume.name + "'");
+            }
+            volume.resolution[axis] = (*resolution)[axis].get<std::uint32_t>();
+        }
+        if (!shValues->is_array()) {
+            return setError(error, "probeVolumes[].sh must be an array for '" + volume.name + "'");
+        }
+        const std::uint64_t expected =
+            static_cast<std::uint64_t>(volume.resolution[0]) * volume.resolution[1] *
+            volume.resolution[2];
+        if (expected != shValues->size()) {
+            return setError(error, "probeVolumes[].sh requires " + std::to_string(expected) +
+                                       " SH entries for '" + volume.name + "'");
+        }
+        volume.sh.reserve(shValues->size());
+        for (std::size_t index = 0; index < shValues->size(); ++index) {
+            ecs::SHCoefficients sh;
+            if (!parseSH((*shValues)[index], sh, error,
+                         "probeVolumes[].sh[" + std::to_string(index) + "]")) {
+                return false;
+            }
+            volume.sh.push_back(sh);
+        }
+        if (!ecs_lighting::validateLightProbeVolume(volume, error)) {
+            return false;
+        }
+        const bool duplicate = std::any_of(
+            sidecar.probeVolumes.begin(), sidecar.probeVolumes.end(),
+            [&volume](const ecs_lighting::LightProbeVolume& existing) {
+                return existing.name == volume.name;
+            });
+        if (duplicate) {
+            return setError(error, "probeVolumes contains duplicate name: " + volume.name);
+        }
+        sidecar.probeVolumes.push_back(std::move(volume));
+    }
+    return true;
+}
+
 bool parseProbeSet(const json& ecs, EcsSidecar& sidecar, std::string* error) {
     const auto probes = ecs.find("probes");
     if (probes == ecs.end()) {
@@ -342,6 +479,8 @@ bool parseProbeMode(const std::string& value, ecs_lighting::ProbeUsage& mode,
         mode = ecs_lighting::ProbeUsage::Custom;
     } else if (value == "blend") {
         mode = ecs_lighting::ProbeUsage::Blend;
+    } else if (value == "proxyVolume" || value == "proxy_volume" || value == "lppv") {
+        mode = ecs_lighting::ProbeUsage::ProxyVolume;
     } else {
         return setError(error, "instanceGroups[].probe.mode has an unknown value");
     }
@@ -367,6 +506,20 @@ bool parseProbeAssignment(const json& value, InstanceGroup& group, std::string* 
     }
     if (!parseProbeMode(mode->get<std::string>(), group.probeUsage, error)) {
         return false;
+    }
+    if (const auto volume = value.find("volume"); volume != value.end()) {
+        if (!volume->is_string() || volume->get<std::string>().empty()) {
+            return setError(error, "instanceGroups[].probe.volume must be a non-empty string");
+        }
+        group.probeVolume = volume->get<std::string>();
+    }
+    if (group.probeUsage == ecs_lighting::ProbeUsage::ProxyVolume &&
+        group.probeVolume.empty()) {
+        return setError(error, "proxy volume probe instance group requires volume");
+    }
+    if (group.probeUsage != ecs_lighting::ProbeUsage::ProxyVolume &&
+        !group.probeVolume.empty()) {
+        return setError(error, "instanceGroups[].probe.volume requires proxyVolume mode");
     }
     if (const auto sh = value.find("sh"); sh != value.end()) {
         if (!parseSH(*sh, group.customSH, error, "instanceGroups[].probe.sh")) {
@@ -467,6 +620,20 @@ bool parseInstanceGroups(const json& ecs, EcsSidecar& sidecar, std::string* erro
         if (group.probeUsage == ecs_lighting::ProbeUsage::Custom && !group.hasCustomSH) {
             return setError(error, "custom probe instance group requires sh");
         }
+        if (group.probeUsage == ecs_lighting::ProbeUsage::ProxyVolume) {
+            if (group.probeVolume.empty()) {
+                return setError(error, "proxy volume probe instance group requires volume");
+            }
+            const bool found = std::any_of(
+                sidecar.probeVolumes.begin(), sidecar.probeVolumes.end(),
+                [&group](const ecs_lighting::LightProbeVolume& volume) {
+                    return volume.name == group.probeVolume;
+                });
+            if (!found) {
+                return setError(error, "instanceGroups[].probe.volume references an unknown probe volume: " +
+                                           group.probeVolume);
+            }
+        }
         sidecar.instanceGroups.push_back(std::move(group));
     }
 
@@ -494,10 +661,45 @@ bool parseLODGroups(const json& ecs, EcsSidecar& sidecar, std::string* error) {
         if (group.name.empty()) {
             return setError(error, "lodGroups[].name is required");
         }
+        if (std::any_of(sidecar.lodGroups.begin(), sidecar.lodGroups.end(),
+                        [&group](const LODGroup& existing) {
+                            return existing.name == group.name;
+                        })) {
+            return setError(error, "duplicate lod group name: " + group.name);
+        }
+        if (const auto it = value.find("size"); it != value.end()) {
+            if (!it->is_number()) {
+                return setError(error, "lodGroups[].size must be a number");
+            }
+            group.size = it->get<float>();
+            if (!std::isfinite(group.size) || group.size <= 0.0f) {
+                return setError(error, "lodGroups[].size must be finite and greater than zero");
+            }
+        }
+        if (const auto it = value.find("referencePoint"); it != value.end()) {
+            if (!it->is_array() || it->size() != 3) {
+                return setError(error, "lodGroups[].referencePoint must contain three numbers");
+            }
+            float values[3] = {};
+            for (std::size_t index = 0; index < 3; ++index) {
+                const json& component = (*it)[index];
+                if (!component.is_number()) {
+                    return setError(error, "lodGroups[].referencePoint must contain three numbers");
+                }
+                values[index] = component.get<float>();
+                if (!std::isfinite(values[index])) {
+                    return setError(error, "lodGroups[].referencePoint must be finite");
+                }
+            }
+            group.referencePoint = Vec3(values[0], values[1], values[2]);
+        }
 
         const auto levels = value.find("levels");
         if (levels == value.end() || !levels->is_array() || levels->empty()) {
             return setError(error, "lodGroups[].levels must be a non-empty array");
+        }
+        if (levels->size() > 8) {
+            return setError(error, "lodGroups[].levels cannot exceed 8 entries");
         }
         for (const json& levelValue : *levels) {
             if (!levelValue.is_object()) {
@@ -507,6 +709,12 @@ bool parseLODGroups(const json& ecs, EcsSidecar& sidecar, std::string* error) {
             if (const auto it = levelValue.find("mesh"); it != levelValue.end() && it->is_string()) {
                 level.mesh = it->get<std::string>();
             }
+            if (const auto it = levelValue.find("material"); it != levelValue.end()) {
+                if (!it->is_string()) {
+                    return setError(error, "lod level material must be a string");
+                }
+                level.material = it->get<std::string>();
+            }
             if (const auto it = levelValue.find("screenRelativeHeight"); it != levelValue.end()) {
                 if (!it->is_number()) {
                     return setError(error, "lod level screenRelativeHeight must be a number");
@@ -515,6 +723,16 @@ bool parseLODGroups(const json& ecs, EcsSidecar& sidecar, std::string* error) {
             }
             if (level.mesh.empty()) {
                 return setError(error, "lod level requires mesh");
+            }
+            if (!std::isfinite(level.screenRelativeHeight) ||
+                level.screenRelativeHeight <= 0.0f) {
+                return setError(error,
+                                "lod level screenRelativeHeight must be finite and greater than zero");
+            }
+            if (!group.levels.empty() &&
+                level.screenRelativeHeight >= group.levels.back().screenRelativeHeight) {
+                return setError(error,
+                                "lod level screenRelativeHeight must decrease with each level");
             }
             group.levels.push_back(std::move(level));
         }
@@ -553,7 +771,13 @@ bool loadEcsSidecar(const std::filesystem::path& path, EcsSidecar& sidecar, std:
     if (!parseProbeSet(*ecs, sidecar, error)) {
         return false;
     }
+    if (!parseProbeVolumes(*ecs, sidecar, error)) {
+        return false;
+    }
     if (!parseLightmaps(*ecs, sidecar, error)) {
+        return false;
+    }
+    if (!parseAssetPacks(*ecs, sidecar, error)) {
         return false;
     }
     if (!parseInstanceGroups(*ecs, sidecar, error)) {
@@ -561,6 +785,19 @@ bool loadEcsSidecar(const std::filesystem::path& path, EcsSidecar& sidecar, std:
     }
     if (!parseLODGroups(*ecs, sidecar, error)) {
         return false;
+    }
+
+    for (const InstanceGroup& group : sidecar.instanceGroups) {
+        if (group.lodGroup.empty()) {
+            continue;
+        }
+        const bool found = std::any_of(
+            sidecar.lodGroups.begin(), sidecar.lodGroups.end(),
+            [&group](const LODGroup& lodGroup) { return lodGroup.name == group.lodGroup; });
+        if (!found) {
+            return setError(error, "instanceGroups[].lodGroup references an unknown LOD group: " +
+                                       group.lodGroup);
+        }
     }
 
     return true;

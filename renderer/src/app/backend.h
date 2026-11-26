@@ -149,6 +149,7 @@ struct AppOptions {
     std::optional<bool> ssgiTemporal;
     std::optional<bool> decals;
     std::optional<bool> reflectionProbes;
+    std::optional<bool> probeGpuAtlas;
     float renderScale = 1.0f;
     std::string assetTestPath;
     std::string scenePath;

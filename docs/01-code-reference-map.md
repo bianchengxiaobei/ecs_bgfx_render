@@ -20,8 +20,10 @@
 | 同上 | 1018-1115 | 常量缓冲/SSBO 模式、`RegisterMaterialPropertyType`、`InitializeMaterialProperties` | `ecs_render/material_properties.*` |
 | 同上 | 1120-1191 | `OnDestroy`、`UpdateFilterSettings`、`MakeFilterSettings` | `ecs_render/render_system.cpp` |
 | 同上 | 1193-1246 | `OnUpdate` 主流程：完成旧 Job、更新 filter、`UpdateEntitiesGraphicsBatches`、EndUpdate | `ecs_render/frame.cpp` |
-| 同上 | 1343-1392 | Picking/SelectionOutline 的 include/exclude 过滤 | `render/culling/draw_source.h`、`ecs_render/ecs_batch_draw_source.*`、`ForwardRenderer` picking/selection |
+| 同上 | 1343-1392 | Picking/SelectionOutline 的 include/exclude 过滤；`:1359-1373` 区分 picking 空 include=未启用、selection outline 空 include=全部拒绝 | `render/culling/draw_source.h`、`ecs_render/ecs_batch_draw_source.*`、`ForwardRenderer` picking/selection |
 | `$HDRP/Editor/Material/BRGPicking.shader`、`Runtime/ShaderLibrary/PickingSpaceTransforms.hlsl` | 20-78、99-110 | `ScenePickingPass` 输出 `unity_SelectionID`；picking 使用自定义/非 jitter VP | `shaders/passes/picking.*`、`ForwardRenderer::renderPickingPass` |
+| `$HDRP/Runtime/Material/Lit/Lit.shader`、`Lit/LitData.hlsl`、`Runtime/RenderPipeline/ShaderPass/ShaderPassDepthOnly.hlsl` | Lit 354-390；LitData 238-247；DepthOnly 113-114 | ScenePickingPass 复用 depth-only 与 alpha test；base map alpha × `_BaseColor.a` 按 `_AlphaCutoff` discard 后输出 selection ID | `shaders/passes/picking_alpha.*`、`EcsBatchBuilder::readPickInstanceProperties`、`EcsPickInstance` alpha 字段 |
+| 本项目 D49/D71 | `ForwardRenderer::renderPickingPass` | 可选按 mesh/index range/material 合并 ID draw；每实例 world + ID + alpha threshold 走 instance data | `shaders/passes/picking_instanced.*`、`picking_alpha_instanced.*`、`--pick-instancing` |
 | 同上 | 1394-1653 | `OnPerformCulling`：LOD → 视锥 → 遮挡 → DrawCommand 作业链 | `ecs_render/culling_pipeline.*` |
 | 同上 | 1699-1927 | `UpdateAllBatches`：分类新 chunk、更新旧 chunk、GPU upload、flags、global AABB | `ecs_render/frame.cpp`、`dirty_tracker.*` |
 | 同上 | 1929-1967 | `UpdateGlobalAABB`、上传尺寸统计 | `ecs_render/culling_pipeline.*` |

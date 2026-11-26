@@ -45,6 +45,9 @@ public:
     Vec4 instancePropertyTextureParams(BatchId batchId) const noexcept;
     std::optional<std::uint32_t> instancePropertyTexel(BatchId batchId,
                                                        std::uint32_t nameId) const noexcept;
+    bool readPickInstanceProperties(const RenderWorld& renderWorld, std::uint32_t slot,
+                                    Vec4& baseColor, float& alphaCutoff,
+                                    std::uint32_t& mask) const;
 
     const UploadQueue& uploads() const noexcept { return m_uploads; }
     std::uint64_t bytesWritten() const noexcept { return m_bytesWritten; }
@@ -64,7 +67,7 @@ private:
                           const GraphicsArchetype* archetype, std::string* error);
     bool readInstancePropertyValues(const RenderWorld& renderWorld, std::uint32_t slot,
                                     const GraphicsArchetype& archetype,
-                                    InstancePropertyValues& values, std::string* error);
+                                    InstancePropertyValues& values, std::string* error) const;
     bool packInstanceProperties(const RenderWorld& renderWorld, std::uint32_t slot,
                                 const GraphicsArchetype& archetype, void* destination,
                                 std::size_t destinationSize, std::string* error);

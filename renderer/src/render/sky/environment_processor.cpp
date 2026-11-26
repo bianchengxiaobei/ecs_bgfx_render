@@ -124,6 +124,74 @@ Vec3 sampleSource(const asset::ImageAsset& image, const Vec3& direction, float r
     return isCubemapStrip(image) ? sampleCubemapStrip(image, rotated) : sampleEquirect(image, rotated);
 }
 
+struct CubemapFaceBasis {
+    Vec3 forward;
+    Vec3 right;
+    Vec3 up;
+};
+
+std::array<CubemapFaceBasis, 6> makeCubemapFaceBases() {
+    const std::array<Vec3, 6> forwards = {
+        Vec3(1.0f, 0.0f, 0.0f),  Vec3(-1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f),
+        Vec3(0.0f, -1.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f),  Vec3(0.0f, 0.0f, -1.0f),
+    };
+    const std::array<Vec3, 6> ups = {
+        Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f),
+        Vec3(0.0f, 0.0f, 1.0f), Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f),
+    };
+    std::array<CubemapFaceBasis, 6> bases{};
+    for (std::size_t index = 0; index < bases.size(); ++index) {
+        const Vec3 right = normalize(cross(forwards[index], ups[index]));
+        bases[index] = CubemapFaceBasis{forwards[index], right, cross(right, forwards[index])};
+    }
+    return bases;
+}
+
+Vec3 sampleCubemapFaces(const std::array<asset::ImageAsset, 6>& faces, const Vec3& direction) {
+    const Vec3 d = normalize(direction);
+    const float ax = std::abs(d.x);
+    const float ay = std::abs(d.y);
+    const float az = std::abs(d.z);
+    std::size_t face = 0;
+    float denominator = ax;
+    if (ax >= ay && ax >= az) {
+        face = d.x >= 0.0f ? 0u : 1u;
+        denominator = ax;
+    } else if (ay >= az) {
+        face = d.y >= 0.0f ? 2u : 3u;
+        denominator = ay;
+    } else {
+        face = d.z >= 0.0f ? 4u : 5u;
+        denominator = az;
+    }
+    denominator = std::max(denominator, 1.0e-8f);
+
+    static const std::array<CubemapFaceBasis, 6> bases = makeCubemapFaceBases();
+    const CubemapFaceBasis& basis = bases[face];
+    const float u = dot(d, basis.right) / denominator;
+    const float v = dot(d, basis.up) / denominator;
+    const asset::ImageAsset& image = faces[face];
+    const float pixelX = (u * 0.5f + 0.5f) * static_cast<float>(image.width) - 0.5f;
+    const float pixelY = (0.5f - v * 0.5f) * static_cast<float>(image.height) - 0.5f;
+    const int x0 = static_cast<int>(std::floor(pixelX));
+    const int y0 = static_cast<int>(std::floor(pixelY));
+    const float fx = pixelX - static_cast<float>(x0);
+    const float fy = pixelY - static_cast<float>(y0);
+    const auto clampX = [width = static_cast<int>(image.width)](int value) { return std::clamp(value, 0, width - 1); };
+    const auto clampY = [height = static_cast<int>(image.height)](int value) {
+        return std::clamp(value, 0, height - 1);
+    };
+
+    const Vec4 c00 = readPixel(image, static_cast<uint32_t>(clampX(x0)), static_cast<uint32_t>(clampY(y0)));
+    const Vec4 c10 = readPixel(image, static_cast<uint32_t>(clampX(x0 + 1)), static_cast<uint32_t>(clampY(y0)));
+    const Vec4 c01 = readPixel(image, static_cast<uint32_t>(clampX(x0)), static_cast<uint32_t>(clampY(y0 + 1)));
+    const Vec4 c11 = readPixel(image, static_cast<uint32_t>(clampX(x0 + 1)), static_cast<uint32_t>(clampY(y0 + 1)));
+    const auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+    return Vec3(lerp(lerp(c00.x, c10.x, fx), lerp(c01.x, c11.x, fx), fy),
+                lerp(lerp(c00.y, c10.y, fx), lerp(c01.y, c11.y, fx), fy),
+                lerp(lerp(c00.z, c10.z, fx), lerp(c01.z, c11.z, fx), fy));
+}
+
 float radicalInverse(uint32_t bits) {
     bits = (bits << 16u) | (bits >> 16u);
     bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
@@ -216,6 +284,88 @@ void packSH(const std::array<std::array<double, 9>, 3>& coefficients, std::array
     }
     packed[6] = Vec4(static_cast<float>(coefficients[0][8]), static_cast<float>(coefficients[1][8]),
                      static_cast<float>(coefficients[2][8]), 1.0f);
+}
+
+Vec2 environmentEquirectUV(const Vec3& direction) {
+    const Vec3 dir = normalize(direction);
+    const float u = std::atan2(dir.x, dir.z) * static_cast<float>(0.5 / kPi) + 0.5f;
+    const float v = std::acos(std::clamp(dir.y, -1.0f, 1.0f)) / static_cast<float>(kPi);
+    return Vec2(u, v);
+}
+
+Vec3 sampleEnvironmentMip(const EnvironmentImage& environment, std::uint32_t mip, const Vec3& direction) {
+    const std::uint32_t width = std::max(1u, environment.width >> mip);
+    const std::uint32_t height = std::max(1u, environment.height >> mip);
+    const std::vector<float>& pixels = environment.mips[std::min<std::size_t>(mip, environment.mips.size() - 1)];
+    if (pixels.size() < static_cast<std::size_t>(width) * height * 4u) {
+        return Vec3(0.0f, 0.0f, 0.0f);
+    }
+
+    const Vec2 uv = environmentEquirectUV(direction);
+    const float sourceX = uv.x * static_cast<float>(width) - 0.5f;
+    const float sourceY = uv.y * static_cast<float>(height) - 0.5f;
+    const int x0 = static_cast<int>(std::floor(sourceX));
+    const int y0 = static_cast<int>(std::floor(sourceY));
+    const float tx = sourceX - static_cast<float>(x0);
+    const float ty = sourceY - static_cast<float>(y0);
+    const auto wrapX = [width](int x) {
+        return (x % static_cast<int>(width) + static_cast<int>(width)) % static_cast<int>(width);
+    };
+    const auto clampY = [height](int y) { return std::clamp(y, 0, static_cast<int>(height) - 1); };
+    const auto read = [&pixels, width](int x, int y) {
+        const std::size_t offset = (static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)) * 4u;
+        return Vec3(pixels[offset + 0], pixels[offset + 1], pixels[offset + 2]);
+    };
+
+    const Vec3 c00 = read(wrapX(x0), clampY(y0));
+    const Vec3 c10 = read(wrapX(x0 + 1), clampY(y0));
+    const Vec3 c01 = read(wrapX(x0), clampY(y0 + 1));
+    const Vec3 c11 = read(wrapX(x0 + 1), clampY(y0 + 1));
+    const auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+    return Vec3(lerp(lerp(c00.x, c10.x, tx), lerp(c01.x, c11.x, tx), ty),
+                lerp(lerp(c00.y, c10.y, tx), lerp(c01.y, c11.y, tx), ty),
+                lerp(lerp(c00.z, c10.z, tx), lerp(c01.z, c11.z, tx), ty));
+}
+
+Vec3 decodeOctahedral(const Vec2& uv) {
+    const Vec2 f(uv.x * 2.0f - 1.0f, uv.y * 2.0f - 1.0f);
+    Vec3 n(f.x, f.y, 1.0f - std::abs(f.x) - std::abs(f.y));
+    const float t = std::max(-n.z, 0.0f);
+    n.x += n.x >= 0.0f ? -t : t;
+    n.y += n.y >= 0.0f ? -t : t;
+    const float length = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+    if (length <= 1.0e-8f) {
+        return Vec3(0.0f, 0.0f, 1.0f);
+    }
+    return n * (1.0f / length);
+}
+
+Vec2 repeatOctahedralUV(float u, float v) {
+    if (u < 0.0f) {
+        if (v < 0.0f) {
+            return Vec2(1.0f + u, 1.0f + v);
+        }
+        if (v < 1.0f) {
+            return Vec2(-u, 1.0f - v);
+        }
+        return Vec2(1.0f + u, v - 1.0f);
+    }
+    if (u < 1.0f) {
+        if (v < 0.0f) {
+            return Vec2(1.0f - u, -v);
+        }
+        if (v < 1.0f) {
+            return Vec2(u, v);
+        }
+        return Vec2(1.0f - u, 2.0f - v);
+    }
+    if (v < 0.0f) {
+        return Vec2(u - 1.0f, 1.0f + v);
+    }
+    if (v < 1.0f) {
+        return Vec2(2.0f - u, 1.0f - v);
+    }
+    return Vec2(u - 1.0f, v - 1.0f);
 }
 
 } // namespace
@@ -326,6 +476,116 @@ bool EnvironmentProcessor::build(const asset::ImageAsset& source, float rotation
         }
     }
     packSH(coefficients, environment.sh);
+    return true;
+}
+
+bool EnvironmentProcessor::buildFromCubemapFaces(const std::array<asset::ImageAsset, 6>& faces,
+                                                 std::uint32_t equirectWidth, EnvironmentImage& environment,
+                                                 std::string* error) {
+    const asset::ImageAsset& first = faces.front();
+    if (!first.valid()) {
+        setError(error, "cubemap face 0 is empty");
+        return false;
+    }
+    if (first.width != first.height) {
+        setError(error, "cubemap faces must be square");
+        return false;
+    }
+    if (first.format != gfx::TextureFormat::RGBA32F && first.format != gfx::TextureFormat::RGBA8) {
+        setError(error, "cubemap faces must be RGBA32F or RGBA8");
+        return false;
+    }
+    for (std::size_t index = 0; index < faces.size(); ++index) {
+        const asset::ImageAsset& face = faces[index];
+        if (!face.valid() || face.width != first.width || face.height != first.height || face.format != first.format) {
+            setError(error, "cubemap face " + std::to_string(index) + " must match face 0 in size and format");
+            return false;
+        }
+    }
+
+    const std::uint32_t width = std::clamp(equirectWidth, 1u, kEnvironmentMaxWidth);
+    const std::uint32_t height = std::max(1u, width / 2u);
+    asset::ImageAsset equirect;
+    equirect.name = "captured cubemap equirect";
+    equirect.width = width;
+    equirect.height = height;
+    equirect.format = gfx::TextureFormat::RGBA32F;
+    equirect.pixels.resize(static_cast<std::size_t>(width) * height * 4u * sizeof(float));
+    float* pixels = reinterpret_cast<float*>(equirect.pixels.data());
+    for (std::uint32_t y = 0; y < height; ++y) {
+        for (std::uint32_t x = 0; x < width; ++x) {
+            const Vec2 uv((static_cast<float>(x) + 0.5f) / static_cast<float>(width),
+                          (static_cast<float>(y) + 0.5f) / static_cast<float>(height));
+            const Vec3 color = sampleCubemapFaces(faces, equirectToDirection(uv));
+            const std::size_t offset = (static_cast<std::size_t>(y) * width + x) * 4u;
+            pixels[offset + 0] = color.x;
+            pixels[offset + 1] = color.y;
+            pixels[offset + 2] = color.z;
+            pixels[offset + 3] = 1.0f;
+        }
+    }
+    return build(equirect, 0.0f, environment, error);
+}
+
+std::uint32_t EnvironmentProcessor::octahedralAtlasPadding(std::uint32_t atlasSize, std::uint32_t basePadding,
+                                                          std::uint32_t mip, std::uint32_t mipPadding) {
+    if (atlasSize == 0) {
+        return 0;
+    }
+    const std::uint32_t slotSize = std::max(1u, atlasSize >> std::min<std::uint32_t>(mip, 31u));
+    const std::uint32_t clampedPadding = std::min(basePadding, atlasSize - 1u);
+    const std::uint32_t mipPaddingScale =
+        mip > mipPadding ? (1u << std::min<std::uint32_t>(mip - mipPadding, 20u)) : 1u;
+    const float paddingFraction =
+        std::min(0.999999f, static_cast<float>(clampedPadding) / static_cast<float>(atlasSize) *
+                                static_cast<float>(mipPaddingScale));
+    return std::min(slotSize - 1u,
+                    static_cast<std::uint32_t>(std::lround(static_cast<float>(slotSize) * paddingFraction)));
+}
+
+bool EnvironmentProcessor::buildOctahedralAtlas(const EnvironmentImage& environment, std::uint32_t atlasSize,
+                                                std::vector<std::vector<float>>& atlasMips, std::string* error,
+                                                std::uint32_t texelPadding, std::uint32_t mipPadding) {
+    atlasMips.clear();
+    if (!environment.valid()) {
+        setError(error, "octahedral atlas source environment is invalid");
+        return false;
+    }
+    if (atlasSize == 0) {
+        setError(error, "octahedral atlas size is zero");
+        return false;
+    }
+
+    std::uint32_t mipCount = 1;
+    while (mipCount < environment.mipCount && (atlasSize >> mipCount) > 0) {
+        ++mipCount;
+    }
+    atlasMips.resize(mipCount);
+
+    const std::uint32_t basePadding = std::min(texelPadding, atlasSize - 1u);
+    for (std::uint32_t mip = 0; mip < mipCount; ++mip) {
+        const std::uint32_t slotSize = std::max(1u, atlasSize >> mip);
+        const std::uint32_t padding = octahedralAtlasPadding(atlasSize, basePadding, mip, mipPadding);
+        const std::uint32_t contentSize = slotSize - padding;
+        std::vector<float>& pixels = atlasMips[mip];
+        pixels.resize(static_cast<std::size_t>(slotSize) * slotSize * 4u);
+        for (std::uint32_t y = 0; y < slotSize; ++y) {
+            for (std::uint32_t x = 0; x < slotSize; ++x) {
+                const float texU = (static_cast<float>(x) + 0.5f - 0.5f * static_cast<float>(padding)) /
+                                   static_cast<float>(contentSize);
+                const float texV = (static_cast<float>(y) + 0.5f - 0.5f * static_cast<float>(padding)) /
+                                   static_cast<float>(contentSize);
+                const Vec2 uv = repeatOctahedralUV(texU, texV);
+                const Vec3 direction = decodeOctahedral(uv);
+                const Vec3 color = sampleEnvironmentMip(environment, mip, direction);
+                const std::size_t offset = (static_cast<std::size_t>(y) * slotSize + x) * 4u;
+                pixels[offset + 0] = color.x;
+                pixels[offset + 1] = color.y;
+                pixels[offset + 2] = color.z;
+                pixels[offset + 3] = 1.0f;
+            }
+        }
+    }
     return true;
 }
 

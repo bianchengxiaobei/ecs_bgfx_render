@@ -359,3 +359,46 @@ TEST_CASE("shadow manager scales to 128 requests with a 4096 atlas") {
         }
     }
 }
+
+TEST_CASE("capture shadow manager can render a light outside the main camera") {
+    RenderScene scene = makeScene();
+    Light point = makePoint();
+    point.world.values[12] = 0.0f;
+    point.world.values[13] = 4.0f;
+    point.world.values[14] = 12.0f;
+    point.range = 2.0f;
+    scene.lights.push_back(point);
+
+    const Camera mainCamera = makeCamera();
+    ViewState mainView;
+    mainView.update(mainCamera, 1280, 720, 1.0f, false, false);
+    LightBuilder mainBuilder;
+    mainBuilder.build(scene, mainView.cameraPosition(), mainView.cameraForward(), mainCamera.farClip);
+
+    Camera captureCamera;
+    captureCamera.world = inverse(lookAtRH(Vec3(0.0f, 4.0f, 10.0f), Vec3(0.0f, 4.0f, 12.0f),
+                                            Vec3(0.0f, 1.0f, 0.0f)));
+    captureCamera.nearClip = 0.1f;
+    captureCamera.farClip = 100.0f;
+    captureCamera.aspect = 1.0f;
+    captureCamera.yfov = 1.57079632679f;
+    ViewState captureView;
+    captureView.update(captureCamera, 128, 128, 1.0f, false, false);
+    LightBuilder captureBuilder;
+    captureBuilder.build(scene, captureView.cameraPosition(), captureView.cameraForward(),
+                         captureCamera.farClip);
+
+    ShadowManager mainShadows;
+    CHECK_FALSE(mainShadows.update(scene, mainView.constants(), mainCamera, mainBuilder));
+
+    ShadowManager captureShadows;
+    REQUIRE(captureShadows.update(scene, captureView.constants(), captureCamera, captureBuilder));
+    CHECK(captureShadows.punctualRequestCount() == 6);
+    CHECK(captureShadows.punctualAtlasSize() == 2048);
+    CHECK(captureShadows.shadowedLightCount() == 1);
+    CHECK(captureBuilder.data().shadowedCount == 1);
+    REQUIRE(captureBuilder.selectedLights().size() == 1);
+    CHECK(captureBuilder.selectedLights().front()->type == LightType::Point);
+    CHECK(captureBuilder.data().texels[3].x == doctest::Approx(0.0f));
+    CHECK(captureShadows.requests().front().lightIndex == 0);
+}

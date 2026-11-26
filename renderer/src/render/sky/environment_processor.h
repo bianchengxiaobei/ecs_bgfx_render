@@ -31,6 +31,13 @@ class EnvironmentProcessor {
                       std::string* error = nullptr);
     static bool buildSky(const asset::ImageAsset& source, float rotationDegrees, EnvironmentImage& environment,
                          std::string* error = nullptr);
+    static bool buildFromCubemapFaces(const std::array<asset::ImageAsset, 6>& faces, std::uint32_t equirectWidth,
+                                      EnvironmentImage& environment, std::string* error = nullptr);
+    static bool buildOctahedralAtlas(const EnvironmentImage& environment, std::uint32_t atlasSize,
+                                     std::vector<std::vector<float>>& atlasMips, std::string* error = nullptr,
+                                     std::uint32_t texelPadding = 0, std::uint32_t mipPadding = 3);
+    static std::uint32_t octahedralAtlasPadding(std::uint32_t atlasSize, std::uint32_t basePadding,
+                                                std::uint32_t mip, std::uint32_t mipPadding);
 
     static Vec3 evaluateSH(const std::array<Vec4, 7>& coefficients, const Vec3& normal);
     static Vec2 directionToEquirect(const Vec3& direction);

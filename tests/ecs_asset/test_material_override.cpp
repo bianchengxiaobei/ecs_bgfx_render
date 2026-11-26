@@ -8,6 +8,7 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,8 +22,11 @@ using hbg::ecs_asset::clearMaterialOverrideProperties;
 using hbg::ecs_asset::loadMaterialOverrides;
 using hbg::ecs_asset::materialOverridesToJson;
 using hbg::ecs_asset::parseMaterialOverrides;
+using hbg::ecs_asset::MaterialOverrideHistory;
 using hbg::ecs_asset::saveMaterialOverrides;
+using hbg::ecs_asset::trackMaterialOverrideProperty;
 using hbg::ecs_asset::validateMaterialOverrides;
+using hbg::ecs_asset::validateMaterialPropertyOverride;
 
 namespace {
 
@@ -116,7 +120,6 @@ TEST_CASE("MaterialOverride applies typed HDRP components and clears them") {
         {"_AlphaCutoff", hbg::Vec4(0.35f, 0.0f, 0.0f, 0.0f), 1},
         {"_Metallic", hbg::Vec4(0.65f, 0.0f, 0.0f, 0.0f), 1},
         {"_Smoothness", hbg::Vec4(0.45f, 0.0f, 0.0f, 0.0f), 1},
-        {"_Unsupported", hbg::Vec4(1.0f, 2.0f, 3.0f, 4.0f), 4},
     };
 
     std::string error;
@@ -272,4 +275,206 @@ TEST_CASE("MaterialOverride saves and reloads JSON file") {
 
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
+}
+
+
+TEST_CASE("MaterialOverride validates registered property names and component counts") {
+    hbg::ecs_render::MaterialPropertyRegistry properties;
+    MaterialOverride materialOverride;
+    materialOverride.name = "validated";
+    materialOverride.baseMaterial = "default";
+    materialOverride.properties = {
+        {"_BaseColor", hbg::Vec4(0.1f, 0.2f, 0.3f, 1.0f), 3},
+        {"_EmissiveColor", hbg::Vec4(0.1f, 0.2f, 0.3f, 0.0f), 3},
+        {"_Metallic", hbg::Vec4(0.5f, 0.0f, 0.0f, 0.0f), 1},
+    };
+
+    std::string error;
+    INFO(error);
+    CHECK(validateMaterialOverrides(
+        std::span<const MaterialOverride>(&materialOverride, 1), properties, &error));
+
+    materialOverride.properties = {
+        {"_MissingProperty", hbg::Vec4(1.0f, 0.0f, 0.0f, 0.0f), 4}};
+    CHECK_FALSE(validateMaterialOverrides(
+        std::span<const MaterialOverride>(&materialOverride, 1), properties, &error));
+    CHECK(error.find("not registered") != std::string::npos);
+
+    materialOverride.properties = {
+        {"_EmissiveColor", hbg::Vec4(1.0f, 0.0f, 0.0f, 0.0f), 4}};
+    CHECK_FALSE(validateMaterialOverrides(
+        std::span<const MaterialOverride>(&materialOverride, 1), properties, &error));
+    CHECK(error.find("expects 3") != std::string::npos);
+
+    materialOverride.properties = {
+        {"_BaseColor", hbg::Vec4(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f, 1.0f),
+         4}};
+    CHECK_FALSE(validateMaterialPropertyOverride(materialOverride.properties[0], properties,
+                                                  &error));
+    CHECK(error.find("non-finite") != std::string::npos);
+
+    materialOverride.properties = {
+        {"unity_SHCoefficients", hbg::Vec4(0.0f, 0.0f, 0.0f, 0.0f), 4}};
+    CHECK_FALSE(validateMaterialPropertyOverride(materialOverride.properties[0], properties,
+                                                  &error));
+    CHECK(error.find("not editable") != std::string::npos);
+
+    materialOverride.properties = {
+        {"_BaseColor", hbg::Vec4(0.1f, 0.2f, 0.3f, 1.0f), 3}};
+    CHECK(validateMaterialPropertyOverride(materialOverride.properties[0], properties,
+                                            &error));
+
+    materialOverride.properties = {
+        {"_Metallic", hbg::Vec4(0.0f, 0.0f, 0.0f, 0.0f), 1},
+        {"_Metallic", hbg::Vec4(1.0f, 0.0f, 0.0f, 0.0f), 1}};
+    CHECK_FALSE(validateMaterialOverrides(
+        std::span<const MaterialOverride>(&materialOverride, 1), properties, &error));
+    CHECK(error.find("duplicate property") != std::string::npos);
+
+    hbg::ecs_render::MaterialPropertyRegistry unwritable;
+    unwritable.clear();
+    REQUIRE(unwritable.registerProperty("_NoWriter", 4242, 4, 4));
+    MaterialPropertyOverride noWriter{"_NoWriter", hbg::Vec4(1.0f, 0.0f, 0.0f, 0.0f), 1};
+    CHECK_FALSE(validateMaterialPropertyOverride(noWriter, unwritable, &error));
+    CHECK(error.find("no component writer") != std::string::npos);
+}
+
+TEST_CASE("MaterialOverride rejects invalid properties before writing any component") {
+    hbg::ecs::World world;
+    const entt::entity entity = world.create();
+    MaterialOverride materialOverride;
+    materialOverride.name = "atomic";
+    materialOverride.baseMaterial = "default";
+    materialOverride.properties = {
+        {"_BaseColor", hbg::Vec4(0.1f, 0.2f, 0.3f, 1.0f), 4},
+        {"_DoesNotExist", hbg::Vec4(0.0f, 0.0f, 0.0f, 0.0f), 1},
+    };
+
+    std::string error;
+    CHECK_FALSE(applyMaterialOverride(world, entity, materialOverride, &error));
+    CHECK(error.find("not registered") != std::string::npos);
+    CHECK_FALSE(world.registry().any_of<hbg::ecs::HDRPMaterialPropertyBaseColor>(entity));
+    CHECK_FALSE(
+        world.registry().any_of<hbg::ecs::MaterialOverridePropertyRecord>(entity));
+}
+
+TEST_CASE("MaterialOverride clear removes recorded overrides only") {
+    hbg::ecs::World world;
+    const entt::entity entity = world.create();
+    hbg::ecs_render::MaterialPropertyRegistry properties;
+    world.registry().emplace<hbg::ecs::BuiltinMaterialPropertyUnity_LightmapST>(entity);
+    world.registry().emplace<hbg::ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(entity);
+
+    MaterialOverride materialOverride;
+    materialOverride.name = "tracked";
+    materialOverride.baseMaterial = "default";
+    materialOverride.properties = {
+        {"_BaseColor", hbg::Vec4(0.1f, 0.2f, 0.3f, 1.0f), 4},
+        {"_Metallic", hbg::Vec4(0.75f, 0.0f, 0.0f, 0.0f), 1},
+    };
+    std::string error;
+    INFO(error);
+    REQUIRE(applyMaterialOverride(world, entity, materialOverride, properties, &error));
+    REQUIRE(world.registry().any_of<hbg::ecs::MaterialOverridePropertyRecord>(entity));
+
+    clearMaterialOverrideProperties(world, entity, properties);
+    CHECK_FALSE(world.registry().any_of<hbg::ecs::HDRPMaterialPropertyBaseColor>(entity));
+    CHECK_FALSE(world.registry().any_of<hbg::ecs::HDRPMaterialPropertyMetallic>(entity));
+    CHECK(world.registry().any_of<hbg::ecs::BuiltinMaterialPropertyUnity_LightmapST>(entity));
+    CHECK(world.registry().any_of<hbg::ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(
+        entity));
+    CHECK_FALSE(
+        world.registry().any_of<hbg::ecs::MaterialOverridePropertyRecord>(entity));
+}
+
+TEST_CASE("MaterialOverride reapply replaces the previous tracked property set") {
+    hbg::ecs::World world;
+    const entt::entity entity = world.create();
+    MaterialOverride first;
+    first.name = "first";
+    first.baseMaterial = "default";
+    first.properties = {
+        {"_BaseColor", hbg::Vec4(1.0f, 0.0f, 0.0f, 1.0f), 4},
+        {"_Metallic", hbg::Vec4(1.0f, 0.0f, 0.0f, 0.0f), 1},
+    };
+    MaterialOverride second;
+    second.name = "second";
+    second.baseMaterial = "default";
+    second.properties = {
+        {"_EmissiveColor", hbg::Vec4(0.0f, 1.0f, 0.0f, 0.0f), 3},
+    };
+
+    std::string error;
+    INFO(error);
+    REQUIRE(applyMaterialOverride(world, entity, first, &error));
+    REQUIRE(applyMaterialOverride(world, entity, second, &error));
+    CHECK_FALSE(world.registry().any_of<hbg::ecs::HDRPMaterialPropertyBaseColor>(entity));
+    CHECK_FALSE(world.registry().any_of<hbg::ecs::HDRPMaterialPropertyMetallic>(entity));
+    CHECK(world.registry().any_of<hbg::ecs::HDRPMaterialPropertyEmissiveColor>(entity));
+}
+
+TEST_CASE("MaterialOverrideHistory supports bounded undo and redo") {
+    MaterialOverrideHistory history;
+    std::vector<MaterialOverride> overrides(1);
+    overrides[0].name = "a";
+    overrides[0].baseMaterial = "default";
+    std::size_t selection = 0;
+
+    history.commit(overrides, selection);
+    overrides.push_back(MaterialOverride{"b", "default", {}});
+    CHECK(history.canUndo());
+    CHECK(history.undo(overrides, selection));
+    REQUIRE(overrides.size() == 1);
+    CHECK(overrides[0].name == "a");
+    CHECK(history.canRedo());
+    CHECK(history.redo(overrides, selection));
+    REQUIRE(overrides.size() == 2);
+    CHECK(overrides[1].name == "b");
+
+    history.commit(overrides, selection);
+    CHECK_FALSE(history.canRedo());
+    overrides[0].name = "changed";
+    CHECK(history.undo(overrides, selection));
+    CHECK(overrides[0].name == "a");
+    CHECK(history.canRedo());
+}
+
+TEST_CASE("MaterialOverrideHistory caps undo entries") {
+    MaterialOverrideHistory history;
+    std::vector<MaterialOverride> overrides(1);
+    overrides[0].name = "entry";
+    overrides[0].baseMaterial = "default";
+    for (std::size_t index = 0; index < MaterialOverrideHistory::kMaxEntries + 8; ++index) {
+        history.commit(overrides, 0);
+        overrides[0].name = "entry" + std::to_string(index);
+    }
+    std::size_t selection = 0;
+    std::size_t undos = 0;
+    while (history.undo(overrides, selection)) {
+        ++undos;
+    }
+    CHECK(undos == MaterialOverrideHistory::kMaxEntries);
+}
+
+
+TEST_CASE("trackMaterialOverrideProperty records inspector edits for clearing") {
+    hbg::ecs::World world;
+    const entt::entity entity = world.create();
+    hbg::ecs_render::MaterialPropertyRegistry properties;
+    const auto* baseColor =
+        properties.findByName(hbg::ecs_render::materialPropertyNameId("_BaseColor"));
+    REQUIRE(baseColor != nullptr);
+    world.registry().emplace<hbg::ecs::HDRPMaterialPropertyBaseColor>(entity);
+    world.registry().emplace<hbg::ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(entity);
+
+    trackMaterialOverrideProperty(world, entity, baseColor->typeId);
+    trackMaterialOverrideProperty(world, entity, baseColor->typeId);
+    const auto& record =
+        world.registry().get<hbg::ecs::MaterialOverridePropertyRecord>(entity);
+    CHECK(record.propertyTypeIds.size() == 1);
+
+    clearMaterialOverrideProperties(world, entity, properties);
+    CHECK_FALSE(world.registry().any_of<hbg::ecs::HDRPMaterialPropertyBaseColor>(entity));
+    CHECK(world.registry().any_of<hbg::ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(
+        entity));
 }

@@ -15,6 +15,24 @@ ecs::SHCoefficients constantColor(float r, float g, float b) {
     return makeConstantSH(Vec3(r, g, b));
 }
 
+LightProbeVolume makeGradientVolume() {
+    LightProbeVolume volume;
+    volume.name = "gradient";
+    volume.min = Vec3(0.0f, 0.0f, 0.0f);
+    volume.max = Vec3(1.0f, 1.0f, 1.0f);
+    volume.resolution = {2, 2, 2};
+    for (std::uint32_t z = 0; z < 2; ++z) {
+        for (std::uint32_t y = 0; y < 2; ++y) {
+            for (std::uint32_t x = 0; x < 2; ++x) {
+                volume.sh.push_back(constantColor(static_cast<float>(x),
+                                                  static_cast<float>(y),
+                                                  static_cast<float>(z)));
+            }
+        }
+    }
+    return volume;
+}
+
 ProbeSet makeTetrahedronProbes() {
     ProbeSet set;
     set.probes = {
@@ -68,6 +86,71 @@ TEST_CASE("probe interpolation uses tetrahedral weights and nearest fallback") {
     REQUIRE(interpolateProbeSH(set, Vec3(8.0f, 0.0f, 0.0f), sh, &error));
     CHECK(sh.sh[0].w == doctest::Approx(0.0f));
     CHECK(sh.sh[1].w == doctest::Approx(1.0f));
+}
+
+TEST_CASE("light probe volume samples trilinear SH and clamps outside bounds") {
+    const LightProbeVolume volume = makeGradientVolume();
+    std::string error;
+    REQUIRE(validateLightProbeVolume(volume, &error));
+    CHECK(error.empty());
+
+    ecs::SHCoefficients sh;
+    REQUIRE(sampleLightProbeVolumeSH(volume, Vec3(0.5f, 0.5f, 0.5f), sh, &error));
+    CHECK(sh.sh[0].w == doctest::Approx(0.5f));
+    CHECK(sh.sh[1].w == doctest::Approx(0.5f));
+    CHECK(sh.sh[2].w == doctest::Approx(0.5f));
+
+    REQUIRE(sampleLightProbeVolumeSH(volume, Vec3(-1.0f, -1.0f, -1.0f), sh, &error));
+    CHECK(sh.sh[0].w == doctest::Approx(0.0f));
+    REQUIRE(sampleLightProbeVolumeSH(volume, Vec3(2.0f, 2.0f, 2.0f), sh, &error));
+    CHECK(sh.sh[0].w == doctest::Approx(1.0f));
+    CHECK(sh.sh[1].w == doctest::Approx(1.0f));
+    CHECK(sh.sh[2].w == doctest::Approx(1.0f));
+}
+
+TEST_CASE("validateLightProbeVolume rejects wrong SH count and invalid bounds") {
+    LightProbeVolume volume = makeGradientVolume();
+    std::string error;
+    volume.sh.pop_back();
+    CHECK_FALSE(validateLightProbeVolume(volume, &error));
+    CHECK(error.find("requires 8 SH entries") != std::string::npos);
+
+    volume = makeGradientVolume();
+    volume.max.x = volume.min.x;
+    error.clear();
+    CHECK_FALSE(validateLightProbeVolume(volume, &error));
+    CHECK(error.find("max must be greater than min") != std::string::npos);
+}
+
+TEST_CASE("updateProxyVolumeProbeEntities updates moved entities") {
+    ecs::World world;
+    const std::vector<LightProbeVolume> volumes{makeGradientVolume()};
+    const entt::entity entity = world.create();
+    ecs::LocalToWorld transform;
+    transform.value.values[12] = 1.0f;
+    world.registry().emplace<ecs::LocalToWorld>(entity, transform);
+    world.registry().emplace<ecs::ProxyVolumeProbeTag>(entity,
+                                                       ecs::ProxyVolumeProbeTag{0});
+    world.registry().emplace<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(
+        entity, ecs::BuiltinMaterialPropertyUnity_SHCoefficients{});
+
+    std::string error;
+    CHECK(updateProxyVolumeProbeEntities(world.registry(), volumes, &error) == 1);
+    CHECK(error.empty());
+    const auto& sh = world.registry()
+                         .get<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(entity)
+                         .value;
+    CHECK(sh.sh[0].w == doctest::Approx(1.0f));
+    CHECK(updateProxyVolumeProbeEntities(world.registry(), volumes, &error) == 0);
+
+    world.registry().patch<ecs::LocalToWorld>(entity, [](ecs::LocalToWorld& value) {
+        value.value.values[12] = 0.0f;
+    });
+    CHECK(updateProxyVolumeProbeEntities(world.registry(), volumes, &error) == 1);
+    const auto& moved = world.registry()
+                            .get<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(entity)
+                            .value;
+    CHECK(moved.sh[0].w == doctest::Approx(0.0f));
 }
 
 TEST_CASE("validateProbeSet rejects invalid and degenerate tetrahedra") {

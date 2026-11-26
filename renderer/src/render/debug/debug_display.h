@@ -46,6 +46,7 @@ enum class DebugDisplayMode : uint8_t {
 
 struct DebugDisplaySettings {
     bool shadows = true;
+    bool reflectionProbes = true;
     bool wireframe = false;
     bool gpuLightList = true;
     bool hiZOcclusion = false;

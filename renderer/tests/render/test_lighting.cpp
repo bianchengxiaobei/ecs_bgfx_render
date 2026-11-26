@@ -1,9 +1,13 @@
-﻿#include "render/lighting/light_builder.h"
+﻿#include "render/camera/view_state.h"
+#include "render/lighting/light_builder.h"
+#include "render/scene/reflection_probe.h"
 #include "render/scene/render_scene.h"
 
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstdint>
+#include <vector>
 
 using namespace hbg;
 using namespace hbg::render;
@@ -31,6 +35,16 @@ Light makePoint(const char* name, const Vec3& position, float intensity = 10.0f,
     light.world.values[13] = position.y;
     light.world.values[14] = position.z;
     return light;
+}
+
+uint32_t selectedLightIndex(const LightBuilder& builder, const Light* light) {
+    const std::vector<const Light*>& selected = builder.selectedLights();
+    for (std::size_t index = 0; index < selected.size(); ++index) {
+        if (selected[index] == light) {
+            return static_cast<uint32_t>(index);
+        }
+    }
+    return UINT32_MAX;
 }
 
 } // namespace
@@ -94,6 +108,52 @@ TEST_CASE("light builder writes spot cone data and culls lights behind camera") 
     CHECK(data.texels[3].w == doctest::Approx(2.0f));
 }
 
+TEST_CASE("light builder culls local lights by capture face direction") {
+    RenderScene scene;
+    scene.lights.push_back(makePoint("positive_x", Vec3(2.0f, 0.0f, 0.0f), 10.0f, 1.0f));
+    scene.lights.push_back(makePoint("negative_x", Vec3(-2.0f, 0.0f, 0.0f), 10.0f, 1.0f));
+
+    LightBuilder positive;
+    positive.build(scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), 100.0f, false, false, nullptr, 64,
+                   false);
+    CHECK(positive.data().lightCount == 1u);
+    CHECK(positive.data().directionalCount == 0u);
+    CHECK(positive.data().punctualCount == 1u);
+    REQUIRE(positive.selectedLights().size() == 1u);
+    CHECK(positive.selectedLights()[0] == &scene.lights[0]);
+
+    LightBuilder negative;
+    negative.build(scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(-1.0f, 0.0f, 0.0f), 100.0f, false, false, nullptr, 64,
+                   false);
+    CHECK(negative.data().lightCount == 1u);
+    CHECK(negative.data().punctualCount == 1u);
+    REQUIRE(negative.selectedLights().size() == 1u);
+    CHECK(negative.selectedLights()[0] == &scene.lights[1]);
+}
+
+TEST_CASE("light builder culls local lights by probe face frustum") {
+    RenderScene scene;
+    scene.lights.push_back(makePoint("side", Vec3(2.0f, 5.0f, 0.0f), 10.0f, 1.0f));
+
+    Camera camera;
+    camera.world = inverse(reflectionProbeFaceView(Vec3(0.0f, 0.0f, 0.0f), 0));
+    camera.yfov = 1.57079632679f;
+    camera.aspect = 1.0f;
+    camera.nearClip = 0.1f;
+    camera.farClip = 100.0f;
+    ViewState viewState;
+    viewState.update(camera, 128, 128, 1.0f, false, false);
+
+    LightBuilder withoutPlanes;
+    withoutPlanes.build(scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), 100.0f);
+    CHECK(withoutPlanes.data().punctualCount == 1u);
+
+    LightBuilder withPlanes;
+    withPlanes.build(scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), 100.0f, false, false,
+                     nullptr, 64, false, &viewState.constants().frustumPlanes);
+    CHECK(withPlanes.data().punctualCount == 0u);
+}
+
 TEST_CASE("light layers gate light data by support flag") {
     RenderScene scene;
     scene.lights.push_back(makePoint("layer0", Vec3(0.0f, 0.0f, 0.0f), 2.0f, 1.0f));
@@ -155,6 +215,63 @@ TEST_CASE("light builder writes cookie and IES samples") {
     CHECK(builder.data().texels[11].z == doctest::Approx(0.125f));
     CHECK(builder.data().texels[11].w == doctest::Approx(0.25f));
 }
+
+TEST_CASE("light builder copies main shadow and cookie bindings to capture lights") {
+    RenderScene scene;
+    scene.lights.push_back(makePoint("near", Vec3(0.0f, 0.0f, 1.0f), 10.0f, 5.0f));
+    scene.lights.push_back(makePoint("far", Vec3(0.0f, 0.0f, 2.0f), 5.0f, 5.0f));
+
+    LightBuilder main;
+    main.build(scene, Vec3(0.0f, 0.0f, 5.0f), Vec3(0.0f, 0.0f, -1.0f), 100.0f);
+    REQUIRE(main.selectedLights().size() == 2u);
+    const Light* boundLight = main.selectedLights()[0];
+    const uint32_t mainIndex = selectedLightIndex(main, boundLight);
+    REQUIRE(mainIndex != UINT32_MAX);
+    main.setShadowIndex(mainIndex, 7);
+    main.setCookieAtlas(mainIndex, 4, Vec4(0.25f, 0.5f, 0.125f, 0.25f));
+    main.setShadowedCount(1);
+
+    LightBuilder capture;
+    capture.build(scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), 100.0f);
+    capture.copyShadowAndCookieBindingsFrom(main, true);
+    const uint32_t captureIndex = selectedLightIndex(capture, boundLight);
+    REQUIRE(captureIndex != UINT32_MAX);
+    const uint32_t base = captureIndex * kGpuLightTexels;
+    CHECK(capture.data().texels[base + 3].x == doctest::Approx(7.0f));
+    CHECK(capture.data().texels[base + 7].z == doctest::Approx(5.0f));
+    CHECK(capture.data().texels[base + 11].x == doctest::Approx(0.25f));
+    CHECK(capture.data().texels[base + 11].y == doctest::Approx(0.5f));
+    CHECK(capture.data().texels[base + 11].z == doctest::Approx(0.125f));
+    CHECK(capture.data().texels[base + 11].w == doctest::Approx(0.25f));
+    CHECK(capture.data().shadowedCount == 1u);
+
+    LightBuilder withoutShadows;
+    withoutShadows.build(scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), 100.0f);
+    withoutShadows.copyShadowAndCookieBindingsFrom(main, false);
+    const uint32_t withoutShadowsIndex = selectedLightIndex(withoutShadows, boundLight);
+    REQUIRE(withoutShadowsIndex != UINT32_MAX);
+    CHECK(withoutShadows.data().texels[withoutShadowsIndex * kGpuLightTexels + 3].x ==
+          doctest::Approx(-1.0f));
+    CHECK(withoutShadows.data().texels[withoutShadowsIndex * kGpuLightTexels + 7].z ==
+          doctest::Approx(5.0f));
+    CHECK(withoutShadows.data().shadowedCount == 0u);
+}
+
+TEST_CASE("light builder clears directional shadow binding when capture shadows are disabled") {
+    RenderScene scene;
+    scene.lights.push_back(makeDirectional());
+
+    LightBuilder main;
+    main.build(scene, Vec3(0.0f, 1.0f, 5.0f), Vec3(0.0f, 0.0f, -1.0f), 100.0f);
+    LightBuilder capture;
+    capture.build(scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), 100.0f);
+    CHECK(capture.data().texels[3].x == doctest::Approx(0.0f));
+
+    capture.copyShadowAndCookieBindingsFrom(main, false);
+    CHECK(capture.data().texels[3].x == doctest::Approx(-1.0f));
+    CHECK(capture.data().shadowedCount == 0u);
+}
+
 TEST_CASE("light builder writes rectangle area data and cookies") {
     RenderScene scene;
     Light light;

@@ -168,3 +168,53 @@ TEST_CASE("EcsRenderSceneBridge handles meshes without submeshes") {
     CHECK(object.world.values[13] == doctest::Approx(2.0f));
     CHECK(object.world.values[14] == doctest::Approx(3.0f));
 }
+
+TEST_CASE("EcsRenderSceneBridge appends assets registered after initialization") {
+    ecs::World world;
+    AssetRegistry assets;
+    assets.addMesh("base", makeBridgeMesh(1));
+    assets.addMaterial("base", asset::Material{});
+
+    std::string error;
+    EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets, nullptr, &error));
+    REQUIRE(bridge.scene().materials.size() == 1);
+    CHECK(bridge.scene().images.empty());
+
+    asset::ImageAsset lateImage;
+    lateImage.name = "late_image";
+    assets.addImage("late_image", lateImage);
+    asset::Material lateMaterial;
+    lateMaterial.name = "late_material";
+    lateMaterial.baseColorTexture.imageIndex = 0;
+    const MaterialHandle lateMaterialHandle = assets.addMaterial("late_material", lateMaterial);
+    const MeshHandle lateMeshHandle = assets.addMesh("late_mesh", makeBridgeMesh(1));
+
+    InstanceGroup group;
+    group.mesh = "late_mesh";
+    group.material = "late_material";
+    group.count = 1;
+    group.isStatic = true;
+
+    InstanceBlob blob;
+    blob.count = 1;
+    blob.transforms.push_back(translation(1.0f, 2.0f, 3.0f));
+    REQUIRE(importInstanceGroup(world, assets, group, blob, lateMeshHandle, lateMaterialHandle,
+                                &error));
+
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+    REQUIRE(bridge.sync(assets, renderWorld, &error));
+    CHECK(error.empty());
+    CHECK(bridge.scene().images.size() == 1);
+    REQUIRE(bridge.scene().materials.size() == 2);
+    CHECK(bridge.scene().materials[1].name == "late_material");
+    REQUIRE(bridge.scene().objects.size() == 1);
+    const std::uint32_t meshView = bridge.findMeshView(
+        lateMeshHandle.value, lateMaterialHandle.value, 0);
+    REQUIRE(meshView != UINT32_MAX);
+    CHECK(bridge.scene().objects[0].meshIndex == meshView);
+    REQUIRE(bridge.scene().meshes[meshView].submeshes.size() == 1);
+    CHECK(bridge.scene().meshes[meshView].submeshes[0].materialIndex ==
+          lateMaterialHandle.value);
+}

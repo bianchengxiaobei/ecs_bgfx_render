@@ -78,9 +78,9 @@ struct ImportedScene {
     ],
     "prefabs": [],
     "lodGroups": [
-      { "name": "rock_lod", "levels": [
-        { "mesh": "rock_lod0", "screenRelativeHeight": 0.5 },
-        { "mesh": "rock_lod1", "screenRelativeHeight": 0.2 },
+      { "name": "rock_lod", "size": 2.0, "referencePoint": [0, 1, 0], "levels": [
+        { "mesh": "rock_lod0", "material": "rock_mat", "screenRelativeHeight": 0.5 },
+        { "mesh": "rock_lod1", "material": "rock_mat", "screenRelativeHeight": 0.2 },
         { "mesh": "rock_lod2", "screenRelativeHeight": 0.05 }
       ] }
     ],
@@ -104,15 +104,16 @@ struct ImportedScene {
 
 规则：
 
-- `mesh`/`material` 引用 glTF 中的名字或 sidecar 定义的名称。
+- `mesh`/`material` 引用 glTF 中的名字或 sidecar 定义的名称。流式 chunk 可用 `assetPacks` 声明 chunk-owned glTF；实例组优先解析 pack 内同名 mesh/material，再回退场景级资产。
 - `transforms` 指向二进制文件，格式见 §3.3。
 - `properties` 指向按实例排列的属性二进制（可选）；第一年至少支持 `_BaseColor`/`_EmissiveColor`。
 - `static` 决定 `StaticTag`/是否每帧更新；静态 instance group 的 filter motion 在导入时强制为 `Camera`（即使 JSON 写 `object`），对齐 EG `MeshRendererBakingUtility.cs` 的静态处理。`SceneImportOptions::freezeStaticScene` 或导入后调用 `freezeStaticRenderScene`/`freezeStaticLODObjects` 可进一步冻结 bounds/LOD/MV。
-- `lodGroup` 引用 sidecar 的 LOD 组；每个实例共享同一 LOD 组。
+- `lodGroup` 引用 sidecar 的 LOD 组；每个实例共享同一 LOD 组。LOD 组可位于场景级 sidecar，也可由流式 chunk 自带（`SceneChunk.lodGroups`）并引用 chunk asset pack 内的 mesh/material。`size` 是 LOD 组的世界空间尺寸（默认 1），距离按 `size / screenRelativeHeight` 计算；每级 `material` 可省略，省略时继承实例组的 material。
 - `filter` 映射到 `RenderFilterSettings`。
 - `lightmap.index` / `lightmap.st` 映射到 `BuiltinMaterialPropertyUnity_LightmapIndex/ST`；索引越界或 `ecs.lightmaps` 为空时报错。当前只加载 color slices，所有 slice 必须同尺寸/同格式（RGBA8 或 RGBA32F）。
-- `probe` 支持 `"ambient"`、`"custom"`、`"blend"`、`"off"`，也可写成 `{ "mode": "...", "sh": ... }`。`custom` 必须带 `sh`；`blend` 在导入时按实体位置从 `ecs.probes` 做四面体插值（无 `tetrahedra` 时退化为最近探针）；`ambient` 不写 SH 组件，继续使用全局 ambient。
+- `probe` 支持 `"ambient"`、`"custom"`、`"blend"`、`"proxyVolume"`、`"off"`，也可写成 `{ "mode": "...", "sh": ..., "volume": ... }`。`custom` 必须带 `sh`；`blend` 在导入时按实体位置从 `ecs.probes` 做四面体插值（无 `tetrahedra` 时退化为最近探针）；`proxyVolume` 必须带 `volume`，引用 `ecs.probeVolumes[]` 的 name，并按实体位置做 AABB 三线性 SH 插值；`ambient` 不写 SH 组件，继续使用全局 ambient。
 - `probes.sh` 的每个元素接受 **7/8 个 packed vec4**（`SHAr..SHC`，可选 `ProbesOcclusion`），或 **3×9 Unity `SphericalHarmonicsL2` 系数**（按 `SHCoefficients(SphericalHarmonicsL2)` 规则打包）。`tetrahedra` 可选，索引按 `positions` 顺序。
+- `probeVolumes[]` 用世界空间 AABB + 整数网格表达 LPPV：`name`、`min[3]`、`max[3]`、`resolution[3]`、`sh`（数量必须为 `resolution.x * resolution.y * resolution.z`，每个元素同样接受 7/8 packed vec4 或 3×9 raw SH）。网格按 x 最快、再 y、再 z 展平；越界位置 clamp 到 AABB；`resolution=1` 的轴退化为该轴单一采样。
 - 允许 `count` 与 `transforms` 文件长度校验；不匹配直接报错。
 
 ### 3.3 `.ecsinst` 二进制格式
@@ -191,10 +192,11 @@ struct AssetRegistry {
 
 ### 4.2 LOD 导入
 
-- sidecar `lodGroups` → `MeshLODGroupComponent` + `LODRange`/参考点。
-- 每个 LOD 级别是一个 mesh/material 组合，实体只引用 LOD 组；渲染时选 LOD 后使用对应 batch。
-- 参考：`$EG/Unity.Entities.Graphics/LODGroupBaking.cs:6-34`、`MeshLODComponent.cs`、`LODRequirementsUpdateSystem.cs`。
-- glTF `MSFT_lod` 可作为可选输入；第一年 sidecar 优先。
+- sidecar `lodGroups` → 一个非渲染 group 实体 + 每个 LOD 级一组渲染实体；group 实体保存 `MeshLODGroupComponent`（最多 8 个距离、`localReferencePoint`）和 `LODGroupWorldReferencePoint`。
+- 每个 LOD 级包含 `mesh`、可选 `material`、`screenRelativeHeight`；距离按 `size / screenRelativeHeight` 计算。实例组引用 `lodGroup` 后，导入器按级复制实例 blob，并为每个实例写 `MeshLODComponent{Group, LODMask = 1 << level}`、`LODRange`、`LODWorldReferencePoint` 和 root LOD 组件。渲染时由现有 LOD culling 只保留当前级 batch。
+- LOD 级 mesh/material 先查 chunk asset pack 的本地名，再回退场景级资产；所有级的资源都进入 chunk lease，chunk 卸载时 group 与各级实体、资源租约一起释放。
+- 参考：`$EG/Unity.Entities.Graphics/LODGroupBaking.cs:10-37`（最多 8 级、距离、reference point）、`MeshRendererBakingUtility.cs:18-24/133-143/196-207`（`MeshLODComponent` mask）、`LODRequirementsUpdateSystem.cs:49-98/205-248/253-320`（`LODRange`/root range/参考点）。
+- 限制：只做单层 LOD，不实现 deep HLOD（EG 对 deep HLOD 亦抛 `NotImplementedException`）；`size` 是世界空间尺寸，不额外乘 group transform scale；流式实例的 LOD 距离使用实例平移参考点，而非共享 group reference。glTF `MSFT_lod` 仍未接；sidecar 优先。
 
 ### 4.3 Skin/Morph 导入
 
@@ -207,9 +209,10 @@ struct AssetRegistry {
 
 - sidecar `lightmaps[]`：支持 `name/file` 以及可选 `direction`/`shadowMask` 文件；同一 sidecar 内所有条目必须同时提供或同时省略 aux 文件。`LightmapSet` 保存 color/direction/shadowMask 三组 slice，渲染器按 color、direction、shadowMask 顺序打包为单个 Texture2DArray（stride 1/2/3，`u_pass_lightmapParams` 记录 stride 与存在位）。color/direction/shadowMask 参与 forward lit；shadowMask 通过每盏 mixed light 的 `occlusionMaskChannel` 在 shader 中选择，支持 HDRP ShadowMask 模式（动态阴影取 `min`），Distance ShadowMask 未实现。
 - sidecar `probes`：当前支持自定义探针位置 + packed/raw SH + 可选 `tetrahedra`；导入时 `blend` 用四面体或最近探针，运行时 `updateBlendProbeEntities` 可在实体移动后重算。
-- `custom`/`blend` 写入 `BuiltinMaterialPropertyUnity_SHCoefficients`，由 `instanceGroups[].probe` 生成 `CustomProbeTag`/`BlendProbeTag`；`ambient` 只加 `AmbientProbeTag`，使用全局 ambient。调用 `importInstanceGroup` 时需把 `sidecar.probes` 指针作为最后一个参数传入，否则 `blend` 只加 tag、回退全局 ambient。
-- `ecs_asset::importEcsSidecar` 提供文件级入口：解析 sidecar、以 sidecar 目录为 base 加载 `lightmaps`、把每个 group 的相对 `transforms` 路径解析为 `.ecsinst`，再调用 `importInstanceGroup` 并传入 `probes`；`EcsSidecarImportStats` 返回 group/实体/color/direction/shadowMask 层/探针数量。
-- 参考：`$EG/Unity.Entities.Graphics/LightMaps.cs`、`RenderMeshBakingContext.cs:13-270`、`Probes/LightProbeUpdateSystem.cs`、`Probes/ManageSHPropertiesSystem.cs`。
+- sidecar `probeVolumes`（T2-02 LPPV Phase 1）：每个 volume 是 AABB + 非均匀 SH 网格；`probe.mode="proxyVolume"` 的 group 在导入时按实例原点三线性采样，写入 `unity_SHCoefficients` 和 `ProxyVolumeProbeTag`。动态实体可由 `updateProxyVolumeProbeEntities` 重新采样；当前不是 HDRP 的 per-pixel `unity_ProbeVolumeSH` 3D texture 路径。
+- `custom`/`blend`/`proxyVolume` 写入 `BuiltinMaterialPropertyUnity_SHCoefficients`，由 `instanceGroups[].probe` 生成 `CustomProbeTag`/`BlendProbeTag`/`ProxyVolumeProbeTag`；`ambient` 只加 `AmbientProbeTag`，使用全局 ambient。调用 `importInstanceGroup` 时需把 `sidecar.probes` 与 `sidecar.probeVolumes` 指针传入，否则 `blend` 只加 tag、`proxyVolume` 直接报错。
+- `ecs_asset::importEcsSidecar` 提供文件级入口：解析 sidecar、以 sidecar 目录为 base 加载 `lightmaps`、把每个 group 的相对 `transforms` 路径解析为 `.ecsinst`，再调用 `importInstanceGroup` 并传入 `probes`/`probeVolumes`；`EcsSidecarImportStats` 返回 group/实体/color/direction/shadowMask 层/探针/volume probe 数量。
+- 参考：`$EG/Unity.Entities.Graphics/LightMaps.cs`、`RenderMeshBakingContext.cs:13-270`、`Probes/LightProbeUpdateSystem.cs`、`Probes/ManageSHPropertiesSystem.cs`、`EntitiesGraphicsConversion.cs:37-44`（LPPV companion）；HDRP `BuiltinGIUtilities.hlsl:108-126`、core RP `EntityLighting.hlsl:42-64`（LPPV SH4 采样）。
 
 ## 5. 运行时实体创建 API
 
@@ -269,9 +272,18 @@ entt::entity createRenderable(ecs::World& world,
 - `$EG/Unity.Entities.Graphics/LODGroupBaking.cs:6-34`
 - `$EG/Unity.Entities.Graphics/LightMaps.cs:13-114`
 
-## 10 场景流式加载（T2-05 Phase 1）
+## 10 场景流式加载（T2-05 Phase 1/2A/2B/2C/2D/2E/2F/2G/2H/2I/2J/2K）
 
 - 流式 manifest 使用 `{"chunks":[{"name":"alpha","sidecar":"alpha.ecs.json"}]}`；`loadSceneChunkManifest` 按 manifest 目录解析相对 sidecar，重复 name 拒绝。
 - 每个 chunk sidecar 复用既有 `ecs.instanceGroups` / `.ecsinst` 格式；`loadSceneChunkFile` 预加载所有 group 和 blob，`SceneStreamer` 在拥有 ECS World 的线程调用 `importInstanceGroup` 提交。
-- `SceneStreamer::requestLoad` 异步解析，`poll` 提交；`release` 按引用计数卸载并销毁 chunk 实体。group 导入失败会回滚本 chunk 已创建实体。
-- 限制：mesh/material/texture 仍由场景级 `AssetRegistry` 共享，不随 chunk 释放；chunk 不允许自带 lightmap，`lodGroups` 不随 chunk 流式；异步只做文件预加载，不做优先级/取消任务池。
+- `SceneStreamer::requestLoad` 按 priority 进入有界异步 worker 池，`poll` 在拥有 ECS World 的线程提交；`release` 按引用计数卸载并销毁 chunk 实体。最后一个引用在 `Loading` 时释放、或显式 `cancelLoad`，会立即移除 pending 任务并丢弃 active 任务结果。group 导入失败会回滚本 chunk 已创建实体。
+- `AssetRegistry` 对 mesh/material/image/skin 维护引用计数；`SceneStreamer` 按 chunk 收集并去重 mesh/material/material image 引用，导入成功后 acquire，实体销毁后 release。重复加载同一 chunk 不重复持有资产；失败路径不改变引用。未知 image 引用在提交前拒绝。
+- sidecar 可声明 `ecs.assetPacks: [{ "name": "rocks", "gltf": "rocks.gltf" }]`；worker 用 `asset::GltfLoader` 解析，提交时以 `chunk#generation/pack/name` 前缀注册 image/mesh/material。实例组优先使用 chunk 本地 mesh/material 名，再回退场景级资产；同一 chunk 名缓存已导入句柄，release 后重载复用；缓存同时记录 glTF source/sourceVersion 和场景资产名 signature。sourceVersion 覆盖 glTF 文件及 JSON 中外部 `buffers[].uri`/`images[].uri` 的文件路径、大小和时间戳；source 或依赖变化时先释放旧 cache owner 再重新导入。
+- 运行时同步（Phase 2C/2D/2G）：`EcsRenderSceneBridge::sync` 在资产集合变化或引用归零时重建紧凑的 image/material 映射（并重映射材质的纹理引用与 mesh view 的 material 索引）；`RenderScene` 同时输出稳定 `imageIds/materialIds/meshIds`。`ForwardRenderer::render` 调用增量版 `MaterialSystem::sync`：按稳定 ID 复用仍存活的 GPU mesh/material/纹理，仅销毁消失的资源并创建新增资源，不再因 `assetRevision` 变化整组重传。
+- 最后一个 chunk 引用释放（或加载失败/取消）时，`SceneStreamer` 保留 dormant cache 但释放 pack 的 scene-owner 引用；下一次 bridge sync 看到 refcount 0 后压缩 `RenderScene`，renderer 随之释放旧 GPU 资源。cache 命中时重新 acquire 同一批句柄；`evictAssetPack` 清除 dormant cache 并按句柄 unregister CPU payload/name；`SceneStreamer` 析构释放并 unregister 全部 cache。
+- chunk-owned LOD（Phase 2H）：`SceneChunk.lodGroups` 随 chunk 解析，提交时为每个 group 创建一个非渲染 group 实体，并为每个 `instanceGroups[].lodGroup` 按级展开渲染实体；group/子实体都属于 chunk owner，卸载、失败回滚和析构都会销毁。LOD 级资源纳入同一 lease 集合，`SceneStreamerStats.lodGroups` 记录 live group 数。
+- chunk-owned lightmap（Phase 2I）：`SceneChunk.lightmaps` 在 worker 内按 chunk sidecar 目录加载；提交时校验所有 chunk lightmap 的尺寸、color format 和 direction/shadowMask 布局一致，按 chunk 顺序合并到 streamer 的 `LightmapSet`，并把实例 `lightmapIndex` 加上该 chunk 的 base。卸载或失败回滚时删除对应层，压缩 atlas，并对仍然存活的 chunk 实体执行 `LightmapIndex -= removedCount` + `registry.patch`，保证 per-instance 属性重新上传。`SceneStreamerStats` 记录 `lightmapChunks/lightmapLayers/lightmapDirectionLayers/lightmapShadowMaskLayers`。参考 EG `LightMaps.cs:13-114`（按 lightmap array 组合 color/direction/shadowMask）与 `RenderMeshBakingContext.cs:128-187`（按内容 hash 去重、分配 lightmap index）；本项目把多个 chunk 合并到一个全局 atlas。
+- `EcsRenderSceneBridge::syncLightmaps(streamer)` 把 streamer atlas 与 `lightmapRevision` 写入 `RenderScene`；`ForwardRenderer::render` 检测 revision 变化后重建 packed Texture2DArray。因此 chunk 变更后必须调用 bridge 的 lightmap 同步（smoke 与测试均覆盖），否则实例索引与 GPU 数组会不一致。
+- 异步优先级/取消池（Phase 2J）：新增 `src/ecs_asset/priority_task_pool.*`，worker loop 沿用现有 `ParallelExecutor` 的 condition_variable + join 模式；`SceneStreamerOptions.workerCount` 控制有界 worker（0 为自动 1–4），`requestLoad(desc, priority)` 按高 priority 优先、同 priority FIFO，重复请求可提升 pending 优先级，`setLoadPriority` 可对 pending 任务显式改级。`PriorityTaskPool` 取消 pending 会立即出队，运行中的任务不中断文件 IO，只由 `SceneStreamer` 丢弃结果；`cancelLoad` 强制取消并移除 entry，`release` 到 0 时也会取消 `Loading` entry。`SceneStreamerStats` 增加 `queuedLoads/activeLoads`。
+- 精确 unregister（Phase 2K）：`AssetRegistry` 新增按句柄 `unregister`，仅接受 refcount 0 的 mesh/material/image/skin；成功后清除 payload、name 和 name lookup，`is*Registered` 变为 false，`*AssetId` 返回 0，`stats()` 只统计仍注册的资产。槽位数组和旧句柄不复用，避免外部 `MeshHandle`/stable ID 失效；GPU 仍由 `EcsRenderSceneBridge`/`MaterialSystem` 按稳定 ID 增量释放。`SceneStreamer` 在 `evictAssetPack`、cache invalidation、pack 导入失败和析构时调用该路径。
+- 限制：无 `assetPacks` 时 mesh/material/texture 仍由场景级 `AssetRegistry` 共享；不调用 `evictAssetPack` 时 dormant CPU 句柄映射保留；unregister 只退休句柄并释放 payload，不压缩槽位数组，也不做槽位复用；lightmap 使用单个全局 atlas，不实现 EG 的 per-`LightMaps` 多数组/多材质变体；各 chunk 的 lightmap 布局必须一致；LOD 只支持单层 group，且所有级随 chunk 驻留（不做当前级按需流式）；异步 worker 只做文件预加载/解析，取消不中断已运行任务。

@@ -46,7 +46,7 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
                    const render::SsgiSettings& ssgiSettings,
                    const render::PostProcessProfile& postProcessProfile,
                    const render::VolumetricFogSettings& volumetricFogSettings, float renderScale,
-                   const std::string& skyPath, float skyIntensity, float skyRotation) {
+                   const std::string& skyPath, float skyIntensity, float skyRotation, bool probeGpuAtlas) {
     HBG_LOGI("running render test: '{}'", path);
     asset::SceneLoadResult loaded = asset::SceneLoader::load(path);
     if (!loaded.ok()) {
@@ -58,6 +58,7 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
     }
 
     render::ForwardRenderer renderer;
+    renderer.setProbeGpuAtlasEnabled(probeGpuAtlas);
     if (!renderer.init(resources, *loaded.scene, width, height)) {
         renderer.shutdown(resources);
         return false;
@@ -104,6 +105,11 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
     }
 
     const auto renderEnd = std::chrono::steady_clock::now();
+    for (int drainFrame = 0; drainFrame < 2; ++drainFrame) {
+        bgfx::frame();
+        resources.endFrame();
+    }
+
     const double averageFrameMs =
         std::chrono::duration<double, std::milli>(renderEnd - renderStart).count() / static_cast<double>(count);
     const bgfx::Stats* stats = bgfx::getStats();

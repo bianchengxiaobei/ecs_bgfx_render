@@ -104,7 +104,7 @@ struct ChunkOcclusionTest { ... }; // 可选
 ### 2.3 Include/Exclude
 
 - 第一年只做单选/框选；include/exclude 列表第二年。当前已接 slot 级 include/exclude（T2-03 Phase 1）。
-- 参考 EG `IncludeExcludeListFilter` 的语义（`EntitiesGraphicsSystem.cs:1343-1392`）：include 启用时先要求命中，exclude 启用时命中即拒绝；空 include 表示“启用但全部拒绝”。本项目的 key 为 `RenderWorld` slot。
+- 参考 EG `IncludeExcludeListFilter` 的语义（`EntitiesGraphicsSystem.cs:1343-1392`）：include 启用时先要求命中，exclude 启用时命中即拒绝；`EntityPassesFilter` 本身对空 include 视为“启用但全部拒绝”，但 wrapper 对 Picking 把空列表改成未启用、对 SelectionOutline 保留为空启用（`:1359-1373`）。本项目 Phase 8 按 picking/selection outline 两种路径区分；slot 过滤 key 仍为 `RenderWorld` slot。
 
 ### 2.4 Inspector
 
@@ -114,15 +114,18 @@ struct ChunkOcclusionTest { ... }; // 可选
 
 ### 2.5 当前实现（2026-11-22）
 
-- `EcsBatchDrawSource::collectPickInstances` / `fillPickInstance` 从 `RenderWorld` 生成 `EcsPickInstance`（slot、mesh、index range、world、skinned/transparent、deformed vertex range）；跳过 `RenderEntityFlag::Disabled` 与 `BatchShadowMode::ShadowsOnly`，ID 使用 `slot + 1`。参考 EG 的 picking 过滤语义（`EntitiesGraphicsSystem.cs:1343-1392`）。2026-11-23 已接 slot 级 include/exclude：`setPickIncludeSlots`/`setPickExcludeSlots`/`clearPickFilters`，空 include 启用时全部拒绝；`fillPickInstance` 与 SelectionOutline 共用同一过滤路径。
-- 2026-11-23 Phase 4 增加 entity index include/exclude：`setPickIncludeEntities`/`setPickExcludeEntities` 用 `entt::to_entity`（只取 ECS index，不含 version）对齐 EG `IncludeExcludeListFilter::EntityPassesFilter`（`EntitiesGraphicsCulling.cs:592-608`）；空 include 全部拒绝、空 exclude 不过滤，和 slot filter 取交集。smoke 参数为 `--pick-include-entity=ID` / `--pick-exclude-entity=ID`。
+- `EcsBatchDrawSource::collectPickInstances` / `fillPickInstance` 从 `RenderWorld` 生成 `EcsPickInstance`（slot、mesh、index range、world、skinned/transparent、deformed vertex range）；跳过 `RenderEntityFlag::Disabled` 与 `BatchShadowMode::ShadowsOnly`，ID 使用 `slot + 1`。参考 EG 的 picking 过滤语义（`EntitiesGraphicsSystem.cs:1343-1392`）。2026-11-23 已接 slot 级 include/exclude：`setPickIncludeSlots`/`setPickExcludeSlots`/`clearPickFilters`，空 slot include 启用时全部拒绝；entity include 的空列表按 Phase 8 区分 `collectPickInstances`（Picking，不过滤）与 `fillPickInstance`（SelectionOutline，全部拒绝）。
+- 2026-11-23 Phase 4 增加 entity index include/exclude：`setPickIncludeEntities`/`setPickExcludeEntities` 用 `entt::to_entity`（只取 ECS index，不含 version）对齐 EG `IncludeExcludeListFilter::EntityPassesFilter`（`EntitiesGraphicsCulling.cs:592-608`）；`EntityPassesFilter` 对空 include 全部拒绝，但 EG wrapper 的 Picking/SelectionOutline 差异由 Phase 8 补：Picking 空 include 不过滤、SelectionOutline 空 include 全部拒绝；空 exclude 两者均不过滤，和 slot filter 取交集。smoke 参数为 `--pick-include-entity=ID` / `--pick-exclude-entity=ID`。
 - 2026-11-23 Phase 5 增加框选：`ForwardRenderer::requestBoxPick(x0,y0,x1,y1)` 复用 Picking ID target，将归一化选区转换为像素矩形并 blit 到 N×M `BGFX_TEXTURE_READ_BACK`，下一帧异步回读所有像素，对非零 24-bit slot ID 去重排序后写入 `PickResult{box=true, slot=首个 slot, slots}`；框选仍走 `EcsPickInstance` 的 slot/entity include/exclude 过滤，空选区返回空列表。smoke 参数为 `--pick-box=x0,y0,x1,y1`。
-- `Picking` PassId 在 opaque/transparent/decal 之后、postprocess 之前执行：绑定主 depth texture 做 `LEQUAL` 深度测试，颜色目标为全分辨率 `RGBA8`，每实例输出 24-bit slot ID（RGB 三字节，0 = 空）；使用 `ViewState::nonJitteredViewProj`，避免 TAA jitter 使鼠标坐标偏移。当前为简单逐实例 draw，尚未按 mesh 合并成 instanced ID pass；compute/CPU deformation 激活时绑定 deformed vertex buffer，默认 vertex-LBS 仍按 bind pose。
+- `Picking` PassId 在 opaque/transparent/decal 之后、postprocess 之前执行：绑定主 depth texture 做 `LEQUAL` 深度测试，颜色目标为全分辨率 `RGBA8`，每实例输出 24-bit slot ID（RGB 三字节，0 = 空）；使用 `ViewState::nonJitteredViewProj`，避免 TAA jitter 使鼠标坐标偏移。默认走逐实例 fallback；启用 `--pick-instancing` 后静态/非 deformed 实例按 mesh/index range/material 合并为 instanced ID pass，compute/CPU deformation 激活时仍绑定 deformed vertex buffer 逐实例绘制，默认 vertex-LBS 仍按 bind pose。
+- 2026-11-24 Phase 6 alpha-clip picking：`EcsPickInstance` 增加 `materialIndex`、`alphaClip`、有效 `baseColorFactor`/`alphaCutoff`；`EcsBatchDrawSource` 从 scene material 取默认值，并通过 `EcsBatchBuilder::readPickInstanceProperties` 读取该 slot 的 `_BaseColor`/`_AlphaCutoff` 覆盖（含 packed / instance-property-texture 两条路径）。`renderPickingPass` 对 `AlphaMode::Mask` 实例改用 `PickingAlphaClip` program：采样 `s_baseColorMap.a * baseColorFactor.a`，按有效 cutoff `discard`，再写 24-bit ID。语义对齐 HDRP `Lit.shader:354-390` 的 `ScenePickingPass`（复用 depth-only、`LitData.hlsl:238-247` 的 alpha test、`ShaderPassDepthOnly.hlsl:113-114` 输出 selection ID）；base texture alpha 和 per-instance cutoff 都影响点选/框选。
+- 2026-11-25 Phase 7 GPU ID instancing：`ForwardRenderer::setPickInstancingEnabled(true)`（smoke `--pick-instancing`）把可见的静态/非 deformed 实例按 `(meshIndex,indexOffset,indexCount,alphaClip?materialIndex:UINT32_MAX)` 分组，实例数据为 world 4×vec4 + `(idR,idG,idB,alphaThreshold)`；`PickingInstanced`/`PickingAlphaClipInstanced` 一次 draw 输出多个 ID，alpha 变体按 `texture.a < alphaThreshold` 裁剪（等价于 `texture.a * baseColor.a < cutoff`）。逐实例 deformed range 或缺失 alpha texture/instanced program 时自动回退；`pick_draws` 记录 instanced/fallback 数量。
+- 2026-11-25 Phase 8 空 include view 语义：`EcsBatchDrawSource::buildPickInstance` 增加 `PickFilterMode`；`collectPickInstances` 走 `Picking`，空 entity include 视为未启用（不过滤）；`fillPickInstance` 走 `SelectionOutline`，空 entity include 保持启用（全部拒绝）。对齐 EG `GetPickingIncludeExcludeListFilterForCurrentCullingCallback` 的 `:1360-1373` 分支与 `IncludeExcludeListFilter` 的 `:547-549/592-607`。单测同时断言 `collect` 返回全部、`fill` 返回 false；smoke `--pick-include-entity=empty`，CI `picking-empty-include-d3d11`/`outline-empty-include-d3d11` 分别验证 picking 仍命中、SelectionOutline 无轮廓。
 - `ForwardRenderer::requestPick(normalizedX, normalizedY)` / `requestBoxPick(...)` 记录点击/框选，本帧通过 `addPickingPass` 绘制 ID；copy pass 把目标像素或选区 blit 到 1x1 或 N×M `BGFX_TEXTURE_READ_BACK`，`bgfx::read` 异步回读，下一帧 `pollPickReadback` 解码为 `PickResult{slot|slots}`。readback 在途时新请求进入队列，避免覆盖。
 - 选中轮廓使用独立 `SelectionOutline` PassId：复用 mesh wireframe index buffer 与 `u_pickViewProj`/`u_pickModel`，以 `BGFX_STATE_PT_LINES` 和 alpha blend 直接写入场景 color；深度测试防止被前物体遮挡。`GpuMesh` 按 submesh 生成 wireframe index range，轮廓只画 `EcsPickInstance.subMeshIndex` 对应的索引，不再对所有 submesh 重复画整网格线。第一版仍是 wireframe 高亮，不是 stencil 扩张/法线外扩描边；compute/CPU deformation 激活时绑定 deformed vertex buffer，默认 vertex-LBS 仍按 bind pose。
 - smoke 提供 `--pick=x,y`（归一化坐标）、`--select=slot` 与鼠标左键点击；`describeEntity` 生成 DebugUI “Entity Inspector” 独立窗口，显示 slot/entity、LocalToWorld position、WorldRenderBounds、MaterialMeshInfo、RenderFilterSettings、LOD、skin 和 static/per-instance-culling/depth-sorted/disabled tag。当前 Inspector 只读，不做属性编辑。
-- 参考：EG `EntitiesGraphicsSystem.cs:878-884/1009-1013/1343-1392`、`DrawCommandGeneration.cs` 的 picking view；HDRP `BRGPicking.shader`（`unity_SelectionID` 输出）与 `PickingSpaceTransforms.hlsl`（picking 使用自定义 VP/非 jitter 矩阵）。
-- 限制：框选按可见像素返回，包含 alpha-clip 表面（picking shader 不做 alpha 裁剪）；尚未做 GPU 端 ID instancing 合并；include/exclude 未接层级传播；ID 上限 24-bit；默认 vertex-LBS 的拾取/轮廓仍按 bind pose，compute/CPU 路径已使用 deformed 顶点。smoke 支持 `--pick=x,y`、`--pick-box=x0,y0,x1,y1`、`--pick-include=slot`、`--pick-exclude=slot`、`--pick-include-entity=ID`、`--pick-exclude-entity=ID`；`--skin-bounds-test --skin-bounds --pick`/`--select` 覆盖蒙皮拾取/轮廓。后续若需要 HDRP 完整语义，再增加 selection outline view type 与 stencil/描边 pass。
+- 参考：EG `EntitiesGraphicsSystem.cs:878-884/1009-1013/1343-1392`、`DrawCommandGeneration.cs` 的 picking view；HDRP `Lit.shader:354-390`/`LitData.hlsl:238-247`/`ShaderPassDepthOnly.hlsl:113-114` 的 ScenePickingPass + alpha test；`BRGPicking.shader`（无 ScenePickingPass shader 的 fallback，`unity_SelectionID` 输出）与 `PickingSpaceTransforms.hlsl`（picking 使用自定义 VP/非 jitter 矩阵）。
+- 限制：alpha-clip 路径覆盖 `_BaseColorMap.a * _BaseColor.a` 与 `_AlphaCutoff`，未实现 HDRP 的 `_AlphaRemapMin/Max`、shadow cutoff、tessellation/displacement 和每材质 CullMode；选中轮廓仍是 wireframe，不按 alpha 裁剪。GPU ID instancing 合并已接但默认关闭，deformed 实例和缺失 alpha texture/program 的实例回退逐实例；include/exclude 只匹配传入的精确 entity index，层级展开由调用方负责（EG 的 `HandleUtility.GetPickingIncludeExcludeList` 在 Editor 内完成层级展开，不在 filter 内；本项目无通用 parent/child 组件）；ID 上限 24-bit；默认 vertex-LBS 的拾取/轮廓仍按 bind pose，compute/CPU 路径已使用 deformed 顶点。smoke 支持 `--pick=x,y`、`--pick-box=x0,y0,x1,y1`、`--pick-instancing`、`--pick-include=slot`、`--pick-exclude=slot`、`--pick-include-entity=ID`、`--pick-exclude-entity=ID`、`--alpha-clip-alpha=N`、`--alpha-clip-transparent-texture`；`--alpha-clip` 与 `--material-properties` 组合覆盖实例 `_BaseColor`/`_AlphaCutoff`，`--skin-bounds-test --skin-bounds --pick`/`--select` 覆盖蒙皮拾取/轮廓。后续若需要 HDRP 完整语义，再增加 selection outline view type 与 stencil/描边 pass。
 
 ## 3. Lightmap
 
@@ -189,7 +192,8 @@ struct LightmapST { float4 value; };
 - `BuiltinMaterialPropertyUnity_LightmapST`/`Index` 是普通 ECS 材质属性；因为 ST/index 超出 16B packed attribute，lightmap 属性 batch 强制使用 `InstancePropertyTexture`，texel 5/6 固定为 ST/index。
 - `ForwardRenderer` 将 color/direction/shadowMask 按每 lightmap 的固定顺序打包进同一个 `s_lightmapColor` Texture2DArray（stage 12），`u_pass_lightmapParams = (stride, hasDirection, hasShadowMask, colorLayers)`；RGBA8 aux 与 RGBA32F color 混合时统一转换到 float 或 RGBA8。
 - `forward_lightmap_instanced.fs.sc`：`lmUV = uv1 * st.xy + st.zw`，`layerStride` 来自 `u_pass_lightmapParams.x`；先从 ambient 中减去 diffuse（保留环境 specular），再加 `lightmap * baseColor * (1-metallic)`；direction 存在时再乘 `halfLambert / directionality`。shadowMask 在 light loop 前采样，`occlusionMaskChannel` 通过 light-data texel 6.w 接入；`ProbesOcclusion` 在非 lightmap 的 `forward_basecolor[_alpha]_texture` 中写入 `SurfaceData.shadowMask`。
-- 限制：只支持 forward lit；deferred 场景下 lightmap/SH batch 改走 `ForwardOnly` pass（GBuffer 不采样 lightmap），混合场景的其余物体仍走 deferred；shadowMask 只支持 HDRP ShadowMask 模式，Distance ShadowMask 未实现；lightmap 属性 batch 的 forward texture shader 目前只覆盖非 alpha-clip、非 double-sided variant；UV1 由 mesh 提供，不自动生成第二套 UV。
+- T2-05 Phase 2I 起，`SceneChunk.lightmaps` 可在 worker 内加载；`SceneStreamer` 把各 chunk 的 color/direction/shadowMask 层按兼容布局合并到单个 atlas，实例索引按 chunk base 偏移；卸载时压缩 atlas 并对存活实例 patch `BuiltinMaterialPropertyUnity_LightmapIndex`。bridge 通过 `lightmapRevision` 让 `ForwardRenderer` 重建 packed array。
+- 限制：只支持 forward lit；deferred 场景下 lightmap/SH batch 改走 `ForwardOnly` pass（GBuffer 不采样 lightmap），混合场景的其余物体仍走 deferred；shadowMask 只支持 HDRP ShadowMask 模式，Distance ShadowMask 未实现；lightmap 属性 batch 的 forward texture shader 目前只覆盖非 alpha-clip、非 double-sided variant；UV1 由 mesh 提供，不自动生成第二套 UV。chunk lightmap 使用单全局 atlas，所有 chunk 必须同尺寸/同 color format/同 aux 布局；不实现 EG 的多 `LightMaps` 数组或 per-array 材质变体。
 
 ## 4. SH 探针
 
@@ -200,39 +204,42 @@ struct SHCoefficients { float4 sh[8]; }; // L2 + ProbesOcclusion
 struct CustomProbeTag {};
 struct BlendProbeTag {};
 struct AmbientProbeTag {};
+struct ProxyVolumeProbeTag { uint32_t volumeIndex; };
 ```
 
 - `CustomProbeTag`：实体自带 SH；
 - `BlendProbeTag`：从探针网格插值；
-- `AmbientProbeTag`：使用全局 ambient SH（可选）。
+- `AmbientProbeTag`：使用全局 ambient SH（可选）；
+- `ProxyVolumeProbeTag`：从 `LightProbeVolume`（LPPV AABB + SH 网格）按实体原点采样；`volumeIndex` 指向导入时的 volume 表。
 - 参考 `$EG/Unity.Entities.Graphics/Probes/LightProbeUpdateSystem.cs:16-142`、`ManageSHPropertiesSystem.cs:14-96`。
 
 ### 4.2 更新
 
 - 静态 entity：`importInstanceGroup` 导入时写入 SH；
 - 动态 entity：`ecs_lighting::updateBlendProbeEntities` 按实体位置重新插值，并只 patch 变化的 SH（触发 `DirtyFlags::Property`）；
+- LPPV：`LightProbeVolume{name,min,max,resolution,sh[]}` 是世界空间 AABB + 非均匀 SH 网格；导入/移动时 `sampleLightProbeVolumeSH` 做三线性插值，`updateProxyVolumeProbeEntities` 只 patch 变化实体。
 - 探针网格：sidecar 提供位置 + packed/raw SH + 可选四面体；没有 Unity 的 LightProbes 网格格式。
-- 参考 EG 的 `CalculateInterpolatedLightAndOcclusionProbes`（Unity API）；当前 C++ 实现四面体 barycentric 插值，无四面体或点在网格外时回退最近探针。
+- 参考 EG 的 `CalculateInterpolatedLightAndOcclusionProbes`（Unity API）；当前 C++ 实现四面体 barycentric 插值，无四面体或点在网格外时回退最近探针。LPPV 参考 HDRP `BuiltinGIUtilities.hlsl:108-126` 与 core RP `EntityLighting.hlsl:42-64` 的 `SampleProbeVolumeSH4`。
 
 ### 4.3 Shader
 
 - `hbgEvaluateAmbientSH` 在 `useAmbientSH` 时用 per-instance SH 替换全局 `hbgSampleSH9` 的 ambient diffuse，保留环境 specular；
-- `forward_basecolor_texture`、`forward_basecolor_alpha_texture` 与 `forward_lightmap_instanced` 的 SH 分支读取 `unity_SHCoefficients` texel 7–14；texel 14 的 `ProbesOcclusion` 写入 `SurfaceData.shadowMask`，lightmap 实体随后用 shadowMask texture 覆盖它。
+- `forward_basecolor_texture`、`forward_basecolor_alpha_texture` 与 `forward_lightmap_instanced` 的 SH 分支读取 `unity_SHCoefficients` texel 7–14；texel 14 的 `ProbesOcclusion` 写入 `SurfaceData.shadowMask`，lightmap 实体随后用 shadowMask texture 覆盖它。LPPV 在 CPU 侧采样后复用同一 per-instance SH texel，不新增 `unity_ProbeVolumeSH`/sampler；这与 HDRP per-pixel 3D volume 路径是有意差异（DOTS instancing 没有 `unity_ProbeVolumeParams`）。
 - 与 hdrp-bgfx 现有 `hbgEvaluateAmbient`/environment 结合，避免重复。
 - 参考 `$HBG/shaders/lighting/environment.sc`、HDRP `BuiltinUtilities.hlsl:82-102`。
 
 ### 4.4 限制
 
-- 不做 Probe Volume/APV、Light Probe Proxy Volume（T2）。
-- 不做 Unity 探针网格资产格式；sidecar 自定义。
+- 不做 Probe Volume/APV（T2-02 APV 仍 blocked）；LPPV Phase 1 已接，但只在实体原点采样，不是逐像素 3D texture 采样。
+- 不做 Unity 探针网格资产格式；sidecar 自定义 AABB/SH 网格或四面体探针。
 - 当前 SH 只影响 forward lit；deferred 场景下 SH batch 改走 `ForwardOnly` pass，其余 deferred 物体仍使用全局 ambient；`ProbesOcclusion` 已保存/插值，并在非 lightmap 的 forward texture shader 中通过 per-light selector 应用。
 
-### 4.5 当前实现（M9）
+### 4.5 当前实现（M9 + T2-02 LPPV）
 
-- `src/ecs_lighting/probes.*`：`ProbeSet`、`makeConstantSH`、`packUnitySHCoefficients`、`validateProbeSet`、`interpolateProbeSH`、`updateBlendProbeEntities`。
-- `sidecar` 支持 `ecs.probes { positions, sh, tetrahedra }` 与 `instanceGroups[].probe`；`custom` 写 `BuiltinMaterialPropertyUnity_SHCoefficients`，`blend` 写插值结果，`ambient` 仅标记。
+- `src/ecs_lighting/probes.*`：`ProbeSet`、`LightProbeVolume`、`makeConstantSH`、`packUnitySHCoefficients`、`validateProbeSet`/`validateLightProbeVolume`、`interpolateProbeSH`/`sampleLightProbeVolumeSH`、`updateBlendProbeEntities`/`updateProxyVolumeProbeEntities`。
+- `sidecar` 支持 `ecs.probes { positions, sh, tetrahedra }`、`ecs.probeVolumes[]` 与 `instanceGroups[].probe`；`custom` 写 `BuiltinMaterialPropertyUnity_SHCoefficients`，`blend` 写插值结果，`proxyVolume` 写三线性采样结果 + `ProxyVolumeProbeTag`，`ambient` 仅标记。
 - `unity_SHCoefficients` 注册为 instance property，texel 7–14；`kInstanceSHPropertyMask = 1 << 6`；SH batch 强制 `InstancePropertyTexture`。
-- `--probe=ambient|custom|blend` smoke：custom 使用固定 `(0.55,0.80,0.65)` ambient SH；blend 使用 8 个立方体角探针 + 6 个四面体。D3D11/Vulkan 截图一致。
+- `--probe=ambient|custom|blend|volume` smoke：custom 使用固定 `(0.55,0.80,0.65)` ambient SH；blend 使用 8 个立方体角探针 + 6 个四面体；volume 使用 2×2×2 LPPV 网格。D3D11/Vulkan 截图一致。
 - deferred fallback：`EcsBatchDrawSource` 对带 lightmap/SH 属性的 opaque batch 去掉 `Forward`/`GBuffer` pass、加上 `ForwardOnly` pass，因此 `--deferred --lightmap`/`--deferred --probe=custom` 与对应 forward 截图一致；混合场景只有这些 batch 走 forward，普通 batch 继续 GBuffer/deferred。该决策避免在 GBuffer 中增加 per-instance SH/lightmap 附件。
 
 ## 5. 与剔除/绘制的集成
@@ -262,6 +269,8 @@ struct AmbientProbeTag {};
 - `$EG/Unity.Entities.Graphics/BuiltinMaterialProperties/BuiltinMaterialPropertyUnity_SHCoefficientsAuthoring.cs`
 - `$EG/Unity.Entities.Graphics/Probes/LightProbeUpdateSystem.cs:16-142`
 - `$EG/Unity.Entities.Graphics/Probes/ManageSHPropertiesSystem.cs:14-96`
+- `E:\Learn\Graphics\Packages\com.unity.render-pipelines.high-definition\Runtime\Material\BuiltinGIUtilities.hlsl:108-126`（LPPV `unity_ProbeVolumeParams`/`SampleProbeVolumeSH4`）
+- `E:\Learn\Graphics\Packages\com.unity.render-pipelines.core\ShaderLibrary\EntityLighting.hlsl:42-64`（LPPV SH4 三线性采样）
 - `$EG/Documentation~/burst-occlusion-culling-*.md`
 - `$HBG/src/render/passes/forward_renderer.cpp`（depth pyramid、wireframe、pass 组装）
 - `$HBG/src/shader/shader_key.h:8-132`

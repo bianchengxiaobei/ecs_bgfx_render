@@ -218,39 +218,111 @@ void DebugUI::drawPanel() {
         ImGui::TextUnformatted("Rendering");
         ImGui::Checkbox("Shadows", &m_settings.shadows);
         ImGui::SameLine();
+        ImGui::Checkbox("Reflection probes", &m_settings.reflectionProbes);
         ImGui::Checkbox("Wireframe", &m_settings.wireframe);
+        ImGui::SameLine();
         ImGui::Checkbox("GPU light list", &m_settings.gpuLightList);
-        bool hiZEnabled =
-            m_settings.hiZOcclusion || m_settings.fullscreen == render::DebugDisplayMode::HiZ;
+        bool hiZEnabled = m_settings.hiZOcclusion || m_settings.fullscreen == render::DebugDisplayMode::HiZ;
         if (ImGui::Checkbox("Hi-Z occlusion", &hiZEnabled)) {
             m_settings.hiZOcclusion = hiZEnabled;
         }
         if (m_hiZEnabled) {
             ImGui::Text("Hi-Z: %s %s %ux%u tested=%llu occluded=%llu", m_hiZActive ? "active" : "warming",
-                        m_hiZPending ? "readback-pending" : "readback-ready",
-                        static_cast<unsigned>(m_hiZWidth), static_cast<unsigned>(m_hiZHeight),
-                        static_cast<unsigned long long>(m_hiZTested),
+                        m_hiZPending ? "readback-pending" : "readback-ready", static_cast<unsigned>(m_hiZWidth),
+                        static_cast<unsigned>(m_hiZHeight), static_cast<unsigned long long>(m_hiZTested),
                         static_cast<unsigned long long>(m_hiZOccluded));
         } else {
             ImGui::TextDisabled("Hi-Z: disabled");
         }
+        if (m_probeDebug.loadedCount > 0 || m_probeDebug.enabled) {
+            ImGui::Text("Reflection probes: %s loaded=%zu selected=%zu", m_probeDebug.enabled ? "on" : "off",
+                        m_probeDebug.loadedCount, m_probeDebug.selectedCount);
+            ImGui::Text(
+                "  array=%ux%u mips=%u layers=%u atlas_slots=%u atlas_pad=%u/%u gpu_atlas=%s sky_fallback=%s",
+                static_cast<unsigned>(m_probeDebug.arrayWidth), static_cast<unsigned>(m_probeDebug.arrayHeight),
+                static_cast<unsigned>(m_probeDebug.arrayMipCount), static_cast<unsigned>(m_probeDebug.arrayLayers),
+                static_cast<unsigned>(m_probeDebug.realtimeAtlasSlots),
+                static_cast<unsigned>(m_probeDebug.atlasPadding), static_cast<unsigned>(m_probeDebug.atlasMipPadding),
+                m_probeDebug.gpuAtlasEnabled ? "on" : "off", m_probeDebug.skyFallback ? "true" : "false");
+            if (m_probeDebug.realtimeCaptureActive) {
+                const char* captureMode =
+                    m_probeDebug.realtimeCaptureGpuDirect
+                        ? "gpu-direct"
+                        : (m_probeDebug.realtimeCapturePending ? "readback-pending" : "rendering");
+                ImGui::Text("  realtime capture: probe=%u %ux%u faces=%u/6 %s source_mips=%u",
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureProbe),
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureResolution),
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureResolution),
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureFacesReady), captureMode,
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureSourceMips));
+                ImGui::Text("  face culling: opaque=%u transparent=%u lights=%u shadowed=%u cookie=%u shadowReq=%u",
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureOpaqueItems),
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureTransparentItems),
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureLights),
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureShadowedLights),
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureCookieLights),
+                            static_cast<unsigned>(m_probeDebug.realtimeCaptureShadowRequests));
+            }
+            if (ImGui::TreeNode("Probe details")) {
+                ImGui::BeginChild("##probe_details", ImVec2(0.0f, 190.0f), true);
+                ImGui::PushTextWrapPos(0.0f);
+                for (std::size_t index = 0; index < m_probeDebug.probes.size(); ++index) {
+                    const render::ProbeDebugEntry& entry = m_probeDebug.probes[index];
+                    const render::ReflectionProbeDebugInfo& debug = entry.debug;
+                    ImGui::PushID(static_cast<int>(index));
+                    ImGui::Text("%s: slot=%d %s", entry.descriptor.name.c_str(), debug.activeSlot,
+                                debug.activeSlot >= 0 ? "ACTIVE" : "");
+                    ImGui::Text("  image=%d importance=%d priority=%llu volume=%.2f", entry.descriptor.image,
+                                entry.descriptor.importance, static_cast<unsigned long long>(debug.priority),
+                                static_cast<double>(debug.volume));
+                    ImGui::Text("  contains=%s visibility=%.3f influence=%.3f eff=%.3f",
+                                debug.containsCamera ? "true" : "false", static_cast<double>(debug.visibility),
+                                static_cast<double>(debug.influence), static_cast<double>(debug.effectiveIntensity));
+                    ImGui::Text("  maxMip=%.2f fade=%.1f weight=%.2f multiplier=%.2f rough=%s blend=%.2f",
+                                static_cast<double>(debug.maxMip), static_cast<double>(entry.descriptor.fadeDistance),
+                                static_cast<double>(entry.descriptor.weight),
+                                static_cast<double>(entry.descriptor.multiplier),
+                                entry.descriptor.roughReflections ? "true" : "false",
+                                static_cast<double>(entry.descriptor.blendDistance));
+                    ImGui::Text("  mode=%s realtime=%s cube=%u timeSlice=%s renders=%u",
+                                render::reflectionProbeModeName(entry.descriptor.mode),
+                                render::reflectionProbeRealtimeModeName(entry.descriptor.realtimeMode),
+                                static_cast<unsigned>(entry.descriptor.cubeResolution),
+                                entry.descriptor.timeSlicing ? "true" : "false", entry.realtime.realtimeRenderCount);
+                    if (entry.descriptor.mode == render::ReflectionProbeMode::Realtime) {
+                        ImGui::Text("  capture=%s pending=0x%02x remaining=0x%02x",
+                                    render::probeRequiresRealtimeUpdate(entry.descriptor, entry.realtime) ? "due"
+                                                                                                          : "idle",
+                                    static_cast<unsigned>(entry.realtime.hasPendingRenderRequest ? 0x80u : 0u),
+                                    static_cast<unsigned>(entry.realtime.remainingSteps));
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::PopTextWrapPos();
+                ImGui::EndChild();
+                ImGui::TreePop();
+            }
+        } else {
+            ImGui::TextDisabled("Reflection probes: none loaded");
+        }
         if (m_pickRequested || m_pickPending || m_pickReady) {
-            ImGui::Text("Picking: %s  slot=%d", m_pickPending ? "readback-pending"
-                                            : m_pickReady      ? "ready"
-                                                               : "requested",
+            ImGui::Text("Picking: %s  slot=%d",
+                        m_pickPending ? "readback-pending"
+                        : m_pickReady ? "ready"
+                                      : "requested",
                         m_pickSlot == UINT32_MAX ? -1 : static_cast<int>(m_pickSlot));
         }
         if (m_gpuLightListRequested) {
             ImGui::Text("Light list: %s (%s)  indirect=%s  passes=%u  cpu=%.3f ms",
-                        m_gpuLightListActive ? "GPU" : "CPU fallback",
-                        m_gpuLightListBufferPath ? "buffer" : "texture", m_gpuLightListIndirect ? "true" : "false",
-                        m_gpuLightListPasses, static_cast<double>(m_gpuLightListCpuMs));
+                        m_gpuLightListActive ? "GPU" : "CPU fallback", m_gpuLightListBufferPath ? "buffer" : "texture",
+                        m_gpuLightListIndirect ? "true" : "false", m_gpuLightListPasses,
+                        static_cast<double>(m_gpuLightListCpuMs));
         } else {
             ImGui::TextUnformatted("Light list: CPU");
         }
         ImGui::Text("Light capacity: requested=%u effective=%u stride=%u truncated=%u clamped=%s",
-                    m_lightListCapacityRequested, m_lightListCapacityEffective, m_lightListStride,
-                    m_lightListTruncated, m_lightListCapacityClamped ? "true" : "false");
+                    m_lightListCapacityRequested, m_lightListCapacityEffective, m_lightListStride, m_lightListTruncated,
+                    m_lightListCapacityClamped ? "true" : "false");
         if (ImGui::Button("Read GPU cluster stats")) {
             m_clusterStatsReadbackRequested = true;
         }
@@ -301,10 +373,10 @@ void DebugUI::drawPanel() {
         } else {
             ImGui::SliderFloat("Limit min EV", &m_settings.postProcess.limitMin, -10.0f, 20.0f, "%.2f");
             ImGui::SliderFloat("Limit max EV", &m_settings.postProcess.limitMax, -10.0f, 30.0f, "%.2f");
-            ImGui::SliderFloat("Adapt dark to light", &m_settings.postProcess.adaptationSpeedDarkToLight, 0.01f,
-                               10.0f, "%.2f");
-            ImGui::SliderFloat("Adapt light to dark", &m_settings.postProcess.adaptationSpeedLightToDark, 0.01f,
-                               10.0f, "%.2f");
+            ImGui::SliderFloat("Adapt dark to light", &m_settings.postProcess.adaptationSpeedDarkToLight, 0.01f, 10.0f,
+                               "%.2f");
+            ImGui::SliderFloat("Adapt light to dark", &m_settings.postProcess.adaptationSpeedLightToDark, 0.01f, 10.0f,
+                               "%.2f");
             ImGui::SliderFloat("Histogram min", &m_settings.postProcess.histogramMinPercentile, 0.0f, 1.0f, "%.2f");
             ImGui::SliderFloat("Histogram max", &m_settings.postProcess.histogramMaxPercentile, 0.0f, 1.0f, "%.2f");
             ImGui::TextDisabled("Compute exposure: 256 -> 32 -> 1; histogram: 128 bins");
@@ -331,8 +403,7 @@ void DebugUI::drawPanel() {
             m_settings.postProcess.fxaa.enabled = false;
         }
         ImGui::SameLine();
-        if (ImGui::Checkbox("FXAA", &m_settings.postProcess.fxaa.enabled) &&
-            m_settings.postProcess.fxaa.enabled) {
+        if (ImGui::Checkbox("FXAA", &m_settings.postProcess.fxaa.enabled) && m_settings.postProcess.fxaa.enabled) {
             m_settings.postProcess.taa.enabled = false;
         }
         if (m_settings.postProcess.taa.enabled) {
@@ -363,8 +434,7 @@ void DebugUI::drawPanel() {
             ImGui::SliderFloat("Post exposure", &m_settings.postProcess.colorGrading.postExposure, -8.0f, 8.0f,
                                "%.2f EV");
             ImGui::SliderFloat("Contrast", &m_settings.postProcess.colorGrading.contrast, -100.0f, 100.0f, "%.0f");
-            ImGui::SliderFloat("Saturation", &m_settings.postProcess.colorGrading.saturation, -100.0f, 100.0f,
-                               "%.0f");
+            ImGui::SliderFloat("Saturation", &m_settings.postProcess.colorGrading.saturation, -100.0f, 100.0f, "%.0f");
             ImGui::SliderFloat("Hue shift", &m_settings.postProcess.colorGrading.hueShift, -180.0f, 180.0f, "%.0f");
         }
         ImGui::SliderFloat("Vignette", &m_settings.postProcess.vignette.intensity, 0.0f, 1.0f, "%.2f");
@@ -437,14 +507,16 @@ void DebugUI::drawPanel() {
 
 void DebugUI::drawInspector() {
     const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(std::max(io.DisplaySize.x - 366.0f, 8.0f), 8.0f),
-                            ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(std::max(io.DisplaySize.x - 366.0f, 8.0f), 8.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(350.0f, 270.0f), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Entity Inspector", &m_showInspector,
-                     ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::Begin("Entity Inspector", &m_showInspector, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::PushTextWrapPos(330.0f);
         ImGui::TextUnformatted(m_entityInspectorText.c_str());
         ImGui::PopTextWrapPos();
+        if (m_inspectorPanel) {
+            ImGui::Separator();
+            m_inspectorPanel();
+        }
     }
     ImGui::End();
 }

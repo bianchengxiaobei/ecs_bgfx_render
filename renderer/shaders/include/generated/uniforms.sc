@@ -70,10 +70,20 @@ uniform vec4 u_material_emissiveFactor;
 // Probe
 uniform mat4 u_probe_worldToProbe0;
 uniform mat4 u_probe_worldToProbe1;
+uniform mat4 u_probe_worldToProbe2;
+uniform mat4 u_probe_worldToProbe3;
 uniform vec4 u_probe_extents0;
 uniform vec4 u_probe_extents1;
+uniform vec4 u_probe_extents2;
+uniform vec4 u_probe_extents3;
 uniform vec4 u_probe_params0;
 uniform vec4 u_probe_params1;
+uniform vec4 u_probe_params2;
+uniform vec4 u_probe_params3;
+uniform vec4 u_probe_atlas0;
+uniform vec4 u_probe_atlas1;
+uniform vec4 u_probe_atlas2;
+uniform vec4 u_probe_atlas3;
 uniform vec4 u_probe_global;
 
 // Contact

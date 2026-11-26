@@ -115,7 +115,7 @@ struct LODGroupWorldReferencePoint { float3 value; };
 ```
 
 参考：`$EG/Unity.Entities.Graphics/MeshLODComponent.cs:12-78`、`LODRequirementsUpdateSystem.cs:16-102, 184-410`。
-第一年只支持单层 LOD 组（不支持 deep HLOD，EG 也抛 NotImplemented）。
+第一年只支持单层 LOD 组（不支持 deep HLOD，EG 也抛 NotImplemented）。T2-05 Phase 2H 起，流式 chunk 的 `SceneChunk.lodGroups` 会创建 group 实体并把实例组按 LOD 级展开；每个子实体写 `MeshLODComponent`/`LODRange`/`LODWorldReferencePoint`，group 与子实体都归 chunk owner 销毁。
 
 ### 2.5 变形
 

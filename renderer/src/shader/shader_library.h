@@ -163,7 +163,12 @@ class ShaderLibrary {
         PassFiles debugShadowFilter;
         PassFiles ui;
         PassFiles picking;
+        PassFiles pickingAlphaClip;
+        PassFiles pickingInstanced;
+        PassFiles pickingAlphaClipInstanced;
         PassFiles selectionOutline;
+        PassFiles probeDownsample;
+        PassFiles probeConvolve;
     };
 
     bool loadManifest(const std::filesystem::path& manifestPath);

@@ -120,7 +120,7 @@ struct RenderObject {
 
 改动：
 
-1. `PassId` 新增：`ForwardInstancedProps`、`ForwardUnlit`、`ForwardUnlitInstanced`、`PrepassInstanced`、`GBufferInstanced`、`MotionVectorsInstanced`、`ShadowInstancedProps`、`Picking`、`OcclusionCull`。
+1. `PassId` 新增：`ForwardInstancedProps`、`ForwardUnlit`、`ForwardUnlitInstanced`、`PrepassInstanced`、`GBufferInstanced`、`MotionVectorsInstanced`、`ShadowInstancedProps`、`Picking`、`PickingAlphaClip`、`PickingInstanced`、`PickingAlphaClipInstanced`、`OcclusionCull`。
 2. `ProgramKey` 增加 `propertyLayoutId`（或编码进 `materialKey/pipelineKey` 的高位）。
 3. `ShaderLibrary::program` 支持新 pass/variant；`createProgram` 支持新 shader 文件。
 4. 保持旧 pass 映射不变；新 pass 缺失时回退逐 item。
@@ -198,7 +198,7 @@ struct RenderObject {
 | `shaders/include/instance_properties.sc` | 生成/新增属性读取 |
 | `shaders/lighting/*.sc` | per-instance 属性优先/材质回退、lightmap/SH |
 | `shaders/passes/deformation.*.sc` | 变形顶点路径 |
-| `shaders/passes/picking.*.sc` | entity ID |
+| `shaders/passes/picking*.sc` | entity ID；`picking_alpha` 做 base alpha/cutoff 裁剪；`picking_instanced`/`picking_alpha_instanced` 合并 ID draw |
 | `shaders/passes/occlusion_cull.cs.sc` | Hi-Z |
 | `shaders/manifest.json` | 新 pass/variant |
 

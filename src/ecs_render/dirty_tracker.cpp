@@ -255,6 +255,10 @@ DirtyObserver::DirtyObserver(entt::registry& registry, const RenderWorld& render
                                 .connect<&DirtyObserver::onFilterUpdated>(*this));
     m_connections.push_back(registry.on_update<ecs::RenderFilterSettings>()
                                 .connect<&DirtyObserver::onFilterUpdated>(*this));
+    m_connections.push_back(registry.on_construct<ecs::DisableRendering>()
+                                .connect<&DirtyObserver::onFilterUpdated>(*this));
+    m_connections.push_back(registry.on_destroy<ecs::DisableRendering>()
+                                .connect<&DirtyObserver::onFilterUpdated>(*this));
     m_connections.push_back(registry.on_update<ecs::LODRange>()
                                 .connect<&DirtyObserver::onPropertyUpdated>(*this));
     m_connections.push_back(registry.on_update<ecs::MeshLODComponent>()
@@ -284,6 +288,8 @@ DirtyObserver::DirtyObserver(entt::registry& registry, const RenderWorld& render
     connectMaterialProperty<ecs::HDRPMaterialPropertyAlphaCutoff>();
     connectMaterialProperty<ecs::HDRPMaterialPropertyMetallic>();
     connectMaterialProperty<ecs::HDRPMaterialPropertySmoothness>();
+    connectMaterialProperty<ecs::BuiltinMaterialPropertyUnity_LightmapST>();
+    connectMaterialProperty<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>();
     connectMaterialProperty<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>();
 }
 

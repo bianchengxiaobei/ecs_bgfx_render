@@ -453,10 +453,27 @@ TEST_CASE("scene sidecar loads static reflection probe data and textures") {
             "rotation": [0.0, 90.0, 0.0],
             "boxExtents": [2.0, 3.0, 4.0],
             "blendDistance": 1.5,
-            "intensity": 0.75
+            "intensity": 0.75,
+            "multiplier": 2.0,
+            "weight": 0.25,
+            "fadeDistance": 125.0,
+            "roughReflections": false,
+            "importance": 42,
+            "mode": "realtime",
+            "realtimeMode": "OnDemand",
+            "timeSlicing": true,
+            "cubeResolution": 256
         }, {
             "texture": "probe.png",
-            "enabled": false
+            "enabled": false,
+            "multiplier": -2.0,
+            "weight": 2.0,
+            "fadeDistance": -5.0,
+            "importance": 40000
+        }, {
+            "name": "dynamic",
+            "mode": "realtime",
+            "position": [4.0, 5.0, 6.0]
         }]
     })";
     writeFile(sidecarPath, sidecar.data(), sidecar.size());
@@ -465,7 +482,7 @@ TEST_CASE("scene sidecar loads static reflection probe data and textures") {
     REQUIRE_MESSAGE(result.ok(), result.error);
     const render::RenderScene& scene = *result.scene;
     REQUIRE(scene.images.size() == 2);
-    REQUIRE(scene.probes.size() == 2);
+    REQUIRE(scene.probes.size() == 3);
     const render::ReflectionProbe& probe = scene.probes[0];
     CHECK(probe.name == "room");
     CHECK(probe.image == 0);
@@ -474,9 +491,30 @@ TEST_CASE("scene sidecar loads static reflection probe data and textures") {
     CHECK(probe.boxExtents == Vec3(2.0f, 3.0f, 4.0f));
     CHECK(probe.blendDistance == doctest::Approx(1.5f));
     CHECK(probe.intensity == doctest::Approx(0.75f));
+    CHECK(probe.multiplier == doctest::Approx(2.0f));
+    CHECK(probe.weight == doctest::Approx(0.25f));
+    CHECK(probe.fadeDistance == doctest::Approx(125.0f));
+    CHECK_FALSE(probe.roughReflections);
+    CHECK(probe.importance == 42);
     CHECK(probe.enabled);
+    CHECK(probe.mode == render::ReflectionProbeMode::Realtime);
+    CHECK(probe.realtimeMode == render::ReflectionProbeRealtimeMode::OnDemand);
+    CHECK(probe.timeSlicing);
+    CHECK(probe.cubeResolution == 256);
     CHECK(scene.probes[1].image == 1);
+    CHECK(scene.probes[1].multiplier == doctest::Approx(0.0f));
+    CHECK(scene.probes[1].weight == doctest::Approx(1.0f));
+    CHECK(scene.probes[1].fadeDistance == doctest::Approx(0.0f));
+    CHECK(scene.probes[1].roughReflections);
+    CHECK(scene.probes[1].importance == 32767);
     CHECK_FALSE(scene.probes[1].enabled);
+    CHECK(scene.probes[2].name == "dynamic");
+    CHECK(scene.probes[2].image == -1);
+    CHECK(scene.probes[2].mode == render::ReflectionProbeMode::Realtime);
+    CHECK(scene.probes[2].realtimeMode == render::ReflectionProbeRealtimeMode::EveryFrame);
+    CHECK_FALSE(scene.probes[2].timeSlicing);
+    CHECK(scene.probes[2].cubeResolution == 128);
+    CHECK(scene.probes[2].position == Vec3(4.0f, 5.0f, 6.0f));
 }
 
 TEST_CASE("scene sidecar loads local fog volumes and density masks") {

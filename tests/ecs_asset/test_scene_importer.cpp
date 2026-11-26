@@ -491,6 +491,195 @@ TEST_CASE("importInstanceGroup interpolates blend probe SH per entity") {
     CHECK(seen[3]);
 }
 
+TEST_CASE("importInstanceGroup samples light probe proxy volumes") {
+    ecs::World world;
+    AssetRegistry assets;
+    assets.addMesh("rock", makeMesh());
+    assets.addMaterial("rock_mat", asset::Material{});
+
+    std::vector<hbg::ecs_lighting::LightProbeVolume> volumes(1);
+    volumes[0].name = "room";
+    volumes[0].min = Vec3(0.0f, 0.0f, 0.0f);
+    volumes[0].max = Vec3(1.0f, 1.0f, 1.0f);
+    volumes[0].resolution = {2, 2, 2};
+    for (std::uint32_t z = 0; z < 2; ++z) {
+        for (std::uint32_t y = 0; y < 2; ++y) {
+            for (std::uint32_t x = 0; x < 2; ++x) {
+                volumes[0].sh.push_back(hbg::ecs_lighting::makeConstantSH(
+                    Vec3(static_cast<float>(x), static_cast<float>(y),
+                         static_cast<float>(z))));
+            }
+        }
+    }
+
+    InstanceGroup group;
+    group.mesh = "rock";
+    group.material = "rock_mat";
+    group.count = 2;
+    group.probeUsage = hbg::ecs_lighting::ProbeUsage::ProxyVolume;
+    group.probeVolume = "room";
+    InstanceBlob blob;
+    blob.count = 2;
+    blob.transforms = {translation(0.0f, 0.0f, 0.0f),
+                       translation(1.0f, 0.0f, 0.0f)};
+
+    std::string error;
+    REQUIRE(importInstanceGroup(world, assets, group, blob, &error, nullptr, nullptr,
+                                &volumes));
+    CHECK(error.empty());
+    CHECK(world.registry().storage<ProxyVolumeProbeTag>().size() == 2);
+    auto view = world.registry()
+                    .view<ProxyVolumeProbeTag, LocalToWorld,
+                          BuiltinMaterialPropertyUnity_SHCoefficients>();
+    REQUIRE(std::distance(view.begin(), view.end()) == 2);
+    bool red = false;
+    bool green = false;
+    view.each([&red, &green](const ProxyVolumeProbeTag& tag, const LocalToWorld& transform,
+                             const BuiltinMaterialPropertyUnity_SHCoefficients& sh) {
+        CHECK(tag.volumeIndex == 0);
+        if (transform.value.values[12] == 0.0f) {
+            red = sh.value.sh[0].w == doctest::Approx(0.0f) &&
+                  sh.value.sh[1].w == doctest::Approx(0.0f);
+        } else {
+            green = sh.value.sh[0].w == doctest::Approx(1.0f);
+        }
+    });
+    CHECK(red);
+    CHECK(green);
+
+    ecs::World missingWorld;
+    group.probeVolume = "missing";
+    error.clear();
+    CHECK_FALSE(importInstanceGroup(missingWorld, assets, group, blob, &error, nullptr,
+                                    nullptr, &volumes));
+    CHECK(error.find("unknown probe volume") != std::string::npos);
+}
+
+TEST_CASE("importEcsSidecar passes probe volumes to instance groups") {
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ecs_graphics_probe_volume_import_test";
+    std::error_code ec;
+    std::filesystem::remove_all(directory, ec);
+    std::filesystem::create_directories(directory, ec);
+    REQUIRE_FALSE(ec);
+
+    const std::filesystem::path sidecarPath = directory / "scene.ecs.json";
+    writeInstanceBlob(directory / "rocks.ecsinst",
+                      {translationRecord(0.0f, 0.0f, 0.0f)});
+    std::ofstream sidecarFile(sidecarPath, std::ios::binary);
+    sidecarFile << R"({
+        "ecs": {
+            "probeVolumes": [{
+                "name": "room",
+                "min": [-1, -1, -1],
+                "max": [1, 1, 1],
+                "resolution": [1, 1, 1],
+                "sh": [[[0, 0, 0, 0.25], [0, 0, 0, 0.5], [0, 0, 0, 0.75], [0, 0, 0, 0],
+                         [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]]
+            }],
+            "instanceGroups": [{
+                "name": "rocks", "mesh": "rock", "material": "rock_mat",
+                "count": 1, "transforms": "rocks.ecsinst",
+                "probe": { "mode": "proxyVolume", "volume": "room" }
+            }]
+        }
+    })";
+    sidecarFile.close();
+
+    ecs::World world;
+    AssetRegistry assets;
+    assets.addMesh("rock", makeMesh());
+    assets.addMaterial("rock_mat", asset::Material{});
+    EcsSidecarImportStats stats;
+    std::string error;
+    REQUIRE(importEcsSidecar(world, assets, sidecarPath, nullptr, &stats, &error));
+    CHECK(error.empty());
+    CHECK(world.size() == 1);
+    CHECK(stats.probeVolumes == 1);
+    CHECK(stats.probeVolumeProbes == 1);
+    CHECK(world.registry().storage<ProxyVolumeProbeTag>().size() == 1);
+    auto view = world.registry().view<ProxyVolumeProbeTag,
+                                      BuiltinMaterialPropertyUnity_SHCoefficients>();
+    REQUIRE(view.size_hint() == 1);
+    const auto& sh = view.get<BuiltinMaterialPropertyUnity_SHCoefficients>(*view.begin()).value;
+    CHECK(sh.sh[0].w == doctest::Approx(0.25f));
+    CHECK(sh.sh[1].w == doctest::Approx(0.5f));
+    CHECK(sh.sh[2].w == doctest::Approx(0.75f));
+}
+
+TEST_CASE("importEcsSidecar imports LOD groups with per-level entities") {
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ecs_graphics_lod_import_test";
+    std::error_code ec;
+    std::filesystem::remove_all(directory, ec);
+    std::filesystem::create_directories(directory, ec);
+    REQUIRE_FALSE(ec);
+
+    const std::filesystem::path sidecarPath = directory / "scene.ecs.json";
+    writeInstanceBlob(directory / "rocks.ecsinst",
+                      {translationRecord(0.0f, 0.0f, 0.0f)});
+    std::ofstream sidecarFile(sidecarPath, std::ios::binary);
+    sidecarFile << R"({
+        "ecs": {
+            "lodGroups": [{
+                "name": "rock_lod",
+                "size": 2.0,
+                "levels": [
+                    { "mesh": "rock", "screenRelativeHeight": 0.5 },
+                    { "mesh": "rock_low", "material": "rock_low_mat",
+                      "screenRelativeHeight": 0.25 }
+                ]
+            }],
+            "instanceGroups": [{
+                "name": "rocks", "mesh": "rock", "material": "rock_mat",
+                "count": 1, "transforms": "rocks.ecsinst", "lodGroup": "rock_lod"
+            }]
+        }
+    })";
+    sidecarFile.close();
+
+    ecs::World world;
+    AssetRegistry assets;
+    assets.addMesh("rock", makeMesh());
+    asset::Mesh low = makeMesh();
+    low.name = "rock_low";
+    assets.addMesh("rock_low", std::move(low));
+    assets.addMaterial("rock_mat", asset::Material{});
+    assets.addMaterial("rock_low_mat", asset::Material{});
+
+    EcsSidecarImportStats stats;
+    std::string error;
+    REQUIRE(importEcsSidecar(world, assets, sidecarPath, nullptr, &stats, &error));
+    CHECK(error.empty());
+    CHECK(world.size() == 3);
+    CHECK(stats.instanceGroups == 1);
+    CHECK(stats.entities == 2);
+    CHECK(stats.lodGroups == 1);
+
+    const auto lodGroups = world.registry().view<MeshLODGroupComponent>();
+    REQUIRE(lodGroups.size() == 1);
+    const MeshLODGroupComponent& group = world.registry().get<MeshLODGroupComponent>(
+        *lodGroups.begin());
+    CHECK(group.lodDistances0.x == doctest::Approx(4.0f));
+    CHECK(group.lodDistances0.y == doctest::Approx(8.0f));
+
+    std::size_t high = 0;
+    std::size_t lowCount = 0;
+    for (const entt::entity entity : world.registry().view<MeshLODComponent>()) {
+        const MeshLODComponent& lod = world.registry().get<MeshLODComponent>(entity);
+        if (lod.lodMask == 1) {
+            ++high;
+            CHECK(world.registry().get<MaterialMeshInfo>(entity).materialArrayIndex() == 0);
+        } else {
+            ++lowCount;
+            CHECK(lod.lodMask == 2);
+            CHECK(world.registry().get<MaterialMeshInfo>(entity).materialArrayIndex() == 1);
+        }
+    }
+    CHECK(high == 1);
+    CHECK(lowCount == 1);
+}
+
 TEST_CASE("importEcsSidecar loads relative lightmaps blobs and probes") {
     const std::filesystem::path directory =
         std::filesystem::temp_directory_path() / "ecs_graphics_sidecar_import_test";

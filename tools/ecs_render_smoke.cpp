@@ -1,9 +1,11 @@
-﻿#include "app/backend.h"
+#include "app/backend.h"
 #include "app/debug_ui.h"
 #include "app/window.h"
+#include "asset/gltf_loader.h"
 #include "core/log.h"
 #include "core/math.h"
 #include "ecs/components.h"
+#include "ecs/systems/editor_actions.h"
 #include "ecs/systems/frozen.h"
 #include "ecs/world.h"
 #include "ecs_asset/asset_registry.h"
@@ -44,7 +46,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <sstream>
@@ -71,6 +77,10 @@ struct TexturePropertyE {
     hbg::Vec4 value;
 };
 struct TexturePropertyF {
+    hbg::Vec4 value;
+};
+
+struct SmokeCustomMaterialProperty {
     hbg::Vec4 value;
 };
 
@@ -464,6 +474,24 @@ hbg::ecs_lighting::ProbeSet makeProbeSet() {
     return set;
 }
 
+hbg::ecs_lighting::LightProbeVolume makeLightProbeVolume() {
+    hbg::ecs_lighting::LightProbeVolume volume;
+    volume.name = "smoke";
+    volume.min = hbg::Vec3(-4.0f, -4.0f, -4.0f);
+    volume.max = hbg::Vec3(4.0f, 4.0f, 4.0f);
+    volume.resolution = {2, 2, 2};
+    for (std::uint32_t z = 0; z < 2; ++z) {
+        for (std::uint32_t y = 0; y < 2; ++y) {
+            for (std::uint32_t x = 0; x < 2; ++x) {
+                volume.sh.push_back(hbg::ecs_lighting::makeConstantSH(
+                    hbg::Vec3(x == 0 ? 0.15f : 0.90f, y == 0 ? 0.20f : 0.80f,
+                              z == 0 ? 0.55f : 0.25f)));
+            }
+        }
+    }
+    return volume;
+}
+
 hbg::ecs_asset::TextureHandle addSolidImage(hbg::ecs_asset::AssetRegistry& assets, std::string name,
                                              const std::array<std::uint8_t, 4>& rgba) {
     hbg::asset::ImageAsset image;
@@ -472,6 +500,62 @@ hbg::ecs_asset::TextureHandle addSolidImage(hbg::ecs_asset::AssetRegistry& asset
     image.height = 1;
     image.pixels.assign(rgba.begin(), rgba.end());
     return assets.addImage(image.name, std::move(image));
+}
+
+std::filesystem::path prepareSmokeAssetPack() {
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ecs_graphics_smoke_asset_pack";
+    std::error_code error;
+    std::filesystem::create_directories(directory, error);
+
+    {
+        std::array<std::uint8_t, 18> header{};
+        header[2] = 2;  // uncompressed true-color
+        header[12] = 1; // width
+        header[14] = 1; // height
+        header[16] = 32;
+        header[17] = 0x28; // top-left origin, 8 alpha bits
+        const std::array<std::uint8_t, 4> pixel = {255, 255, 255, 255};
+        std::ofstream image(directory / "white.tga", std::ios::binary | std::ios::trunc);
+        image.write(reinterpret_cast<const char*>(header.data()),
+                    static_cast<std::streamsize>(header.size()));
+        image.write(reinterpret_cast<const char*>(pixel.data()),
+                    static_cast<std::streamsize>(pixel.size()));
+    }
+
+    {
+        std::ofstream file(directory / "triangle.gltf", std::ios::binary | std::ios::trunc);
+        file << R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "nodes": [ { "mesh": 0 } ],
+  "meshes": [ {
+    "name": "Triangle",
+    "primitives": [ { "attributes": { "POSITION": 0 }, "material": 0 } ]
+  } ],
+  "materials": [ {
+    "name": "Default",
+    "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } }
+  } ],
+  "textures": [ { "source": 0 } ],
+  "images": [ { "uri": "white.tga" } ],
+  "accessors": [ {
+    "bufferView": 0,
+    "componentType": 5126,
+    "count": 3,
+    "type": "VEC3",
+    "min": [ 0.0, 0.0, 0.0 ],
+    "max": [ 1.0, 1.0, 0.0 ]
+  } ],
+  "bufferViews": [ { "buffer": 0, "byteOffset": 0, "byteLength": 36 } ],
+  "buffers": [ {
+    "byteLength": 36,
+    "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"
+  } ]
+})";
+    }
+    return directory / "triangle.gltf";
 }
 
 hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry& assets,
@@ -486,13 +570,22 @@ hbg::render::RenderScene makeReferenceScene(const hbg::ecs_asset::AssetRegistry&
     scene.lights = templateScene.lights;
 
     for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(assets.imageCount()); ++index) {
-        scene.images.push_back(assets.image(hbg::ecs_asset::TextureHandle{index}));
+        const hbg::ecs_asset::TextureHandle handle{index};
+        if (assets.isImageRegistered(handle)) {
+            scene.images.push_back(assets.image(handle));
+        }
     }
     for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(assets.materialCount()); ++index) {
-        scene.materials.push_back(assets.material(hbg::ecs_asset::MaterialHandle{index}));
+        const hbg::ecs_asset::MaterialHandle handle{index};
+        if (assets.isMaterialRegistered(handle)) {
+            scene.materials.push_back(assets.material(handle));
+        }
     }
     for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(assets.meshCount()); ++index) {
-        scene.meshes.push_back(assets.mesh(hbg::ecs_asset::MeshHandle{index}));
+        const hbg::ecs_asset::MeshHandle handle{index};
+        if (assets.isMeshRegistered(handle)) {
+            scene.meshes.push_back(assets.mesh(handle));
+        }
     }
 
     const hbg::asset::Mesh& mesh = scene.meshes.front();
@@ -675,7 +768,11 @@ int main(int argc, char** argv) {
     std::string materialOverridesOutPath;
     bool materialEditor = false;
     bool materialOverridesRuntime = false;
+    bool materialOverridesClear = false;
     bool alphaClip = false;
+    float alphaClipAlpha = 1.0f;
+    bool alphaClipAlphaSpecified = false;
+    bool alphaClipTransparentTexture = false;
     bool normalMap = false;
     bool maskMap = false;
     bool doubleSided = false;
@@ -698,11 +795,13 @@ int main(int argc, char** argv) {
     float pickBoxY1 = 1.0f;
     bool pickArgPending = false;
     bool pickBoxArgPending = false;
+    bool pickInstancing = false;
     std::uint32_t selectSlot = UINT32_MAX;
     std::uint32_t pickIncludeSlot = UINT32_MAX;
     std::uint32_t pickExcludeSlot = UINT32_MAX;
     std::uint32_t pickIncludeEntity = UINT32_MAX;
     std::uint32_t pickExcludeEntity = UINT32_MAX;
+    bool pickIncludeEntityEmpty = false;
     bool ecsStats = false;
     std::uint32_t statsInterval = 1;
     bool statsUi = false;
@@ -721,6 +820,8 @@ int main(int argc, char** argv) {
     float morphWeight = 1.0f;
     std::uint32_t skinInstances = 0;
     std::uint32_t streamTest = 0;
+    bool streamPack = false;
+    bool streamLightmap = false;
     std::uint32_t cullThreads = 0;
     bool staticExplicit = false;
     bgfx::RendererType::Enum backend = bgfx::RendererType::Direct3D11;
@@ -777,6 +878,8 @@ int main(int argc, char** argv) {
                 probeUsage = hbg::ecs_lighting::ProbeUsage::Custom;
             } else if (value == "blend") {
                 probeUsage = hbg::ecs_lighting::ProbeUsage::Blend;
+            } else if (value == "volume" || value == "proxyVolume") {
+                probeUsage = hbg::ecs_lighting::ProbeUsage::ProxyVolume;
             } else {
                 std::fprintf(stderr, "unknown --probe value: %s\n", value.c_str());
                 return 2;
@@ -803,8 +906,23 @@ int main(int argc, char** argv) {
         } else if (argument == "--material-overrides-runtime") {
             materialOverridesRuntime = true;
             materialProperties = true;
+        } else if (argument == "--material-overrides-clear") {
+            materialOverridesClear = true;
+            materialProperties = true;
         } else if (argument == "--alpha-clip") {
             alphaClip = true;
+        } else if (argument.rfind("--alpha-clip-alpha=", 0) == 0) {
+            const char* value = argument.c_str() + std::string("--alpha-clip-alpha=").size();
+            char* end = nullptr;
+            alphaClipAlpha = std::strtof(value, &end);
+            if (end == value || *end != '\0' || !std::isfinite(alphaClipAlpha) ||
+                alphaClipAlpha < 0.0f || alphaClipAlpha > 1.0f) {
+                std::fprintf(stderr, "--alpha-clip-alpha requires a value in [0,1]\n");
+                return 2;
+            }
+            alphaClipAlphaSpecified = true;
+        } else if (argument == "--alpha-clip-transparent-texture") {
+            alphaClipTransparentTexture = true;
         } else if (argument == "--normal-map") {
             normalMap = true;
         } else if (argument == "--mask-map") {
@@ -892,6 +1010,16 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "--stream-test requires a positive instance count\n");
                 return 2;
             }
+        } else if (argument.rfind("--stream-pack-test=", 0) == 0) {
+            streamTest = static_cast<std::uint32_t>(
+                std::strtoul(argument.c_str() + 19, nullptr, 10));
+            if (streamTest == 0) {
+                std::fprintf(stderr, "--stream-pack-test requires a positive instance count\n");
+                return 2;
+            }
+            streamPack = true;
+        } else if (argument == "--stream-lightmap") {
+            streamLightmap = true;
         } else if (argument == "--no-command-path") {
             commandPath = false;
         } else if (argument == "--hi-z") {
@@ -942,6 +1070,8 @@ int main(int argc, char** argv) {
                 return 2;
             }
             pickBoxArgPending = true;
+        } else if (argument == "--pick-instancing") {
+            pickInstancing = true;
         } else if (argument.rfind("--select=", 0) == 0) {
             selectSlot = static_cast<std::uint32_t>(
                 std::strtoul(argument.c_str() + 9, nullptr, 10));
@@ -965,13 +1095,20 @@ int main(int argc, char** argv) {
             pickExcludeSlot = static_cast<std::uint32_t>(parsed);
         } else if (argument.rfind("--pick-include-entity=", 0) == 0) {
             const char* value = argument.c_str() + 22;
-            char* end = nullptr;
-            const unsigned long parsed = std::strtoul(value, &end, 10);
-            if (end == value || end == nullptr || *end != '\0' || parsed >= UINT32_MAX) {
-                std::fprintf(stderr, "--pick-include-entity requires an entity index\n");
-                return 2;
+            if (std::strcmp(value, "empty") == 0) {
+                pickIncludeEntity = UINT32_MAX;
+                pickIncludeEntityEmpty = true;
+            } else {
+                char* end = nullptr;
+                const unsigned long parsed = std::strtoul(value, &end, 10);
+                if (end == value || end == nullptr || *end != '\0' || parsed >= UINT32_MAX) {
+                    std::fprintf(stderr,
+                                 "--pick-include-entity requires an entity index or empty\n");
+                    return 2;
+                }
+                pickIncludeEntity = static_cast<std::uint32_t>(parsed);
+                pickIncludeEntityEmpty = false;
             }
-            pickIncludeEntity = static_cast<std::uint32_t>(parsed);
         } else if (argument.rfind("--pick-exclude-entity=", 0) == 0) {
             const char* value = argument.c_str() + 22;
             char* end = nullptr;
@@ -1003,13 +1140,13 @@ int main(int argc, char** argv) {
         } else {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
                                  "[--frames=N] [--width=N] [--height=N] [--dynamic[=N]] "
-                                 "[--ecs-bench] [--cull-bench] [--no-command-path] [--hi-z] [--hi-z-scene] [--hi-z-view] [--freeze-static] [--pick=x,y] [--pick-box=x0,y0,x1,y1] [--select=slot] [--pick-include=slot] [--pick-exclude=slot] [--pick-include-entity=ID] [--pick-exclude-entity=ID] [--cull-threads=N] [--static=N] [--visible=N] [--screenshot=path] "
+                                 "[--ecs-bench] [--cull-bench] [--no-command-path] [--hi-z] [--hi-z-scene] [--hi-z-view] [--freeze-static] [--pick=x,y] [--pick-box=x0,y0,x1,y1] [--pick-instancing] [--select=slot] [--pick-include=slot] [--pick-exclude=slot] [--pick-include-entity=ID|empty] [--pick-exclude-entity=ID] [--cull-threads=N] [--static=N] [--visible=N] [--screenshot=path] "
                                  "[--shadows] [--punctual-shadow] [--gpu-shadow] [--toggle-shadows] [--toggle-filter] [--deferred] "
-                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend] "
+                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend|volume] "
                                  "[--ecs-stats[=N]] [--stats-ui] [--force-instance-upload] "
-                                 "[--texture-properties] [--material-overrides=path] [--material-overrides-out=path] [--material-overrides-runtime] [--material-editor] [--alpha-clip] "
+                                 "[--texture-properties] [--material-overrides=path] [--material-overrides-out=path] [--material-overrides-runtime] [--material-editor] [--alpha-clip] [--alpha-clip-alpha=N] [--alpha-clip-transparent-texture] "
                                  "[--normal-map] [--mask-map] [--double-sided] [--multi-view] [--multi-view-bench] [--skin] [--skin-compute] "
-                                 "[--skin-instances=N] [--skin-one-bone|--skin-four-bone|--skin-sparse|--skin-sparse-12] [--skin-compute] [--skin-cpu] [--skin-bounds] [--skin-bounds-test] [--skin-morph|--morph-only] [--morph-weight=W] [--stream-test=N]\n",
+                                 "[--skin-instances=N] [--skin-one-bone|--skin-four-bone|--skin-sparse|--skin-sparse-12] [--skin-compute] [--skin-cpu] [--skin-bounds] [--skin-bounds-test] [--skin-morph|--morph-only] [--morph-weight=W] [--stream-test=N] [--stream-pack-test=N] [--stream-lightmap]\n",
                          argv[0]);
             return 2;
         }
@@ -1026,12 +1163,12 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--cull-bench supports only --mode=ecs\n");
         return 2;
     }
-    if ((pickArgPending || pickBoxArgPending || selectSlot != UINT32_MAX ||
-         pickIncludeSlot != UINT32_MAX ||
+    if ((pickArgPending || pickBoxArgPending || pickInstancing ||
+         selectSlot != UINT32_MAX || pickIncludeSlot != UINT32_MAX ||
          pickExcludeSlot != UINT32_MAX || pickIncludeEntity != UINT32_MAX ||
-         pickExcludeEntity != UINT32_MAX) &&
+         pickIncludeEntityEmpty || pickExcludeEntity != UINT32_MAX) &&
         mode != "ecs") {
-        std::fprintf(stderr, "--pick/--pick-box/--select/--pick-include/--pick-exclude support only --mode=ecs\n");
+        std::fprintf(stderr, "--pick/--pick-box/--pick-instancing/--select/--pick-include/--pick-exclude support only --mode=ecs\n");
         return 2;
     }
     if (freezeStatic && mode != "ecs") {
@@ -1047,9 +1184,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (mode == "reference" &&
-        (!materialOverridesOutPath.empty() || materialEditor || materialOverridesRuntime)) {
+        (!materialOverridesOutPath.empty() || materialEditor || materialOverridesRuntime ||
+         materialOverridesClear)) {
         std::fprintf(stderr,
-                     "--material-overrides-out/--material-editor/--material-overrides-runtime "
+                     "--material-overrides-out/--material-editor/--material-overrides-runtime/--material-overrides-clear "
                      "support only --mode=ecs\n");
         return 2;
     }
@@ -1063,6 +1201,15 @@ int main(int argc, char** argv) {
     }
     if (materialOverridesRuntime && materialOverridesPath.empty() && !materialEditor) {
         std::fprintf(stderr, "--material-overrides-runtime requires --material-overrides or --material-editor\n");
+        return 2;
+    }
+    if (materialOverridesClear && materialOverridesPath.empty() && !materialEditor) {
+        std::fprintf(stderr, "--material-overrides-clear requires --material-overrides or --material-editor\n");
+        return 2;
+    }
+    if ((alphaClipAlphaSpecified || alphaClipTransparentTexture) && !alphaClip) {
+        std::fprintf(stderr,
+                     "--alpha-clip-alpha/--alpha-clip-transparent-texture require --alpha-clip\n");
         return 2;
     }
     if (mode == "reference" && textureProperties) {
@@ -1093,7 +1240,25 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--stream-test supports only --mode=ecs\n");
         return 2;
     }
+    if (streamLightmap && streamTest == 0) {
+        std::fprintf(stderr, "--stream-lightmap requires --stream-test or --stream-pack-test\n");
+        return 2;
+    }
     std::vector<hbg::ecs_asset::MaterialOverride> materialOverrides;
+    std::unique_ptr<hbg::ecs_render::MaterialPropertyRegistry> ecsProperties;
+    if (materialProperties || lightmap ||
+        probeUsage != hbg::ecs_lighting::ProbeUsage::Off) {
+        ecsProperties = std::make_unique<hbg::ecs_render::MaterialPropertyRegistry>();
+        ecsProperties->registerProperty<SmokeCustomMaterialProperty>("_SmokeCustomColor");
+        if (textureProperties) {
+            ecsProperties->registerProperty<TexturePropertyA>("_TexturePropertyA");
+            ecsProperties->registerProperty<TexturePropertyB>("_TexturePropertyB");
+            ecsProperties->registerProperty<TexturePropertyC>("_TexturePropertyC");
+            ecsProperties->registerProperty<TexturePropertyD>("_TexturePropertyD");
+            ecsProperties->registerProperty<TexturePropertyE>("_TexturePropertyE");
+            ecsProperties->registerProperty<TexturePropertyF>("_TexturePropertyF");
+        }
+    }
     if (!materialOverridesPath.empty()) {
         std::string overrideError;
         if (!hbg::ecs_asset::loadMaterialOverrides(materialOverridesPath, materialOverrides,
@@ -1120,6 +1285,8 @@ int main(int argc, char** argv) {
     hbg::ecs::World world;
     hbg::ecs_asset::AssetRegistry assets;
     const hbg::ecs_lighting::ProbeSet probeSet = makeProbeSet();
+    const std::vector<hbg::ecs_lighting::LightProbeVolume> probeVolumes{
+        makeLightProbeVolume()};
     hbg::ecs::SHCoefficients customProbeSH =
         hbg::ecs_lighting::makeConstantSH(hbg::Vec3(0.55f, 0.80f, 0.65f));
     if (probeOcclusion) {
@@ -1129,6 +1296,14 @@ int main(int argc, char** argv) {
     if (!hbg::ecs_lighting::validateProbeSet(probeSet, &probeError)) {
         std::fprintf(stderr, "probe set validation failed: %s\n", probeError.c_str());
         return 1;
+    }
+    if (!hbg::ecs_lighting::validateLightProbeVolume(probeVolumes.front(), &probeError)) {
+        std::fprintf(stderr, "probe volume validation failed: %s\n", probeError.c_str());
+        return 1;
+    }
+    if (probeUsage == hbg::ecs_lighting::ProbeUsage::ProxyVolume) {
+        std::printf("probe_volume volumes=%zu probes=%zu\n", probeVolumes.size(),
+                    probeVolumes.front().sh.size());
     }
     hbg::asset::Material material;
     std::string materialName = "default";
@@ -1149,7 +1324,17 @@ int main(int argc, char** argv) {
         material.name = "alpha_clip";
         material.alphaMode = hbg::asset::AlphaMode::Mask;
         material.alphaCutoff = 0.5f;
+        material.baseColorFactor.w = alphaClipAlpha;
         materialName = "alpha_clip";
+    }
+    if (alphaClip && alphaClipTransparentTexture) {
+        const hbg::ecs_asset::TextureHandle transparentHandle =
+            addSolidImage(assets, "smoke_alpha_clip_transparent", {255, 255, 255, 0});
+        if (!transparentHandle.valid()) {
+            std::fprintf(stderr, "failed to create transparent alpha clip texture\n");
+            return 1;
+        }
+        material.baseColorTexture.imageIndex = static_cast<int>(transparentHandle.value);
     }
     if (lightmap) {
         material.metallic = 0.0f;
@@ -1196,16 +1381,46 @@ int main(int argc, char** argv) {
              : hbg::ecs_asset::SkinHandle{};
     const hbg::ecs_asset::MaterialHandle materialHandle =
         assets.addMaterial(materialName, material);
+    std::filesystem::path streamPackPath;
+    hbg::asset::GltfLoadResult streamPackScene;
+    if (streamPack) {
+        streamPackPath = prepareSmokeAssetPack();
+        streamPackScene = hbg::asset::GltfLoader::load(streamPackPath);
+        if (!streamPackScene.ok()) {
+            std::fprintf(stderr, "stream pack glTF load failed: %s\n",
+                         streamPackScene.error.c_str());
+            return 1;
+        }
+    }
     const auto makeStreamChunk = [&](std::string name) {
         hbg::ecs_asset::SceneChunk chunk;
         chunk.name = std::move(name);
         hbg::ecs_asset::InstanceGroup group;
         group.name = chunk.name;
-        group.mesh = assets.meshName(meshHandle);
-        group.material = assets.materialName(materialHandle);
+        if (streamPackScene.ok()) {
+            hbg::ecs_asset::SceneAssetPack pack;
+            pack.name = "rocks";
+            pack.source = streamPackPath;
+            pack.sourceVersion = 1;
+            pack.scene = *streamPackScene.scene;
+            chunk.assetPacks.push_back(std::move(pack));
+            group.mesh = "Triangle";
+            group.material = "Default";
+        } else {
+            group.mesh = assets.meshName(meshHandle);
+            group.material = assets.materialName(materialHandle);
+        }
         group.count = streamTest;
         group.isStatic = true;
         group.filter.motionMode = hbg::ecs::MotionVectorGenerationMode::Camera;
+        if (streamLightmap) {
+            hbg::asset::ImageAsset image = makeLightmapImage();
+            image.name = chunk.name + ".lightmap";
+            chunk.lightmaps.colors.push_back(std::move(image));
+            group.hasLightmap = true;
+            group.lightmapIndex = 0;
+            group.lightmapST = hbg::Vec4(1.0f, 1.0f, 0.0f, 0.0f);
+        }
         chunk.instanceGroups.push_back(std::move(group));
         hbg::ecs_asset::InstanceBlob blob;
         blob.count = streamTest;
@@ -1245,8 +1460,14 @@ int main(int argc, char** argv) {
     }
     if (!materialOverrides.empty()) {
         std::string overrideValidationError;
-        if (!hbg::ecs_asset::validateMaterialOverrides(materialOverrides, assets,
-                                                       &overrideValidationError)) {
+        const bool overridesValid =
+            ecsProperties != nullptr
+                ? hbg::ecs_asset::validateMaterialOverrides(
+                      materialOverrides, assets, *ecsProperties,
+                      &overrideValidationError)
+                : hbg::ecs_asset::validateMaterialOverrides(
+                      materialOverrides, assets, &overrideValidationError);
+        if (!overridesValid) {
             std::fprintf(stderr, "material override validation failed: %s\n",
                          overrideValidationError.c_str());
             return 1;
@@ -1378,6 +1599,8 @@ int main(int argc, char** argv) {
             if (probeUsage == hbg::ecs_lighting::ProbeUsage::Custom) {
                 group.hasCustomSH = true;
                 group.customSH = customProbeSH;
+            } else if (probeUsage == hbg::ecs_lighting::ProbeUsage::ProxyVolume) {
+                group.probeVolume = "smoke";
             }
         };
         assignProbe(staticGroup);
@@ -1386,17 +1609,17 @@ int main(int argc, char** argv) {
     }
     const auto importBegin = std::chrono::steady_clock::now();
     if (staticCount > 0 &&
-        !hbg::ecs_asset::importInstanceGroup(world, assets, staticGroup, staticBlob, &error, &probeSet)) {
+        !hbg::ecs_asset::importInstanceGroup(world, assets, staticGroup, staticBlob, &error, &probeSet, nullptr, &probeVolumes)) {
         std::fprintf(stderr, "ecs static import failed: %s\n", error.c_str());
         return 1;
     }
     if (dynamic > 0 &&
-        !hbg::ecs_asset::importInstanceGroup(world, assets, dynamicGroup, dynamicBlob, &error, &probeSet)) {
+        !hbg::ecs_asset::importInstanceGroup(world, assets, dynamicGroup, dynamicBlob, &error, &probeSet, nullptr, &probeVolumes)) {
         std::fprintf(stderr, "ecs dynamic import failed: %s\n", error.c_str());
         return 1;
     }
     if (streamTest == 0 && staticCount == 0 && dynamic == 0 &&
-        !hbg::ecs_asset::importInstanceGroup(world, assets, defaultGroup, defaultBlob, &error, &probeSet)) {
+        !hbg::ecs_asset::importInstanceGroup(world, assets, defaultGroup, defaultBlob, &error, &probeSet, nullptr, &probeVolumes)) {
         std::fprintf(stderr, "ecs default import failed: %s\n", error.c_str());
         return 1;
     }
@@ -1472,6 +1695,8 @@ int main(int argc, char** argv) {
         if (probeUsage == hbg::ecs_lighting::ProbeUsage::Custom) {
             groundGroup.hasCustomSH = true;
             groundGroup.customSH = customProbeSH;
+        } else if (probeUsage == hbg::ecs_lighting::ProbeUsage::ProxyVolume) {
+            groundGroup.probeVolume = "smoke";
         }
         hbg::ecs_asset::InstanceBlob groundBlob;
         groundBlob.count = 1;
@@ -1479,7 +1704,7 @@ int main(int argc, char** argv) {
         if (motion) {
             groundBlob.previousTransforms = groundBlob.transforms;
         }
-        if (!hbg::ecs_asset::importInstanceGroup(world, assets, groundGroup, groundBlob, &error, &probeSet)) {
+        if (!hbg::ecs_asset::importInstanceGroup(world, assets, groundGroup, groundBlob, &error, &probeSet, nullptr, &probeVolumes)) {
             std::fprintf(stderr, "ecs ground import failed: %s\n", error.c_str());
             return 1;
         }
@@ -1490,11 +1715,20 @@ int main(int argc, char** argv) {
             std::size_t overrideIndex = 0;
             auto view = world.registry().view<hbg::ecs::LocalToWorld>();
             for (const entt::entity entity : view) {
-                hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
                 const hbg::ecs_asset::MaterialOverride& materialOverride =
                     materialOverrides[overrideIndex % materialOverrides.size()];
-                if (!hbg::ecs_asset::applyMaterialOverride(world, entity, materialOverride,
-                                                           &error)) {
+                bool applied = false;
+                if (ecsProperties != nullptr) {
+                    hbg::ecs_asset::clearMaterialOverrideProperties(world, entity,
+                                                                     *ecsProperties);
+                    applied = hbg::ecs_asset::applyMaterialOverride(
+                        world, entity, materialOverride, *ecsProperties, &error);
+                } else {
+                    hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
+                    applied = hbg::ecs_asset::applyMaterialOverride(
+                        world, entity, materialOverride, &error);
+                }
+                if (!applied) {
                     std::fprintf(stderr, "material override apply failed: %s\n",
                                  error.c_str());
                     return 1;
@@ -1602,6 +1836,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "ecs bridge failed: %s\n", error.c_str());
         return 1;
     }
+    if (streamLightmap && !bridge.syncLightmaps(*streamer, &error)) {
+        std::fprintf(stderr, "stream lightmap bridge sync failed: %s\n", error.c_str());
+        return 1;
+    }
 
     std::vector<hbg::Mat4> referenceTransforms;
     std::vector<hbg::Mat4> referencePreviousTransforms;
@@ -1685,6 +1923,7 @@ int main(int argc, char** argv) {
     }
     renderer.setSettings(pipelineSettings, frameSettings);
     renderer.setSkinComputeEnabled(skinCompute);
+    renderer.setPickInstancingEnabled(pickInstancing);
     renderer.setShadowsEnabled(shadows);
     renderer.setDebugDisplayMode(hiZView
                                      ? hbg::render::DebugDisplayMode::HiZ
@@ -1714,7 +1953,6 @@ int main(int argc, char** argv) {
     std::unique_ptr<hbg::ecs_render::GraphicsArchetypeRegistry> ecsArchetypes;
     std::unique_ptr<hbg::ecs_render::InstanceStoreBatchAllocator> ecsAllocator;
     std::unique_ptr<hbg::ecs_render::BatchTable> ecsBatches;
-    std::unique_ptr<hbg::ecs_render::MaterialPropertyRegistry> ecsProperties;
     std::unique_ptr<hbg::ecs_render::EcsBatchBuilder> ecsBuilder;
     std::unique_ptr<hbg::ecs_render::EcsBatchDrawSource> ecsSource;
     std::unique_ptr<hbg::ecs_render::DirtyTracker> ecsDirty;
@@ -1776,17 +2014,7 @@ int main(int argc, char** argv) {
         ecsBuilder = std::make_unique<hbg::ecs_render::EcsBatchBuilder>(
             *ecsBatches, *ecsStore, archetype,
             staticCount > 0 || streamTest > 0 ? 1000u : 1024u);
-        if (materialProperties || lightmap ||
-            probeUsage != hbg::ecs_lighting::ProbeUsage::Off) {
-            ecsProperties = std::make_unique<hbg::ecs_render::MaterialPropertyRegistry>();
-            if (textureProperties) {
-                ecsProperties->registerProperty<TexturePropertyA>("_TexturePropertyA");
-                ecsProperties->registerProperty<TexturePropertyB>("_TexturePropertyB");
-                ecsProperties->registerProperty<TexturePropertyC>("_TexturePropertyC");
-                ecsProperties->registerProperty<TexturePropertyD>("_TexturePropertyD");
-                ecsProperties->registerProperty<TexturePropertyE>("_TexturePropertyE");
-                ecsProperties->registerProperty<TexturePropertyF>("_TexturePropertyF");
-            }
+        if (ecsProperties != nullptr) {
             ecsBuilder->setMaterialPropertySource(world.registry(), *ecsProperties,
                                                   *ecsArchetypes);
         }
@@ -1823,7 +2051,10 @@ int main(int argc, char** argv) {
             const std::array<std::uint32_t, 1> slots{pickExcludeSlot};
             ecsSource->setPickExcludeSlots(slots);
         }
-        if (pickIncludeEntity != UINT32_MAX) {
+        if (pickIncludeEntityEmpty) {
+            const std::array<std::uint32_t, 0> entities{};
+            ecsSource->setPickIncludeEntities(entities);
+        } else if (pickIncludeEntity != UINT32_MAX) {
             const std::array<std::uint32_t, 1> entities{pickIncludeEntity};
             ecsSource->setPickIncludeEntities(entities);
         }
@@ -1916,10 +2147,10 @@ int main(int argc, char** argv) {
         }
 
         if (dynamic > 0 || staticCount > 0 || streamTest > 0 || materialEditor ||
-            materialOverridesRuntime) {
+            materialOverridesRuntime || materialOverridesClear || debugUi) {
             ecsDirty = std::make_unique<hbg::ecs_render::DirtyTracker>();
             ecsDirty->reserve(renderWorld.slotCount());
-            if (dynamic > 0 || streamTest > 0) {
+            if (dynamic > 0 || streamTest > 0 || materialEditor || debugUi) {
                 ecsObserver = std::make_unique<hbg::ecs_render::DirtyObserver>(
                     world.registry(), renderWorld, *ecsDirty);
             }
@@ -1970,6 +2201,9 @@ int main(int argc, char** argv) {
     }
 
     std::string materialEditorStatus = "ready";
+    std::string inspectorStatus = "ready";
+    hbg::ecs_asset::MaterialOverrideHistory materialHistory;
+    char customPropertyName[96]{};
     std::string materialEditorPath = materialOverridesOutPath.empty()
                                          ? materialOverridesPath
                                          : materialOverridesOutPath;
@@ -2027,10 +2261,20 @@ int main(int argc, char** argv) {
     if (materialOverridesRuntime && !materialOverrides.empty()) {
         std::size_t overrideIndex = 0;
         for (const entt::entity entity : world.registry().view<hbg::ecs::LocalToWorld>()) {
-            hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
-            if (!hbg::ecs_asset::applyMaterialOverride(
-                    world, entity, materialOverrides[overrideIndex % materialOverrides.size()],
-                    &error)) {
+            const hbg::ecs_asset::MaterialOverride& materialOverride =
+                materialOverrides[overrideIndex % materialOverrides.size()];
+            bool applied = false;
+            if (ecsProperties != nullptr) {
+                hbg::ecs_asset::clearMaterialOverrideProperties(world, entity,
+                                                                 *ecsProperties);
+                applied = hbg::ecs_asset::applyMaterialOverride(
+                    world, entity, materialOverride, *ecsProperties, &error);
+            } else {
+                hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
+                applied = hbg::ecs_asset::applyMaterialOverride(
+                    world, entity, materialOverride, &error);
+            }
+            if (!applied) {
                 std::fprintf(stderr, "runtime material override apply failed: %s\n",
                              error.c_str());
                 return 1;
@@ -2046,6 +2290,27 @@ int main(int argc, char** argv) {
         HBG_LOGI("reapplied {} material overrides after initial extraction",
                  materialOverrides.size());
     }
+    if (materialOverridesClear) {
+        std::size_t clearedEntities = 0;
+        for (const entt::entity entity :
+             world.registry().view<hbg::ecs::LocalToWorld, hbg::ecs::MaterialMeshInfo>()) {
+            if (ecsProperties != nullptr) {
+                hbg::ecs_asset::clearMaterialOverrideProperties(
+                    world, entity, *ecsProperties);
+            } else {
+                hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
+            }
+            markMaterialEntity(entity);
+            ++clearedEntities;
+        }
+        if (!updateMaterialBatches()) {
+            std::fprintf(stderr, "material override clear update failed: %s\n",
+                         materialEditorStatus.c_str());
+            return 1;
+        }
+        HBG_LOGI("cleared material overrides from {} entities", clearedEntities);
+    }
+
     if (debugUi && materialEditor) {
         debugUi->setEditorPanel([&]() {
             if (!ImGui::Begin("Material Overrides", nullptr,
@@ -2054,9 +2319,102 @@ int main(int argc, char** argv) {
                 return;
             }
             ImGui::TextDisabled("EG MaterialOverrideAssetEditor equivalent");
+            if (ecsProperties == nullptr) {
+                ImGui::TextUnformatted("Material property registry is disabled.");
+                ImGui::TextWrapped("%s", materialEditorStatus.c_str());
+                ImGui::End();
+                return;
+            }
+
+            const auto findProperty =
+                [](hbg::ecs_asset::MaterialOverride& overrideEntry,
+                   const std::string_view name) -> hbg::ecs_asset::MaterialPropertyOverride* {
+                for (hbg::ecs_asset::MaterialPropertyOverride& property :
+                     overrideEntry.properties) {
+                    if (std::string_view(property.name) == name) {
+                        return &property;
+                    }
+                }
+                return nullptr;
+            };
+            const auto removeProperty =
+                [&](hbg::ecs_asset::MaterialOverride& overrideEntry,
+                    const std::string_view name) {
+                std::erase_if(overrideEntry.properties,
+                              [name](const hbg::ecs_asset::MaterialPropertyOverride& property) {
+                                  return std::string_view(property.name) == name;
+                              });
+            };
+            const auto addProperty =
+                [&](hbg::ecs_asset::MaterialOverride& overrideEntry,
+                    const std::string_view name, const hbg::Vec4 value,
+                    const std::uint8_t components) {
+                hbg::ecs_asset::MaterialPropertyOverride property;
+                property.name = std::string(name);
+                property.value = value;
+                property.componentCount = components;
+                overrideEntry.properties.push_back(std::move(property));
+            };
+            const auto defaultValueFor = [&](const std::string_view name,
+                                             const std::uint32_t components) {
+                hbg::Vec4 value{};
+                const entt::entity entity = selectedEntity();
+                const hbg::ecs_render::MaterialPropertyType* type =
+                    ecsProperties->findByName(name);
+                if (entity != entt::null && type != nullptr && type->gpuSize <= 16 &&
+                    type->cpuSize <= 16 && type->cpuSize % sizeof(float) == 0) {
+                    std::array<std::byte, 16> bytes{};
+                    if (ecsProperties->copyProperty(*type, world.registry(), entity,
+                                                    bytes.data(), bytes.size())) {
+                        std::memcpy(&value, bytes.data(),
+                                    std::min<std::size_t>(type->cpuSize, sizeof(value)));
+                        return value;
+                    }
+                }
+                if (name == "_BaseColor") {
+                    value = hbg::Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+                } else if (name == "_EmissiveColor") {
+                    value = hbg::Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+                } else if (name == "_AlphaCutoff" || name == "_Smoothness") {
+                    value = hbg::Vec4(0.5f, 0.0f, 0.0f, 0.0f);
+                } else if (name == "_Metallic") {
+                    value = hbg::Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+                }
+                if (components == 0) {
+                    value = hbg::Vec4{};
+                }
+                return value;
+            };
+            const auto drawValueWidget =
+                [&](const std::string_view name, const std::uint32_t components,
+                    hbg::ecs_asset::MaterialPropertyOverride& property) -> bool {
+                if (components == 4) {
+                    if (name == "_BaseColor") {
+                        return ImGui::ColorEdit4("##value", &property.value.x);
+                    }
+                    return ImGui::DragFloat4("##value", &property.value.x, 0.01f);
+                }
+                if (components == 3) {
+                    if (name == "_EmissiveColor") {
+                        return ImGui::ColorEdit3("##value", &property.value.x);
+                    }
+                    return ImGui::DragFloat3("##value", &property.value.x, 0.01f);
+                }
+                if (components == 2) {
+                    return ImGui::DragFloat2("##value", &property.value.x, 0.01f);
+                }
+                if (name == "_AlphaCutoff" || name == "_Metallic" ||
+                    name == "_Smoothness") {
+                    return ImGui::SliderFloat("##value", &property.value.x, 0.0f, 1.0f,
+                                              "%.3f");
+                }
+                return ImGui::DragFloat("##value", &property.value.x, 0.01f);
+            };
+
             if (materialOverrides.empty()) {
                 ImGui::TextUnformatted("No material overrides loaded.");
                 if (ImGui::Button("Add Override")) {
+                    const auto snapshot = materialOverrides;
                     hbg::ecs_asset::MaterialOverride custom;
                     custom.name = "Custom";
                     custom.baseMaterial = materialName;
@@ -2067,238 +2425,502 @@ int main(int argc, char** argv) {
                     };
                     materialOverrides.push_back(std::move(custom));
                     materialEditorSelection = 0;
+                    materialHistory.commit(snapshot, 0);
                     materialEditorStatus = "added override";
                 }
             } else {
+                if (materialEditorSelection < 0 ||
+                    static_cast<std::size_t>(materialEditorSelection) >=
+                        materialOverrides.size()) {
+                    materialEditorSelection = 0;
+                }
                 if (ImGui::Button("Add Override")) {
+                    const auto snapshot = materialOverrides;
                     hbg::ecs_asset::MaterialOverride custom;
                     custom.name = makeOverrideName();
                     custom.baseMaterial = materialName;
                     materialOverrides.push_back(std::move(custom));
                     materialEditorSelection =
                         static_cast<int>(materialOverrides.size()) - 1;
+                    materialHistory.commit(snapshot, 0);
                     materialEditorStatus = "added override";
                 }
                 ImGui::SameLine();
                 if (ImGui::Button("Remove Override")) {
+                    const auto snapshot = materialOverrides;
                     materialOverrides.erase(materialOverrides.begin() +
                                             materialEditorSelection);
                     materialEditorSelection =
                         std::max(0, std::min(materialEditorSelection,
                                              static_cast<int>(materialOverrides.size()) - 1));
+                    materialHistory.commit(snapshot, 0);
                     materialEditorStatus = "removed override";
                 }
                 if (materialOverrides.empty()) {
                     ImGui::TextUnformatted("No material overrides loaded.");
-                    ImGui::End();
-                    return;
-                }
-                const char* selectedName = materialOverrides[static_cast<std::size_t>(
-                                                               materialEditorSelection)]
-                                               .name.c_str();
-                if (ImGui::BeginCombo("Override", selectedName)) {
-                    for (std::size_t index = 0; index < materialOverrides.size(); ++index) {
-                        const bool selected = static_cast<int>(index) == materialEditorSelection;
-                        if (ImGui::Selectable(materialOverrides[index].name.c_str(), selected)) {
-                            materialEditorSelection = static_cast<int>(index);
+                } else {
+                    const char* selectedName = materialOverrides[static_cast<std::size_t>(
+                                                                   materialEditorSelection)]
+                                                   .name.c_str();
+                    if (ImGui::BeginCombo("Override", selectedName)) {
+                        for (std::size_t index = 0; index < materialOverrides.size(); ++index) {
+                            const bool selected =
+                                static_cast<int>(index) == materialEditorSelection;
+                            if (ImGui::Selectable(materialOverrides[index].name.c_str(),
+                                                  selected)) {
+                                materialEditorSelection = static_cast<int>(index);
+                            }
                         }
+                        ImGui::EndCombo();
                     }
-                    ImGui::EndCombo();
-                }
-                hbg::ecs_asset::MaterialOverride& materialOverride =
-                    materialOverrides[static_cast<std::size_t>(materialEditorSelection)];
-                ImGui::Text("name: %s", materialOverride.name.c_str());
-                ImGui::Text("baseMaterial: %s", materialOverride.baseMaterial.c_str());
-                ImGui::Separator();
+                    hbg::ecs_asset::MaterialOverride& materialOverride =
+                        materialOverrides[static_cast<std::size_t>(materialEditorSelection)];
+                    ImGui::Text("name: %s", materialOverride.name.c_str());
+                    ImGui::Text("baseMaterial: %s", materialOverride.baseMaterial.c_str());
+                    ImGui::Separator();
 
-                const auto findProperty =
-                    [](hbg::ecs_asset::MaterialOverride& overrideEntry,
-                       const std::string_view name) -> hbg::ecs_asset::MaterialPropertyOverride* {
-                    for (hbg::ecs_asset::MaterialPropertyOverride& property :
-                         overrideEntry.properties) {
-                        if (std::string_view(property.name) == name) {
-                            return &property;
+                    for (const hbg::ecs_render::MaterialPropertyType& type :
+                         ecsProperties->properties()) {
+                        if (!type.overrideable || type.cpuSize == 0 ||
+                            type.cpuSize % sizeof(float) != 0 || type.gpuSize > 16) {
+                            continue;
                         }
+                        const std::uint32_t components =
+                            static_cast<std::uint32_t>(type.cpuSize / sizeof(float));
+                        const std::string propertyName(ecsProperties->name(type));
+                        if (components == 0 || components > 4 || propertyName.empty()) {
+                            continue;
+                        }
+                        ImGui::PushID(propertyName.c_str());
+                        bool enabled = findProperty(materialOverride, propertyName) != nullptr;
+                        if (ImGui::Checkbox(propertyName.c_str(), &enabled)) {
+                            const auto snapshot = materialOverrides;
+                            if (enabled) {
+                                addProperty(materialOverride, propertyName,
+                                            defaultValueFor(propertyName, components),
+                                            static_cast<std::uint8_t>(components));
+                            } else {
+                                removeProperty(materialOverride, propertyName);
+                            }
+                            materialHistory.commit(snapshot,
+                                                   static_cast<std::size_t>(
+                                                       materialEditorSelection));
+                            materialEditorStatus = "property edited; press Apply";
+                        }
+                        hbg::ecs_asset::MaterialPropertyOverride* property =
+                            findProperty(materialOverride, propertyName);
+                        if (property != nullptr) {
+                            const auto snapshot = materialOverrides;
+                            if (drawValueWidget(propertyName, components, *property)) {
+                                property->componentCount =
+                                    static_cast<std::uint8_t>(components);
+                                materialHistory.commit(
+                                    snapshot,
+                                    static_cast<std::size_t>(materialEditorSelection));
+                                materialEditorStatus = "edited; press Apply";
+                            }
+                        }
+                        ImGui::PopID();
                     }
-                    return nullptr;
-                };
-                const auto removeProperty =
-                    [&](hbg::ecs_asset::MaterialOverride& overrideEntry,
-                        const std::string_view name) {
-                    std::erase_if(overrideEntry.properties,
-                                  [name](const hbg::ecs_asset::MaterialPropertyOverride& property) {
-                                      return std::string_view(property.name) == name;
-                                  });
-                };
-                const auto addProperty =
-                    [&](hbg::ecs_asset::MaterialOverride& overrideEntry,
-                        const std::string_view name, const hbg::Vec4 value,
-                        const std::uint8_t components) {
-                    hbg::ecs_asset::MaterialPropertyOverride property;
-                    property.name = std::string(name);
-                    property.value = value;
-                    property.componentCount = components;
-                    overrideEntry.properties.push_back(std::move(property));
-                };
 
-                const auto drawColorProperty =
-                    [&](const char* name, const int components, const hbg::Vec4 fallback) {
-                    ImGui::PushID(name);
-                    bool enabled = findProperty(materialOverride, name) != nullptr;
-                    if (ImGui::Checkbox(name, &enabled)) {
-                        if (enabled) {
-                            addProperty(materialOverride, name, fallback,
+                    ImGui::Separator();
+                    ImGui::InputText("Named property", customPropertyName,
+                                     sizeof(customPropertyName));
+                    ImGui::SameLine();
+                    if (ImGui::Button("Add Named Property")) {
+                        const std::string nameText(customPropertyName);
+                        const hbg::ecs_render::MaterialPropertyType* type =
+                            ecsProperties->findByName(nameText);
+                        if (type == nullptr) {
+                            materialEditorStatus =
+                                "unregistered property '" + nameText + "'";
+                        } else if (!type->overrideable) {
+                            materialEditorStatus =
+                                "property '" + nameText + "' is not editable";
+                        } else if (findProperty(materialOverride, nameText) != nullptr) {
+                            materialEditorStatus =
+                                "property '" + nameText + "' already exists";
+                        } else if (type->cpuSize == 0 ||
+                                   type->cpuSize % sizeof(float) != 0 ||
+                                   type->cpuSize / sizeof(float) > 4 ||
+                                   type->gpuSize > 16) {
+                            materialEditorStatus =
+                                "property '" + nameText + "' has unsupported size";
+                        } else {
+                            const auto snapshot = materialOverrides;
+                            const auto components = static_cast<std::uint32_t>(
+                                type->cpuSize / sizeof(float));
+                            addProperty(materialOverride, nameText,
+                                        defaultValueFor(nameText, components),
                                         static_cast<std::uint8_t>(components));
-                        } else {
-                            removeProperty(materialOverride, name);
+                            materialHistory.commit(
+                                snapshot,
+                                static_cast<std::size_t>(materialEditorSelection));
+                            materialEditorStatus = "added property '" + nameText + "'";
                         }
-                        materialEditorStatus = "property edited; press Apply";
+                        customPropertyName[0] = '\0';
                     }
-                    hbg::ecs_asset::MaterialPropertyOverride* property =
-                        findProperty(materialOverride, name);
-                    if (property != nullptr) {
-                        float* value = &property->value.x;
-                        const bool edited = components == 4
-                                                ? ImGui::ColorEdit4("##value", value)
-                                                : ImGui::ColorEdit3("##value", value);
-                        if (edited) {
-                            property->componentCount =
-                                static_cast<std::uint8_t>(components);
-                            materialEditorStatus = "edited; press Apply";
-                        }
-                    }
-                    ImGui::PopID();
-                };
-                const auto drawScalarProperty =
-                    [&](const char* name, const float fallback, const float minimum,
-                        const float maximum) {
-                    ImGui::PushID(name);
-                    bool enabled = findProperty(materialOverride, name) != nullptr;
-                    if (ImGui::Checkbox(name, &enabled)) {
-                        if (enabled) {
-                            addProperty(materialOverride, name,
-                                        hbg::Vec4(fallback, 0.0f, 0.0f, 0.0f), 1);
-                        } else {
-                            removeProperty(materialOverride, name);
-                        }
-                        materialEditorStatus = "property edited; press Apply";
-                    }
-                    hbg::ecs_asset::MaterialPropertyOverride* property =
-                        findProperty(materialOverride, name);
-                    if (property != nullptr) {
-                        float value = property->value.x;
-                        if (ImGui::SliderFloat("##value", &value, minimum, maximum, "%.3f")) {
-                            property->value.x = value;
-                            property->componentCount = 1;
-                            materialEditorStatus = "edited; press Apply";
-                        }
-                    }
-                    ImGui::PopID();
-                };
-                drawColorProperty("_BaseColor", 4, hbg::Vec4(1.0f, 1.0f, 1.0f, 1.0f));
-                drawColorProperty("_EmissiveColor", 3,
-                                  hbg::Vec4(0.0f, 0.0f, 0.0f, 0.0f));
-                drawScalarProperty("_AlphaCutoff", 0.5f, 0.0f, 1.0f);
-                drawScalarProperty("_Metallic", 0.0f, 0.0f, 1.0f);
-                drawScalarProperty("_Smoothness", 0.5f, 0.0f, 1.0f);
 
-                ImGui::Separator();
-                const entt::entity entity = selectedEntity();
-                ImGui::BeginDisabled(entity == entt::null);
-                if (ImGui::Button("Apply to Selected") && entity != entt::null) {
-                    hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
-                    if (hbg::ecs_asset::applyMaterialOverride(world, entity, materialOverride,
-                                                               &error)) {
+                    ImGui::Separator();
+                    const entt::entity entity = selectedEntity();
+                    const auto validateEntry = [&](std::string& validationError) {
+                        return hbg::ecs_asset::validateMaterialOverrides(
+                            std::span<const hbg::ecs_asset::MaterialOverride>(
+                                &materialOverride, 1),
+                            assets, *ecsProperties, &validationError);
+                    };
+                    ImGui::BeginDisabled(entity == entt::null);
+                    if (ImGui::Button("Apply to Selected") && entity != entt::null) {
+                        std::string validationError;
+                        if (!validateEntry(validationError)) {
+                            materialEditorStatus = "invalid: " + validationError;
+                        } else if (!hbg::ecs_asset::applyMaterialOverride(
+                                       world, entity, materialOverride, *ecsProperties,
+                                       &error)) {
+                            materialEditorStatus = "apply failed: " + error;
+                        } else {
+                            markMaterialEntity(entity);
+                            materialEditorStatus = updateMaterialBatches()
+                                                       ? "applied to selected slot"
+                                                       : materialEditorStatus;
+                        }
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Clear Selected") && entity != entt::null) {
+                        hbg::ecs_asset::clearMaterialOverrideProperties(
+                            world, entity, *ecsProperties);
                         markMaterialEntity(entity);
                         materialEditorStatus = updateMaterialBatches()
-                                                   ? "applied to selected slot"
+                                                   ? "cleared selected slot"
                                                    : materialEditorStatus;
-                    } else {
-                        materialEditorStatus = "apply failed: " + error;
                     }
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("Clear Selected") && entity != entt::null) {
-                    hbg::ecs_asset::clearMaterialOverrideProperties(world, entity);
-                    markMaterialEntity(entity);
-                    materialEditorStatus = updateMaterialBatches()
-                                               ? "cleared selected slot"
-                                               : materialEditorStatus;
-                }
-                ImGui::EndDisabled();
-                if (selectedSlot == UINT32_MAX) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("select an entity");
-                }
-                if (ImGui::Button("Apply to All")) {
-                    bool applied = true;
-                    for (const entt::entity target :
-                         world.registry()
-                             .view<hbg::ecs::LocalToWorld, hbg::ecs::MaterialMeshInfo>()) {
-                        hbg::ecs_asset::clearMaterialOverrideProperties(world, target);
-                        if (!hbg::ecs_asset::applyMaterialOverride(
-                                world, target, materialOverride, &error)) {
-                            materialEditorStatus = "apply failed: " + error;
-                            applied = false;
-                            break;
+                    ImGui::EndDisabled();
+                    if (selectedSlot == UINT32_MAX) {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("select an entity");
+                    }
+                    if (ImGui::Button("Apply to All")) {
+                        std::string validationError;
+                        if (!validateEntry(validationError)) {
+                            materialEditorStatus = "invalid: " + validationError;
+                        } else {
+                            bool applied = true;
+                            for (const entt::entity target :
+                                 world.registry()
+                                     .view<hbg::ecs::LocalToWorld,
+                                           hbg::ecs::MaterialMeshInfo>()) {
+                                if (!hbg::ecs_asset::applyMaterialOverride(
+                                        world, target, materialOverride, *ecsProperties,
+                                        &error)) {
+                                    materialEditorStatus = "apply failed: " + error;
+                                    applied = false;
+                                    break;
+                                }
+                                markMaterialEntity(target);
+                            }
+                            if (applied) {
+                                materialEditorStatus = updateMaterialBatches()
+                                                           ? "applied to all entities"
+                                                           : materialEditorStatus;
+                            }
                         }
-                        markMaterialEntity(target);
                     }
-                    if (applied) {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Clear All")) {
+                        for (const entt::entity target :
+                             world.registry()
+                                 .view<hbg::ecs::LocalToWorld,
+                                       hbg::ecs::MaterialMeshInfo>()) {
+                            hbg::ecs_asset::clearMaterialOverrideProperties(
+                                world, target, *ecsProperties);
+                            markMaterialEntity(target);
+                        }
                         materialEditorStatus = updateMaterialBatches()
-                                                   ? "applied to all entities"
+                                                   ? "cleared all entities"
                                                    : materialEditorStatus;
                     }
                 }
-                ImGui::SameLine();
-                if (ImGui::Button("Clear All")) {
-                    for (const entt::entity target :
-                         world.registry()
-                             .view<hbg::ecs::LocalToWorld, hbg::ecs::MaterialMeshInfo>()) {
-                        hbg::ecs_asset::clearMaterialOverrideProperties(world, target);
-                        markMaterialEntity(target);
-                    }
-                    materialEditorStatus = updateMaterialBatches()
-                                               ? "cleared all entities"
-                                               : materialEditorStatus;
-                }
+            }
 
-                ImGui::Separator();
-                ImGui::InputText("JSON path", materialEditorPathBuffer,
-                                 sizeof(materialEditorPathBuffer));
-                if (ImGui::Button("Save JSON")) {
-                    materialEditorPath = materialEditorPathBuffer;
-                    std::string saveError;
+            ImGui::Separator();
+            ImGui::BeginDisabled(!materialHistory.canUndo());
+            if (ImGui::Button("Undo")) {
+                std::size_t selection = static_cast<std::size_t>(materialEditorSelection);
+                if (materialHistory.undo(materialOverrides, selection)) {
+                    materialEditorSelection = static_cast<int>(selection);
+                    materialEditorStatus = "undo";
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!materialHistory.canRedo());
+            if (ImGui::Button("Redo")) {
+                std::size_t selection = static_cast<std::size_t>(materialEditorSelection);
+                if (materialHistory.redo(materialOverrides, selection)) {
+                    materialEditorSelection = static_cast<int>(selection);
+                    materialEditorStatus = "redo";
+                }
+            }
+            ImGui::EndDisabled();
+            if (materialOverrides.empty()) {
+                materialEditorSelection = 0;
+            } else if (materialEditorSelection < 0 ||
+                       static_cast<std::size_t>(materialEditorSelection) >=
+                           materialOverrides.size()) {
+                materialEditorSelection = 0;
+            }
+
+            ImGui::Separator();
+            ImGui::InputText("JSON path", materialEditorPathBuffer,
+                             sizeof(materialEditorPathBuffer));
+            if (ImGui::Button("Save JSON")) {
+                materialEditorPath = materialEditorPathBuffer;
+                std::string saveError;
+                std::string validationError;
+                if (!hbg::ecs_asset::validateMaterialOverrides(
+                        materialOverrides, assets, *ecsProperties, &validationError)) {
+                    materialEditorStatus = "save blocked: " + validationError;
+                } else {
                     materialEditorStatus =
                         hbg::ecs_asset::saveMaterialOverrides(
                             materialEditorPath, materialOverrides, &saveError)
                             ? "saved " + materialEditorPath
                             : "save failed: " + saveError;
                 }
-                ImGui::SameLine();
-                if (ImGui::Button("Reload JSON")) {
-                    materialEditorPath = materialEditorPathBuffer;
-                    std::vector<hbg::ecs_asset::MaterialOverride> loaded;
-                    std::string loadError;
-                    if (hbg::ecs_asset::loadMaterialOverrides(materialEditorPath, loaded,
-                                                              &loadError) &&
-                        hbg::ecs_asset::validateMaterialOverrides(loaded, assets, &loadError)) {
-                        materialOverrides = std::move(loaded);
-                        materialEditorSelection = 0;
-                        materialEditorStatus = "reloaded " + materialEditorPath;
-                    } else {
-                        materialEditorStatus = "reload failed: " + loadError;
-                    }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Reload JSON")) {
+                materialEditorPath = materialEditorPathBuffer;
+                std::vector<hbg::ecs_asset::MaterialOverride> loaded;
+                std::string loadError;
+                if (hbg::ecs_asset::loadMaterialOverrides(materialEditorPath, loaded,
+                                                          &loadError) &&
+                    hbg::ecs_asset::validateMaterialOverrides(
+                        loaded, assets, *ecsProperties, &loadError)) {
+                    materialOverrides = std::move(loaded);
+                    materialEditorSelection = 0;
+                    materialHistory.clear();
+                    materialEditorStatus = "reloaded " + materialEditorPath;
+                } else {
+                    materialEditorStatus = "reload failed: " + loadError;
                 }
-                if (ImGui::Button("Update Batches")) {
-                    materialEditorStatus = updateMaterialBatches()
-                                               ? "batches updated"
-                                               : materialEditorStatus;
-                }
+            }
+            if (ImGui::Button("Update Batches")) {
+                materialEditorStatus = updateMaterialBatches()
+                                           ? "batches updated"
+                                           : materialEditorStatus;
             }
             ImGui::Separator();
             ImGui::TextWrapped("%s", materialEditorStatus.c_str());
             ImGui::End();
+        });
+    }
+
+    if (debugUi) {
+        debugUi->setInspectorPanel([&]() {
+            const entt::entity entity = selectedEntity();
+            if (entity == entt::null) {
+                ImGui::TextDisabled("Select a renderable entity.");
+                return;
+            }
+            entt::registry& registry = world.registry();
+            ImGui::TextUnformatted("Editable components");
+
+            if (hbg::ecs::LocalToWorld* transform =
+                    registry.try_get<hbg::ecs::LocalToWorld>(entity)) {
+                float position[3] = {transform->value.values[12],
+                                     transform->value.values[13],
+                                     transform->value.values[14]};
+                if (ImGui::DragFloat3("Position", position, 0.05f)) {
+                    std::string actionError;
+                    if (!hbg::ecs::setEntityTranslation(
+                            world, entity,
+                            hbg::Vec3(position[0], position[1], position[2]),
+                            &actionError)) {
+                        inspectorStatus = "transform failed: " + actionError;
+                    } else {
+                        inspectorStatus = updateMaterialBatches()
+                                              ? "transform updated"
+                                              : "transform update failed";
+                    }
+                }
+            }
+
+            if (hbg::ecs::RenderFilterSettings* filter =
+                    registry.try_get<hbg::ecs::RenderFilterSettings>(entity)) {
+                hbg::ecs::RenderFilterSettings edited = *filter;
+                bool filterEdited = false;
+                int layer = edited.layer;
+                if (ImGui::InputInt("Layer", &layer)) {
+                    edited.layer = layer;
+                    filterEdited = true;
+                }
+                const char* motionModes[] = {"Camera", "Object", "ForceNoMotion"};
+                int motion = static_cast<int>(edited.motionMode);
+                if (ImGui::Combo("Motion", &motion, motionModes,
+                                 static_cast<int>(std::size(motionModes)))) {
+                    edited.motionMode =
+                        static_cast<hbg::ecs::MotionVectorGenerationMode>(motion);
+                    filterEdited = true;
+                }
+                const char* shadowModes[] = {"Off", "On", "TwoSided", "ShadowsOnly"};
+                int shadow = static_cast<int>(edited.shadowCastingMode);
+                if (ImGui::Combo("Shadow", &shadow, shadowModes,
+                                 static_cast<int>(std::size(shadowModes)))) {
+                    edited.shadowCastingMode =
+                        static_cast<hbg::ecs::ShadowCastingMode>(shadow);
+                    filterEdited = true;
+                }
+                filterEdited |= ImGui::Checkbox("Receive shadows",
+                                                &edited.receiveShadows);
+                filterEdited |= ImGui::Checkbox("Static shadow caster",
+                                                &edited.staticShadowCaster);
+                if (filterEdited) {
+                    std::string actionError;
+                    if (!hbg::ecs::setEntityFilter(world, entity, edited,
+                                                   &actionError)) {
+                        inspectorStatus = "filter failed: " + actionError;
+                    } else {
+                        inspectorStatus = updateMaterialBatches()
+                                              ? "filter updated"
+                                              : "filter update failed";
+                    }
+                }
+            }
+
+            bool renderingEnabled =
+                !registry.all_of<hbg::ecs::DisableRendering>(entity);
+            if (ImGui::Checkbox("Rendering enabled", &renderingEnabled)) {
+                std::string actionError;
+                if (!hbg::ecs::setEntityRenderingEnabled(world, entity,
+                                                         renderingEnabled,
+                                                         &actionError)) {
+                    inspectorStatus = "rendering failed: " + actionError;
+                } else {
+                    inspectorStatus = updateMaterialBatches()
+                                          ? "rendering toggled"
+                                          : "rendering update failed";
+                }
+            }
+
+            if (ecsProperties != nullptr) {
+                ImGui::Separator();
+                ImGui::TextUnformatted("Material properties");
+                const auto readValue =
+                    [&](const hbg::ecs_render::MaterialPropertyType& type,
+                        hbg::Vec4& value) {
+                    std::array<std::byte, 16> bytes{};
+                    if (!ecsProperties->copyProperty(type, registry, entity,
+                                                     bytes.data(), bytes.size())) {
+                        return false;
+                    }
+                    std::memcpy(&value, bytes.data(),
+                                std::min<std::size_t>(type.cpuSize, sizeof(value)));
+                    return true;
+                };
+                const auto writeValue =
+                    [&](const hbg::ecs_render::MaterialPropertyType& type,
+                        const hbg::Vec4& value) {
+                    std::array<std::byte, 16> bytes{};
+                    std::memcpy(bytes.data(), &value,
+                                std::min<std::size_t>(type.cpuSize, sizeof(value)));
+                    if (!ecsProperties->writeProperty(type, registry, entity,
+                                                      bytes.data(), bytes.size())) {
+                        inspectorStatus = "property write failed";
+                        return false;
+                    }
+                    hbg::ecs_asset::trackMaterialOverrideProperty(world, entity,
+                                                                  type.typeId);
+                    markMaterialEntity(entity);
+                    inspectorStatus = updateMaterialBatches()
+                                          ? "property updated"
+                                          : "property update failed";
+                    return true;
+                };
+                bool anyPresent = false;
+                for (const hbg::ecs_render::MaterialPropertyType& type :
+                     ecsProperties->properties()) {
+                    if (!type.overrideable || type.cpuSize == 0 ||
+                        type.cpuSize % sizeof(float) != 0 || type.gpuSize > 16) {
+                        continue;
+                    }
+                    const std::uint32_t components =
+                        static_cast<std::uint32_t>(type.cpuSize / sizeof(float));
+                    const std::string propertyName(ecsProperties->name(type));
+                    if (components == 0 || components > 4 || propertyName.empty() ||
+                        !ecsProperties->hasComponent(type, registry, entity)) {
+                        continue;
+                    }
+                    anyPresent = true;
+                    hbg::Vec4 value{};
+                    if (!readValue(type, value)) {
+                        continue;
+                    }
+                    ImGui::PushID(propertyName.c_str());
+                    bool edited = false;
+                    if (components == 4) {
+                        edited = ImGui::DragFloat4(propertyName.c_str(), &value.x, 0.01f);
+                    } else if (components == 3) {
+                        edited = ImGui::DragFloat3(propertyName.c_str(), &value.x, 0.01f);
+                    } else if (components == 2) {
+                        edited = ImGui::DragFloat2(propertyName.c_str(), &value.x, 0.01f);
+                    } else {
+                        edited = ImGui::DragFloat(propertyName.c_str(), &value.x, 0.01f);
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("X")) {
+                        ecsProperties->removeProperty(type, registry, entity);
+                        markMaterialEntity(entity);
+                        inspectorStatus = updateMaterialBatches()
+                                              ? "property removed"
+                                              : "property removal failed";
+                    } else if (edited) {
+                        writeValue(type, value);
+                    }
+                    ImGui::PopID();
+                }
+                if (!anyPresent) {
+                    ImGui::TextDisabled("none");
+                }
+                if (ImGui::BeginCombo("Add property", "select...")) {
+                    for (const hbg::ecs_render::MaterialPropertyType& type :
+                         ecsProperties->properties()) {
+                        if (!type.overrideable || type.cpuSize == 0 ||
+                            type.cpuSize % sizeof(float) != 0 || type.gpuSize > 16) {
+                            continue;
+                        }
+                        const std::uint32_t components = static_cast<std::uint32_t>(
+                            type.cpuSize / sizeof(float));
+                        const std::string propertyName(ecsProperties->name(type));
+                        if (components == 0 || components > 4 || propertyName.empty() ||
+                            ecsProperties->hasComponent(type, registry, entity)) {
+                            continue;
+                        }
+                        if (ImGui::Selectable(propertyName.c_str())) {
+                            hbg::Vec4 value{};
+                            if (propertyName == "_BaseColor") {
+                                value = hbg::Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+                            }
+                            writeValue(type, value);
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::Button("Clear override properties")) {
+                    hbg::ecs_asset::clearMaterialOverrideProperties(
+                        world, entity, *ecsProperties);
+                    markMaterialEntity(entity);
+                    inspectorStatus = updateMaterialBatches()
+                                          ? "cleared override properties"
+                                          : "clear failed";
+                }
+            } else {
+                ImGui::TextDisabled("material property registry disabled");
+            }
+            ImGui::Separator();
+            ImGui::TextWrapped("%s", inspectorStatus.c_str());
+            debugUi->setEntityInspectorText(
+                describeEntity(world, renderWorld, selectedSlot));
         });
     }
 
@@ -2313,6 +2935,7 @@ int main(int argc, char** argv) {
                 diagnostics.ecsOcclusionReadbackPending, diagnostics.ecsOcclusionWidth,
                 diagnostics.ecsOcclusionHeight, diagnostics.ecsOcclusionTested,
                 diagnostics.ecsOcclusionOccluded);
+            debugUi->setProbeDebugInfo(diagnostics.probes);
             debugUi->setEcsStatsText(statsText);
             debugUi->setPickStatus(renderer.pickRequested(), renderer.pickReadbackPending(),
                                    renderer.pickResult().ready, renderer.pickResult().slot);
@@ -2410,6 +3033,16 @@ int main(int argc, char** argv) {
                     exitCode = 1;
                     break;
                 }
+            } else if (probeUsage == hbg::ecs_lighting::ProbeUsage::ProxyVolume) {
+                std::string probeUpdateError;
+                hbg::ecs_lighting::updateProxyVolumeProbeEntities(
+                    world.registry(), probeVolumes, &probeUpdateError);
+                if (!probeUpdateError.empty()) {
+                    std::fprintf(stderr, "probe volume update failed: %s\n",
+                                 probeUpdateError.c_str());
+                    exitCode = 1;
+                    break;
+                }
             }
 
             ++dynamicUpdates;
@@ -2460,17 +3093,33 @@ int main(int argc, char** argv) {
                 break;
             }
             std::string streamError;
-            if (!streamer->release("alpha", &streamError)) {
-                std::fprintf(stderr, "stream chunk alpha release failed: %s\n",
-                             streamError.c_str());
-                exitCode = 1;
-                break;
-            }
-            if (!streamer->load(makeStreamChunk("beta"), &streamError)) {
-                std::fprintf(stderr, "stream chunk beta load failed: %s\n",
-                             streamError.c_str());
-                exitCode = 1;
-                break;
+            if (streamLightmap) {
+                if (!streamer->load(makeStreamChunk("beta"), &streamError) ||
+                    !streamer->release("alpha", &streamError)) {
+                    std::fprintf(stderr, "stream lightmap switch failed: %s\n",
+                                 streamError.c_str());
+                    exitCode = 1;
+                    break;
+                }
+                if (!bridge.syncLightmaps(*streamer, &streamError)) {
+                    std::fprintf(stderr, "stream lightmap bridge sync failed: %s\n",
+                                 streamError.c_str());
+                    exitCode = 1;
+                    break;
+                }
+            } else {
+                if (!streamer->release("alpha", &streamError)) {
+                    std::fprintf(stderr, "stream chunk alpha release failed: %s\n",
+                                 streamError.c_str());
+                    exitCode = 1;
+                    break;
+                }
+                if (!streamer->load(makeStreamChunk("beta"), &streamError)) {
+                    std::fprintf(stderr, "stream chunk beta load failed: %s\n",
+                                 streamError.c_str());
+                    exitCode = 1;
+                    break;
+                }
             }
             const auto streamExtractBegin = std::chrono::steady_clock::now();
             extractDirty(world.registry(), renderWorld, *ecsDirty);
@@ -2484,12 +3133,47 @@ int main(int argc, char** argv) {
             builderUpdateMs = milliseconds(streamBuilderBegin, std::chrono::steady_clock::now());
             ecsSource->rebuild();
             ecsDirty->endFrame();
+            if (streamPack && !bridge.sync(assets, renderWorld, &error)) {
+                std::fprintf(stderr, "stream pack bridge sync failed: %s\n", error.c_str());
+                exitCode = 1;
+                break;
+            }
             lastSlotsWritten = ecsBuilder->slotsWritten();
             lastBytesWritten = ecsBuilder->bytesWritten();
             std::printf("stream_switch chunks=2 instances=%u live_slots=%zu "
                         "batch_live=%llu\n",
                         streamTest, renderWorld.liveCount(),
                         static_cast<unsigned long long>(ecsBatches->stats().liveInstances));
+            const hbg::ecs_asset::SceneStreamerStats streamStats = streamer->stats();
+            const hbg::ecs_asset::AssetRegistryStats assetStats = assets.stats();
+            std::printf("stream_assets leases=%zu mesh_refs=%llu material_refs=%llu\n",
+                        streamStats.assetLeases,
+                        static_cast<unsigned long long>(assetStats.meshReferences),
+                        static_cast<unsigned long long>(assetStats.materialReferences));
+            if (streamLightmap) {
+                std::size_t wrongIndices = 0;
+                for (const entt::entity entity : world.registry().view<
+                         hbg::ecs::BuiltinMaterialPropertyUnity_LightmapIndex>()) {
+                    const auto& index =
+                        world.registry()
+                            .get<hbg::ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
+                    if (index.value.x != 0.0f) {
+                        ++wrongIndices;
+                    }
+                }
+                std::printf("stream_lightmap chunks=%zu color_layers=%zu revision=%llu "
+                            "bridge_layers=%zu\n",
+                            streamStats.lightmapChunks, streamStats.lightmapLayers,
+                            static_cast<unsigned long long>(streamer->lightmapRevision()),
+                            bridge.scene().lightmaps.colors.size());
+                if (streamStats.lightmapChunks != 1 || streamStats.lightmapLayers != 1 ||
+                    streamer->lightmaps().colors.size() != 1 ||
+                    bridge.scene().lightmaps.colors.size() != 1 || wrongIndices != 0) {
+                    std::fprintf(stderr, "stream lightmap remap mismatch\n");
+                    exitCode = 1;
+                    break;
+                }
+            }
             if (renderWorld.liveCount() != streamTest ||
                 ecsBatches->stats().liveInstances != streamTest) {
                 std::fprintf(stderr, "stream switch live count mismatch\n");
@@ -2661,6 +3345,14 @@ int main(int argc, char** argv) {
                 }
                 std::printf("\n");
             }
+            if (pickInstancing) {
+                const hbg::render::ForwardRenderer::FrameDiagnostics diagnostics =
+                    renderer.frameDiagnostics();
+                std::printf("pick_draws: instanced=%u instances=%u fallback=%u\n",
+                            diagnostics.ecsPickInstancedDraws,
+                            diagnostics.ecsPickInstancedInstances,
+                            diagnostics.ecsPickFallbackDraws);
+            }
             applySelection(pickResult.slot);
             renderer.clearPickResult();
         }
@@ -2819,8 +3511,45 @@ int main(int argc, char** argv) {
                 ecsDirty->endFrame();
             }
         }
+        const hbg::ecs_asset::SceneStreamerStats streamStats = streamer->stats();
+        const hbg::ecs_asset::AssetRegistryStats assetStats = assets.stats();
         std::printf("stream_cleanup entities=%zu live_slots=%zu\n", world.size(),
                     renderWorld.liveCount());
+        std::printf("stream_cleanup_assets leases=%zu mesh_refs=%llu material_refs=%llu\n",
+                    streamStats.assetLeases,
+                    static_cast<unsigned long long>(assetStats.meshReferences),
+                    static_cast<unsigned long long>(assetStats.materialReferences));
+        if (streamLightmap) {
+            if (!bridge.syncLightmaps(*streamer, &error)) {
+                std::fprintf(stderr, "stream lightmap cleanup bridge sync failed: %s\n",
+                             error.c_str());
+                exitCode = 1;
+            }
+            std::printf("stream_cleanup_lightmaps color_layers=%zu\n",
+                        streamer->lightmaps().colors.size());
+            if (!streamer->lightmaps().colors.empty() ||
+                !bridge.scene().lightmaps.colors.empty()) {
+                std::fprintf(stderr, "stream cleanup left live lightmaps\n");
+                exitCode = 1;
+            }
+        }
+        if (streamPack) {
+            if (!bridge.sync(assets, renderWorld, &error)) {
+                std::fprintf(stderr, "stream pack cleanup bridge sync failed: %s\n",
+                             error.c_str());
+                exitCode = 1;
+            } else if (!renderer.materialSystem().sync(device.resources(), scene)) {
+                std::fprintf(stderr, "stream pack cleanup material sync failed\n");
+                exitCode = 1;
+            } else {
+                const hbg::render::MaterialSystemStats materialStats =
+                    renderer.materialSystem().stats();
+                std::printf("stream_cleanup_gpu mesh_uploads=%zu mesh_releases=%zu "
+                            "material_releases=%zu texture_releases=%zu\n",
+                            materialStats.meshUploads, materialStats.meshReleases,
+                            materialStats.materialReleases, materialStats.textureReleases);
+            }
+        }
         if (world.size() != 0 || renderWorld.liveCount() != 0) {
             std::fprintf(stderr, "stream cleanup left live entities or slots\n");
             exitCode = 1;

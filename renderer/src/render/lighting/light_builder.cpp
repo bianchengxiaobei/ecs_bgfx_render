@@ -1,4 +1,5 @@
 ﻿#include "render/lighting/light_builder.h"
+#include "render/culling/frustum.h"
 #include "render/shadows/contact_shadow.h"
 
 #include <algorithm>
@@ -57,7 +58,8 @@ uint32_t lightFeatures(const Light& light) {
 
 void LightBuilder::build(const RenderScene& scene, const Vec3& cameraPosition, const Vec3& cameraForward,
                          float cameraFar, bool contactShadowsEnabled, bool directionalOnly,
-                         const ShadowSettings* shadowSettings, uint32_t lightCapacity, bool supportLightLayers) {
+                         const ShadowSettings* shadowSettings, uint32_t lightCapacity, bool supportLightLayers,
+                         const std::array<Vec4, 6>* cullingPlanes) {
     *m_data = {};
     m_shadowCaster = nullptr;
     m_selectedLights.clear();
@@ -81,6 +83,14 @@ void LightBuilder::build(const RenderScene& scene, const Vec3& cameraPosition, c
         }
         if (cameraFar > 0.0f && length(toLight) > cameraFar + range) {
             continue;
+        }
+        if (cullingPlanes != nullptr) {
+            Bounds bounds;
+            bounds.min = position - Vec3(range, range, range);
+            bounds.max = position + Vec3(range, range, range);
+            if (!intersectsFrustum(*cullingPlanes, bounds)) {
+                continue;
+            }
         }
         localLights.push_back(&light);
     }
@@ -254,6 +264,40 @@ void LightBuilder::setCookieAtlas(uint32_t lightIndex, uint32_t tileIndex, Vec4 
     }
     m_data->texels[lightIndex * kGpuLightTexels + 7].z = static_cast<float>(tileIndex + 1u);
     m_data->texels[lightIndex * kGpuLightTexels + 11] = scaleOffset;
+}
+
+void LightBuilder::copyShadowAndCookieBindingsFrom(const LightBuilder& source, bool copyShadows) {
+    uint32_t shadowedCount = 0;
+    for (uint32_t destination = 0; destination < m_selectedLights.size(); ++destination) {
+        m_data->texels[destination * kGpuLightTexels + 3].x = -1.0f;
+    }
+    for (uint32_t destination = 0; destination < m_selectedLights.size(); ++destination) {
+        const Light* light = m_selectedLights[destination];
+        uint32_t sourceIndex = 0;
+        while (sourceIndex < source.m_selectedLights.size() &&
+               source.m_selectedLights[sourceIndex] != light) {
+            ++sourceIndex;
+        }
+        if (sourceIndex >= source.m_selectedLights.size()) {
+            continue;
+        }
+
+        const uint32_t destinationBase = destination * kGpuLightTexels;
+        const uint32_t sourceBase = sourceIndex * kGpuLightTexels;
+
+        const float shadowIndex = source.m_data->texels[sourceBase + 3].x;
+        m_data->texels[destinationBase + 3].x = copyShadows ? shadowIndex : -1.0f;
+        if (copyShadows && shadowIndex >= 0.0f) {
+            ++shadowedCount;
+        }
+
+        const float cookieTile = source.m_data->texels[sourceBase + 7].z;
+        if (cookieTile > 0.0f) {
+            m_data->texels[destinationBase + 7].z = cookieTile;
+            m_data->texels[destinationBase + 11] = source.m_data->texels[sourceBase + 11];
+        }
+    }
+    m_data->shadowedCount = shadowedCount;
 }
 
 } // namespace hbg::render

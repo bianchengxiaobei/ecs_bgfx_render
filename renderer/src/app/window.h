@@ -44,6 +44,7 @@ class Window {
     void sampleInput(WindowInput& input);
 
     void* nativeHandle() const;
+    GLFWwindow* glfwWindow() const;
 
     int width() const { return m_width; }
     int height() const { return m_height; }

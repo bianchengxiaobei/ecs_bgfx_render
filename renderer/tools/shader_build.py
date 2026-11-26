@@ -743,6 +743,13 @@ def main() -> int:
                        contact_shadows_buffer_compute, "compute", backend, ["HBG_LIGHT_LIST_BUFFER=1"],
                        args.force, newest_input)
 
+        probe_downsample_fragment = backend_root / "probe_downsample.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/probe_downsample.fs.sc",
+                       probe_downsample_fragment, "fragment", backend, [], args.force, newest_input)
+        probe_convolve_compute = backend_root / "probe_convolve.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/probe_convolve.cs.sc",
+                       probe_convolve_compute, "compute", backend, [], args.force, newest_input)
+
         light_screen_aabb_compute = backend_root / "light_screen_aabb.cs.bin"
         light_big_tile_compute = backend_root / "light_big_tile.cs.bin"
         light_fptl_compute = backend_root / "light_fptl.cs.bin"
@@ -976,11 +983,35 @@ def main() -> int:
 
         picking_vertex = backend_root / "picking.vs.bin"
         picking_fragment = backend_root / "picking.fs.bin"
+        picking_alpha_vertex = backend_root / "picking_alpha.vs.bin"
+        picking_alpha_fragment = backend_root / "picking_alpha.fs.bin"
+        picking_instanced_vertex = backend_root / "picking_instanced.vs.bin"
+        picking_instanced_fragment = backend_root / "picking_instanced.fs.bin"
+        picking_alpha_instanced_vertex = backend_root / "picking_alpha_instanced.vs.bin"
+        picking_alpha_instanced_fragment = backend_root / "picking_alpha_instanced.fs.bin"
         selection_outline_fragment = backend_root / "selection_outline.fs.bin"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/picking.vs.sc",
                        picking_vertex, "vertex", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/picking.fs.sc",
                        picking_fragment, "fragment", backend, [], args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/picking_alpha.vs.sc",
+                       picking_alpha_vertex, "vertex", backend, [], args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/picking_alpha.fs.sc",
+                       picking_alpha_fragment, "fragment", backend, [], args.force, newest_input)
+        picking_instanced_varying_def = root / "shaders/include/varying_picking_instanced.def.sc"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/picking_instanced.vs.sc",
+                       picking_instanced_vertex, "vertex", backend, [], args.force,
+                       newest_input, picking_instanced_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/picking_instanced.fs.sc",
+                       picking_instanced_fragment, "fragment", backend, [], args.force,
+                       newest_input, picking_instanced_varying_def)
+        picking_alpha_instanced_varying_def = root / "shaders/include/varying_picking_alpha_instanced.def.sc"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/picking_alpha_instanced.vs.sc",
+                       picking_alpha_instanced_vertex, "vertex", backend, [], args.force,
+                       newest_input, picking_alpha_instanced_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/picking_alpha_instanced.fs.sc",
+                       picking_alpha_instanced_fragment, "fragment", backend, [], args.force,
+                       newest_input, picking_alpha_instanced_varying_def)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/selection_outline.fs.sc",
                        selection_outline_fragment, "fragment", backend, [], args.force, newest_input)
 
@@ -1479,9 +1510,28 @@ def main() -> int:
                 "vertex": picking_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": picking_fragment.relative_to(root / "shaders").as_posix(),
             },
+            "pickingAlphaClip": {
+                "vertex": picking_alpha_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": picking_alpha_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "pickingInstanced": {
+                "vertex": picking_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": picking_instanced_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "pickingAlphaClipInstanced": {
+                "vertex": picking_alpha_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": picking_alpha_instanced_fragment.relative_to(root / "shaders").as_posix(),
+            },
             "selectionOutline": {
                 "vertex": picking_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": selection_outline_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "probeDownsample": {
+                "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": probe_downsample_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "probeConvolve": {
+                "compute": probe_convolve_compute.relative_to(root / "shaders").as_posix(),
             },
             "ui": {
                 "vertex": ui_vertex.relative_to(root / "shaders").as_posix(),

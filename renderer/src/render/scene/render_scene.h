@@ -35,8 +35,11 @@ struct Camera {
 struct RenderScene {
     std::string sourcePath;
     std::vector<asset::Mesh> meshes;
+    std::vector<std::uint64_t> meshIds;
     std::vector<asset::Material> materials;
+    std::vector<std::uint64_t> materialIds;
     std::vector<asset::ImageAsset> images;
+    std::vector<std::uint64_t> imageIds;
     std::vector<RenderObject> objects;
     std::vector<Light> lights;
     std::vector<LocalFogVolume> localFogVolumes;
@@ -45,6 +48,8 @@ struct RenderScene {
     std::vector<Camera> cameras;
     asset::LightmapSet lightmaps;
     Bounds bounds;
+    std::uint64_t assetRevision = 0;
+    std::uint64_t lightmapRevision = 0;
 
     void recomputeBounds();
 };

@@ -1,6 +1,7 @@
-﻿add_library(ecs_core STATIC
+add_library(ecs_core STATIC
     ecs/world.cpp
     ecs/systems/bounds.cpp
+    ecs/systems/editor_actions.cpp
     ecs/systems/frozen.cpp
     ecs/systems/lod.cpp
     ecs/systems/motion.cpp
@@ -101,6 +102,7 @@ add_library(ecs_assets STATIC
     ecs_asset/ecs_render_scene.cpp
     ecs_asset/instance_blob.cpp
     ecs_asset/material_override.cpp
+    ecs_asset/priority_task_pool.cpp
     ecs_asset/scene_importer.cpp
     ecs_asset/scene_streaming.cpp
     ecs_asset/sidecar.cpp

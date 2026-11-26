@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <cstdint>
 #include <exception>
 #include <fstream>
 #include <sstream>
@@ -111,6 +112,72 @@ bool readBool(const nlohmann::json& object, const char* key, bool& value, std::s
     }
     value = iterator->get<bool>();
     return true;
+}
+
+bool parseProbeMode(const std::string& text, render::ReflectionProbeMode& mode) {
+    const std::string value = lower(text);
+    if (value == "baked") {
+        mode = render::ReflectionProbeMode::Baked;
+        return true;
+    }
+    if (value == "custom") {
+        mode = render::ReflectionProbeMode::Custom;
+        return true;
+    }
+    if (value == "realtime") {
+        mode = render::ReflectionProbeMode::Realtime;
+        return true;
+    }
+    return false;
+}
+
+bool parseProbeRealtimeMode(const std::string& text, render::ReflectionProbeRealtimeMode& mode) {
+    std::string value = lower(text);
+    value.erase(std::remove(value.begin(), value.end(), '-'), value.end());
+    value.erase(std::remove(value.begin(), value.end(), '_'), value.end());
+    if (value == "everyframe") {
+        mode = render::ReflectionProbeRealtimeMode::EveryFrame;
+        return true;
+    }
+    if (value == "onenable") {
+        mode = render::ReflectionProbeRealtimeMode::OnEnable;
+        return true;
+    }
+    if (value == "ondemand") {
+        mode = render::ReflectionProbeRealtimeMode::OnDemand;
+        return true;
+    }
+    return false;
+}
+
+bool parseProbeCubeResolution(const nlohmann::json& object, std::uint16_t& resolution, std::string* error) {
+    const auto iterator = object.find("cubeResolution");
+    if (iterator == object.end()) {
+        return true;
+    }
+    if (!iterator->is_number_integer()) {
+        if (error != nullptr) {
+            *error = "cubeResolution must be an integer";
+        }
+        return false;
+    }
+    const int value = iterator->get<int>();
+    switch (value) {
+    case 0:
+    case 128:
+    case 256:
+    case 512:
+    case 1024:
+    case 2048:
+    case 4096:
+        resolution = static_cast<std::uint16_t>(value);
+        return true;
+    default:
+        if (error != nullptr) {
+            *error = "cubeResolution must be 0, 128, 256, 512, 1024, 2048, or 4096";
+        }
+        return false;
+    }
 }
 
 bool readNumber(const nlohmann::json& object, const char* key, float& value, std::string* error) {
@@ -312,10 +379,40 @@ bool applyProbe(render::RenderScene& scene, const nlohmann::json& object, const 
     if (!loadSidecarTexture(scene, baseDirectory, object, "texture", probe.image, "probe", error)) {
         return false;
     }
-    if (probe.image < 0) {
-        if (error != nullptr) {
-            *error = "probes[" + std::to_string(index) + "] requires a texture";
+    const auto mode = object.find("mode");
+    if (mode != object.end()) {
+        if (!mode->is_string() || !parseProbeMode(mode->get<std::string>(), probe.mode)) {
+            if (error != nullptr) {
+                *error = "probes[" + std::to_string(index) +
+                         "] mode must be baked, custom, or realtime";
+            }
+            return false;
         }
+    }
+    const auto realtimeMode = object.find("realtimeMode");
+    if (realtimeMode != object.end()) {
+        if (!realtimeMode->is_string() ||
+            !parseProbeRealtimeMode(realtimeMode->get<std::string>(), probe.realtimeMode)) {
+            if (error != nullptr) {
+                *error = "probes[" + std::to_string(index) +
+                         "] realtimeMode must be EveryFrame, OnEnable, or OnDemand";
+            }
+            return false;
+        }
+    }
+    if (!parseProbeCubeResolution(object, probe.cubeResolution, error)) {
+        if (error != nullptr && !error->empty()) {
+            *error = "probes[" + std::to_string(index) + "] " + *error;
+        }
+        return false;
+    }
+    if (probe.image < 0 && probe.mode != render::ReflectionProbeMode::Realtime) {
+        if (error != nullptr) {
+            *error = "probes[" + std::to_string(index) + "] requires a texture unless mode is realtime";
+        }
+        return false;
+    }
+    if (!readBool(object, "timeSlicing", probe.timeSlicing, error)) {
         return false;
     }
     if (!readVec3(object, "position", probe.position, error) ||
@@ -331,6 +428,15 @@ bool applyProbe(render::RenderScene& scene, const nlohmann::json& object, const 
 
     probe.blendDistance = std::max(readFloat(object, "blendDistance", probe.blendDistance), 0.0f);
     probe.intensity = std::max(readFloat(object, "intensity", probe.intensity), 0.0f);
+    probe.multiplier = std::max(readFloat(object, "multiplier", probe.multiplier), 0.0f);
+    probe.weight = std::clamp(readFloat(object, "weight", probe.weight), 0.0f, 1.0f);
+    probe.fadeDistance = std::max(readFloat(object, "fadeDistance", probe.fadeDistance), 0.0f);
+    probe.importance = static_cast<std::int32_t>(
+        std::clamp(readFloat(object, "importance", static_cast<float>(probe.importance)), 0.0f,
+                   32767.0f));
+    if (!readBool(object, "roughReflections", probe.roughReflections, error)) {
+        return false;
+    }
     probe.boxExtents = Vec3(std::max(std::abs(probe.boxExtents.x), 1.0e-3f),
                             std::max(std::abs(probe.boxExtents.y), 1.0e-3f),
                             std::max(std::abs(probe.boxExtents.z), 1.0e-3f));

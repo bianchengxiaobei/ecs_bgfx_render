@@ -4,6 +4,7 @@
 #include "render/scene/render_scene.h"
 #include "render/shadows/shadow_settings.h"
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -14,7 +15,8 @@ class LightBuilder {
     void build(const RenderScene& scene, const Vec3& cameraPosition, const Vec3& cameraForward, float cameraFar,
                bool contactShadowsEnabled = false, bool directionalOnly = false,
                const ShadowSettings* shadowSettings = nullptr,
-               uint32_t lightCapacity = kLightListDefaultCapacity, bool supportLightLayers = false);
+               uint32_t lightCapacity = kLightListDefaultCapacity, bool supportLightLayers = false,
+               const std::array<Vec4, 6>* cullingPlanes = nullptr);
     const GpuLightData& data() const { return *m_data; }
     const Light* shadowCaster() const { return m_shadowCaster; }
     const std::vector<const Light*>& selectedLights() const { return m_selectedLights; }
@@ -22,6 +24,7 @@ class LightBuilder {
     void setShadowDimmer(uint32_t lightIndex, float dimmer);
     void setCookieAtlas(uint32_t lightIndex, uint32_t tileIndex, Vec4 scaleOffset);
     void setShadowedCount(uint32_t count) { m_data->shadowedCount = count; }
+    void copyShadowAndCookieBindingsFrom(const LightBuilder& source, bool copyShadows);
 
   private:
     std::unique_ptr<GpuLightData> m_data = std::make_unique<GpuLightData>();

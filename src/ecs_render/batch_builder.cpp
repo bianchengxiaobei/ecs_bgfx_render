@@ -282,6 +282,31 @@ std::optional<std::uint32_t> EcsBatchBuilder::instancePropertyTexel(
     return layout.textureTexelIndex(nameId);
 }
 
+bool EcsBatchBuilder::readPickInstanceProperties(
+    const RenderWorld& renderWorld, const std::uint32_t slot, Vec4& baseColor,
+    float& alphaCutoff, std::uint32_t& mask) const {
+    baseColor = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    alphaCutoff = 0.5f;
+    mask = 0;
+    if (m_materialProperties == nullptr || m_ecsRegistry == nullptr ||
+        m_archetypes == nullptr || slot >= m_slotArchetypes.size()) {
+        return false;
+    }
+    const std::uint32_t archetypeId = m_slotArchetypes[slot];
+    if (archetypeId >= m_archetypes->count()) {
+        return false;
+    }
+    InstancePropertyValues values;
+    if (!readInstancePropertyValues(renderWorld, slot, m_archetypes->at(archetypeId), values,
+                                    nullptr)) {
+        return false;
+    }
+    baseColor = values.baseColor;
+    alphaCutoff = values.alphaCutoff;
+    mask = values.mask;
+    return true;
+}
+
 bool EcsBatchBuilder::ensureInstancePropertyTexture(
     const BatchId batchId, const GraphicsArchetype& archetype, const std::uint32_t capacity,
     std::string* error) {
@@ -654,7 +679,7 @@ void EcsBatchBuilder::endFrame() {
 bool EcsBatchBuilder::readInstancePropertyValues(
     const RenderWorld& renderWorld, const std::uint32_t slot,
     const GraphicsArchetype& archetype, InstancePropertyValues& values,
-    std::string* error) {
+    std::string* error) const {
     if (m_materialProperties == nullptr || m_ecsRegistry == nullptr) {
         return true;
     }

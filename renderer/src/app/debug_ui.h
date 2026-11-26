@@ -4,6 +4,7 @@
 #include "core/profiler.h"
 #include "gfx/resource_manager.h"
 #include "render/debug/debug_display.h"
+#include "render/sky/probe_manager.h"
 #include "shader/shader_library.h"
 
 #include <cstdint>
@@ -91,7 +92,9 @@ class DebugUI {
         m_pickSlot = slot;
     }
     void setEntityInspectorText(std::string text) { m_entityInspectorText = std::move(text); }
+    void setProbeDebugInfo(render::ProbeDebugInfo info) { m_probeDebug = std::move(info); }
     void setEditorPanel(std::function<void()> panel) { m_editorPanel = std::move(panel); }
+    void setInspectorPanel(std::function<void()> panel) { m_inspectorPanel = std::move(panel); }
     bool wantsMouseCapture() const { return m_wantsMouseCapture; }
 
     void beginFrame(const WindowInput& input, uint16_t width, uint16_t height, double deltaSeconds);
@@ -110,6 +113,7 @@ class DebugUI {
     std::vector<gfx::TextureHandle> m_textures;
 
     render::DebugDisplaySettings m_settings;
+    render::ProbeDebugInfo m_probeDebug;
     Profiler m_profiler;
     bool m_valid = false;
     bool m_visible = true;
@@ -157,6 +161,7 @@ class DebugUI {
     std::string m_ecsStatsText;
     std::string m_entityInspectorText;
     std::function<void()> m_editorPanel;
+    std::function<void()> m_inspectorPanel;
 };
 
 } // namespace hbg

@@ -793,6 +793,14 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             result.options.reflectionProbes = false;
             continue;
         }
+        if (arg == "--probe-gpu-atlas") {
+            result.options.probeGpuAtlas = true;
+            continue;
+        }
+        if (arg == "--no-probe-gpu-atlas") {
+            result.options.probeGpuAtlas = false;
+            continue;
+        }
         if (arg == "--volumetric-fog" || arg == "--fog") {
             result.options.volumetricFogOverrides.enabled = true;
             continue;
@@ -2061,6 +2069,7 @@ const char* usage() {
            "  --ssgi / --no-ssgi                                Enable/disable deferred SSGI\n"
            "  --decals / --no-decals                            Enable/disable deferred DBuffer decals\n"
            "  --reflection-probes / --no-reflection-probes      Enable/disable static reflection probes\n"
+           "  --probe-gpu-atlas / --no-probe-gpu-atlas          Enable/disable GPU octahedral atlas convolve\n"
            "  --volumetric-fog / --no-volumetric-fog            Enable/disable screen-space volumetric fog\n"
            "  --fog-profile=<path>                              Load VolumetricFogSettings JSON\n"
            "  --fog-mean-free-path=<meters>                     Fog attenuation distance (default 400)\n"

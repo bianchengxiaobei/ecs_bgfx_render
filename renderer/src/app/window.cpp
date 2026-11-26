@@ -132,6 +132,10 @@ void* Window::nativeHandle() const {
 #endif
 }
 
+GLFWwindow* Window::glfwWindow() const {
+    return m_window;
+}
+
 void Window::framebufferSizeCallback(GLFWwindow* window, int width, int height) {
     auto* self = static_cast<Window*>(glfwGetWindowUserPointer(window));
     if (self == nullptr) {
