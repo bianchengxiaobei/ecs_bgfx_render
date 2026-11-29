@@ -30,6 +30,7 @@ struct Camera {
     float farClip = 1000.0f;
     float xmag = 1.0f;
     float ymag = 1.0f;
+    Vec4 clearColor{0.0627f, 0.0627f, 0.0941f, 1.0f};
 };
 
 struct RenderScene {

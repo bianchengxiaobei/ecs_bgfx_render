@@ -81,7 +81,8 @@ bool DebugUI::init(gfx::ResourceManager& resources, shader::ShaderLibrary& shade
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad |
+                      ImGuiConfigFlags_DockingEnable;
     io.DisplaySize = ImVec2(1280.0f, 720.0f);
     io.DeltaTime = 1.0f / 60.0f;
 
@@ -161,6 +162,10 @@ void DebugUI::beginFrame(const WindowInput& input, uint16_t width, uint16_t heig
     io.AddKeyEvent(ImGuiKey_F12, input.keyF12);
 
     ImGui::NewFrame();
+    if (m_dockingEnabled) {
+        ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(),
+                                     ImGuiDockNodeFlags_PassthruCentralNode);
+    }
     m_wantsMouseCapture = io.WantCaptureMouse;
     m_profiler.update(deltaSeconds);
 

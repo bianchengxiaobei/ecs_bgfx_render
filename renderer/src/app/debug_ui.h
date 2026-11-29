@@ -94,6 +94,8 @@ class DebugUI {
     void setEntityInspectorText(std::string text) { m_entityInspectorText = std::move(text); }
     void setProbeDebugInfo(render::ProbeDebugInfo info) { m_probeDebug = std::move(info); }
     void setEditorPanel(std::function<void()> panel) { m_editorPanel = std::move(panel); }
+    void setDockingEnabled(bool enabled) { m_dockingEnabled = enabled; }
+    void setVisible(bool visible) { m_visible = visible; }
     void setInspectorPanel(std::function<void()> panel) { m_inspectorPanel = std::move(panel); }
     bool wantsMouseCapture() const { return m_wantsMouseCapture; }
 
@@ -117,6 +119,8 @@ class DebugUI {
     Profiler m_profiler;
     bool m_valid = false;
     bool m_visible = true;
+    bool m_dockingEnabled = false;
+
     bool m_renderDocLoaded = false;
     bool m_screenshotRequested = false;
     bool m_gpuLightListRequested = false;

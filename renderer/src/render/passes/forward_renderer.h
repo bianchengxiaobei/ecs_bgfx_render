@@ -193,6 +193,8 @@ class ForwardRenderer {
     void setPickInstancingEnabled(bool enabled) { m_pickInstancingEnabled = enabled; }
     bool pickInstancingEnabled() const { return m_pickInstancingEnabled; }
     void requestPick(float normalizedX, float normalizedY);
+    void requestScenePick(float normalizedX, float normalizedY,
+                          uint32_t objectCount = UINT32_MAX);
     void requestBoxPick(float normalizedX0, float normalizedY0, float normalizedX1,
                         float normalizedY1);
     void clearPickResult();
@@ -218,6 +220,8 @@ class ForwardRenderer {
     const ClusterStats& clusterStats() const { return m_clusterStats; }
     bool clusterStatsReadbackPending() const { return m_clusterStatsReadbackPending; }
     bool gpuLightListBufferActive() const { return m_gpuLightListBufferActive; }
+    void setClearColor(const Vec4& color) { m_clearColor = color; }
+    const Vec4& clearColor() const { return m_clearColor; }
     void setShadowsEnabled(bool enabled) { m_shadowsEnabled = enabled; }
     void setReflectionProbesEnabled(bool enabled) {
         m_frameSettings.setEnabled(FrameSettingsField::ReflectionProbe, enabled);
@@ -773,6 +777,8 @@ class ForwardRenderer {
     bool m_pickReadbackPending = false;
     bool m_pickReadbackBox = false;
     bool m_pickInstancingEnabled = false;
+    bool m_pickSceneObjects = false;
+    uint32_t m_scenePickObjectLimit = UINT32_MAX;
     uint32_t m_pickInstancedDraws = 0;
     uint32_t m_pickInstancedInstances = 0;
     uint32_t m_pickFallbackDraws = 0;
@@ -784,6 +790,7 @@ class ForwardRenderer {
     Vec3 m_cameraPosition{0.0f, 0.0f, 0.0f};
     Vec3 m_cameraForward{0.0f, 0.0f, -1.0f};
     Vec3 m_ambientColor{0.08f, 0.09f, 0.11f};
+    Vec4 m_clearColor{0.0627f, 0.0627f, 0.0941f, 1.0f};
     LightBuilder m_lightBuilder;
     LightBuilder m_probeCaptureLightBuilder;
     CookieAtlas m_cookieAtlas;

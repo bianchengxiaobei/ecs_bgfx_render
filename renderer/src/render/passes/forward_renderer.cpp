@@ -537,6 +537,7 @@ void ForwardRenderer::setDrawSource(const EcsDrawSource* source) {
     m_pickMode = PickMode::None;
     m_queuedPickMode = PickMode::None;
     m_pickReadbackBox = false;
+    m_pickSceneObjects = false;
     m_selectedPickSlot = UINT32_MAX;
     m_selectedPickValid = false;
     m_selectedPick = {};
@@ -561,6 +562,24 @@ void ForwardRenderer::requestPick(const float normalizedX, const float normalize
     m_pickX = std::clamp(normalizedX, 0.0f, 1.0f);
     m_pickY = std::clamp(normalizedY, 0.0f, 1.0f);
     m_pickMode = PickMode::Point;
+    m_pickSceneObjects = false;
+    m_scenePickObjectLimit = UINT32_MAX;
+    m_pickResult = {};
+    if (m_pickRequested || m_pickPassRecorded || m_pickReadbackPending) {
+        m_pickQueued = true;
+        m_queuedPickMode = PickMode::Point;
+        return;
+    }
+    m_pickRequested = true;
+}
+
+void ForwardRenderer::requestScenePick(const float normalizedX, const float normalizedY,
+                                       const uint32_t objectCount) {
+    m_pickX = std::clamp(normalizedX, 0.0f, 1.0f);
+    m_pickY = std::clamp(normalizedY, 0.0f, 1.0f);
+    m_pickMode = PickMode::Point;
+    m_pickSceneObjects = true;
+    m_scenePickObjectLimit = objectCount;
     m_pickResult = {};
     if (m_pickRequested || m_pickPassRecorded || m_pickReadbackPending) {
         m_pickQueued = true;
@@ -581,6 +600,8 @@ void ForwardRenderer::requestBoxPick(const float normalizedX0, const float norma
     m_pickBoxX1 = std::max(x0, x1);
     m_pickBoxY1 = std::max(y0, y1);
     m_pickMode = PickMode::Box;
+    m_pickSceneObjects = false;
+    m_scenePickObjectLimit = UINT32_MAX;
     m_pickResult = {};
     if (m_pickRequested || m_pickPassRecorded || m_pickReadbackPending) {
         m_pickQueued = true;
@@ -4676,8 +4697,9 @@ void ForwardRenderer::submitPickReadback() {
 
 void ForwardRenderer::addPickingPass(RenderGraph& graph, const RenderGraphTextureHandle depth,
                                      const uint16_t width, const uint16_t height) {
-    if (!m_pickRequested || m_ecsDrawSource == nullptr || !depth.valid() || width == 0 ||
-        height == 0 || m_pickReadbackPending || m_pickPassRecorded) {
+    if (!m_pickRequested || (m_ecsDrawSource == nullptr && !m_pickSceneObjects) ||
+        !depth.valid() || width == 0 || height == 0 || m_pickReadbackPending ||
+        m_pickPassRecorded) {
         return;
     }
     const gfx::ProgramHandle program =
@@ -5833,13 +5855,14 @@ void ForwardRenderer::addClearPass(RenderGraph& graph, RenderGraphTextureHandle 
     RenderGraphBuilder pass = graph.addRasterPass("Scene Clear");
     pass.setColorAttachment(color);
     pass.setDepthAttachment(depth);
-    pass.setRenderFunc([debugBlack](RenderGraphContext& context) {
+    const uint32_t clearColor = packClearColor(Vec3(m_clearColor.x, m_clearColor.y, m_clearColor.z));
+    pass.setRenderFunc([debugBlack, clearColor](RenderGraphContext& context) {
         gfx::Encoder& encoder = context.encoder();
         const bgfx::ViewId view = context.viewId();
         encoder.setViewRect(view, 0, 0, context.width(), context.height());
         encoder.setViewFrameBuffer(view, context.frameBuffer());
-        encoder.setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, debugBlack ? 0x000000ff : 0x101018ff, 1.0f,
-                             0);
+        encoder.setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH,
+                             debugBlack ? 0x000000ff : clearColor, 1.0f, 0);
         encoder.touch(view);
     });
 }
@@ -9273,7 +9296,35 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     updateDeformation();
     buildDrawLists(scene);
     updateSelectedPick();
-    if (m_ecsDrawSource != nullptr && m_pickRequested) {
+    if (m_pickRequested && m_pickSceneObjects) {
+        m_pickInstances.clear();
+        const std::size_t objectCount = std::min<std::size_t>(
+            scene.objects.size(), static_cast<std::size_t>(m_scenePickObjectLimit));
+        for (std::size_t objectIndex = 0; objectIndex < objectCount; ++objectIndex) {
+            const RenderObject& object = scene.objects[objectIndex];
+            if (object.meshIndex >= scene.meshes.size()) {
+                continue;
+            }
+            const asset::Mesh& mesh = scene.meshes[object.meshIndex];
+            for (std::size_t submeshIndex = 0; submeshIndex < mesh.submeshes.size();
+                 ++submeshIndex) {
+                const asset::SubMesh& submesh = mesh.submeshes[submeshIndex];
+                if (submesh.indexCount == 0 || submesh.materialIndex >= scene.materials.size()) {
+                    continue;
+                }
+                EcsPickInstance instance;
+                instance.slot = static_cast<uint32_t>(objectIndex);
+                instance.meshIndex = object.meshIndex;
+                instance.materialIndex = submesh.materialIndex;
+                instance.indexOffset = submesh.indexOffset;
+                instance.indexCount = submesh.indexCount;
+                instance.subMeshIndex = static_cast<uint32_t>(submeshIndex);
+                instance.world = object.world;
+                instance.baseColorFactor = scene.materials[submesh.materialIndex].baseColorFactor;
+                m_pickInstances.push_back(instance);
+            }
+        }
+    } else if (m_ecsDrawSource != nullptr && m_pickRequested) {
         m_ecsDrawSource->collectPickInstances(m_pickInstances);
     } else {
         m_pickInstances.clear();
@@ -9281,7 +9332,7 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     if (m_selectedPickValid && m_resources != nullptr) {
         m_materialSystem.ensureWireframeBuffers(*m_resources, scene);
     }
-    if (m_pickRequested && m_ecsDrawSource == nullptr) {
+    if (m_pickRequested && m_ecsDrawSource == nullptr && !m_pickSceneObjects) {
         m_pickRequested = false;
     }
     updateShadowGpuData(scene);
