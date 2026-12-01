@@ -44,6 +44,7 @@ bool EcsRenderSceneBridge::init(const AssetRegistry& assets, const render::Rende
         m_scene.cameras = templateScene->cameras;
         m_scene.lights = templateScene->lights;
         m_scene.lightmaps = templateScene->lightmaps;
+        m_scene.lightmapSets = templateScene->lightmapSets;
         m_scene.lightmapRevision = templateScene->lightmapRevision;
     }
 
@@ -58,16 +59,34 @@ bool EcsRenderSceneBridge::setLightmaps(const asset::LightmapSet& lightmaps,
     if (!ecs_lighting::validateLightmapSet(lightmaps, error)) {
         return false;
     }
+    std::vector<asset::LightmapSet> sets;
+    if (!lightmaps.colors.empty()) {
+        sets.push_back(lightmaps);
+    }
+    return setLightmapSets(sets, revision, error);
+}
+
+bool EcsRenderSceneBridge::setLightmapSets(const std::vector<asset::LightmapSet>& lightmaps,
+                                           const std::uint64_t revision, std::string* error) {
+    if (error != nullptr) {
+        error->clear();
+    }
+    for (const asset::LightmapSet& set : lightmaps) {
+        if (!ecs_lighting::validateLightmapSet(set, error)) {
+            return false;
+        }
+    }
     if (m_scene.lightmapRevision == revision) {
         return true;
     }
-    m_scene.lightmaps = lightmaps;
+    m_scene.lightmaps = {};
+    m_scene.lightmapSets = lightmaps;
     m_scene.lightmapRevision = revision;
     return true;
 }
 
 bool EcsRenderSceneBridge::syncLightmaps(const SceneStreamer& streamer, std::string* error) {
-    return setLightmaps(streamer.lightmaps(), streamer.lightmapRevision(), error);
+    return setLightmapSets(streamer.lightmapSets(), streamer.lightmapRevision(), error);
 }
 
 bool EcsRenderSceneBridge::syncAssets(const AssetRegistry& assets) {

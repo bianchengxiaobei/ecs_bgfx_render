@@ -55,8 +55,11 @@ TEST_CASE("BatchKey equality and hash cover every field") {
     changed = base;
     changed.lodIndex = 12;
     CHECK(base != changed);
-    changed = base;
+changed = base;
     changed.propertyLayoutId = 13;
+    CHECK(base != changed);
+    changed = base;
+    changed.lightmapSet = 14;
     CHECK(base != changed);
     changed = base;
     changed.pipelineState = 14;

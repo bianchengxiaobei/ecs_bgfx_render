@@ -173,6 +173,7 @@ void EcsBatchDrawSource::rebuild() {
         item.meshIndex = meshView;
         item.subMeshIndex = 0;
         item.materialIndex = batch->key.materialId;
+        item.lightmapSet = batch->key.lightmapSet;
         item.indexOffset = submesh.indexOffset;
         item.indexCount = submesh.indexCount;
         item.world = Mat4::identity();
@@ -267,6 +268,7 @@ void EcsBatchDrawSource::rebuild() {
         item.meshIndex = meshView;
         item.subMeshIndex = 0;
         item.materialIndex = batch->key.materialId;
+        item.lightmapSet = batch->key.lightmapSet;
         item.indexOffset = submesh.indexOffset;
         item.indexCount = submesh.indexCount;
         item.world = m_renderWorld->localToWorld()[slot];
@@ -363,6 +365,7 @@ void EcsBatchDrawSource::rebuild() {
             item.meshIndex = meshView;
             item.subMeshIndex = 0;
             item.materialIndex = batch->key.materialId;
+            item.lightmapSet = batch->key.lightmapSet;
             item.indexOffset = submesh.indexOffset;
             item.indexCount = submesh.indexCount;
             item.world = m_renderWorld->localToWorld()[slot];

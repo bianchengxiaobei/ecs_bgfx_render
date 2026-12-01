@@ -160,6 +160,7 @@ BatchKey keyFor(const RenderWorld& renderWorld, const std::uint32_t slot, BatchT
     key.lodIndex = 0;
     key.propertyLayoutId = propertyLayoutId;
     key.pipelineState = renderWorld.skinHandles()[slot] != UINT32_MAX ? 1u : 0u;
+    key.lightmapSet = renderWorld.lightmapSets()[slot];
     return key;
 }
 

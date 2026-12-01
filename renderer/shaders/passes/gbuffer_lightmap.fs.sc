@@ -43,7 +43,8 @@ void main()
     const float lightmapIndex =
         hbgFetchInstanceProperty(base, HBG_INSTANCE_PROPERTY_UNITY_LIGHTMAP_INDEX_TEXEL).x;
     const vec2 lightmapUV = v_texcoord1 * lightmapST.xy + lightmapST.zw;
-    gl_FragData[0] = vec4(lightmapUV, lightmapIndex, 1.0);
+    const int lightmapSet = int(u_object_lightLayerMask.z + 0.5);
+    gl_FragData[0] = vec4(lightmapUV, lightmapIndex, 1.0 + float(lightmapSet) / 16.0);
 
     vec4 shadowMask = vec4(1.0, 1.0, 1.0, 1.0);
     if (u_pass_lightmapParams.z > 0.5)

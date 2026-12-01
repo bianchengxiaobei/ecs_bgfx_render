@@ -17,7 +17,7 @@ void main()
         // packed unity_ShadowMasks texel; SH-only batches store the per-instance
         // unity_ProbesOcclusion texel. SH irradiance itself is applied by the
         // additive Deferred SH Ambient pass.
-        surfaceData.shadowMask = texture2DLod(s_shadowMapPoint, v_texcoord0, 0.0);
+        surfaceData.shadowMask = texture2DLod(s_shadowMapPoint, gbufferUV, 0.0);
     }
     const float depth = texture2D(s_depthPyramid, v_texcoord0).r;
     const vec2 ndc = v_texcoord0 * vec2(2.0, 2.0) - vec2(1.0, 1.0);

@@ -23,6 +23,7 @@ struct InstanceGroup {
     ecs::RenderFilterSettings filter{};
     bool hasLightmap = false;
     std::uint32_t lightmapIndex = 0;
+    std::uint32_t lightmapSet = 0;
     Vec4 lightmapST{1.0f, 1.0f, 0.0f, 0.0f};
     ecs_lighting::ProbeUsage probeUsage = ecs_lighting::ProbeUsage::Off;
     bool hasCustomSH = false;

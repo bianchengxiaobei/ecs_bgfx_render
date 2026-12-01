@@ -46,6 +46,8 @@ struct SceneStreamerOptions {
     unsigned workerCount = 0;
 };
 
+inline constexpr std::size_t kMaxStreamingLightmapSets = 8;
+
 enum class SceneChunkState {
     NotLoaded,
     Loading,
@@ -62,6 +64,7 @@ struct SceneStreamerStats {
     std::size_t entities = 0;
     std::size_t lodGroups = 0;
     std::size_t lightmapChunks = 0;
+    std::size_t lightmapSets = 0;
     std::size_t lightmapLayers = 0;
     std::size_t lightmapDirectionLayers = 0;
     std::size_t lightmapShadowMaskLayers = 0;
@@ -100,7 +103,9 @@ public:
     std::size_t entityCount(std::string_view name) const noexcept;
     std::vector<std::string> chunkNames() const;
     SceneStreamerStats stats() const noexcept;
-    const asset::LightmapSet& lightmaps() const noexcept { return m_lightmaps; }
+    const std::vector<asset::LightmapSet>& lightmapSets() const noexcept {
+        return m_lightmapSets;
+    }
     std::uint64_t lightmapRevision() const noexcept { return m_lightmapRevision; }
 
 private:
@@ -137,7 +142,7 @@ private:
         std::vector<MeshHandle> meshLeases;
         std::vector<MaterialHandle> materialLeases;
         std::vector<TextureHandle> textureLeases;
-        std::uint32_t lightmapBase = 0;
+        std::uint32_t lightmapSet = 0;
         std::uint32_t lightmapLayerCount = 0;
         int loadPriority = 0;
         PriorityTaskPool::Handle load;
@@ -169,7 +174,7 @@ private:
     AssetRegistry& m_assets;
     std::map<std::string, Entry> m_entries;
     std::map<std::string, AssetPackAssets> m_packCache;
-    asset::LightmapSet m_lightmaps;
+    std::vector<asset::LightmapSet> m_lightmapSets;
     std::uint64_t m_lightmapRevision = 0;
     std::uint64_t m_assetGeneration = 0;
     PriorityTaskPool m_loadPool;

@@ -43,6 +43,7 @@ struct DrawItem {
     RenderQueueType queueType = RenderQueueType::Unknown;
     ShaderPassMask passMask = 0;
     uint32_t lightLayerMask = 0xffffu;
+    uint32_t lightmapSet = 0;
     ShadowCastingMode shadowCastingMode = ShadowCastingMode::On;
     MotionVectorGenerationMode motionMode = MotionVectorGenerationMode::Object;
     bool receiveShadows = true;

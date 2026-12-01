@@ -41,6 +41,7 @@ namespace hbg::render {
 class EcsDrawSource;
 
 inline constexpr uint32_t kProbeCaptureMaxMips = 7;
+inline constexpr uint32_t kMaxLightmapSets = 8;
 
 class ForwardRenderer {
   public:
@@ -404,7 +405,11 @@ class ForwardRenderer {
     void updateEnvironmentUniforms();
     void bindProbeTextures(gfx::Encoder& encoder) const;
     bool ensureLightmapTexture(gfx::ResourceManager& resources, const RenderScene& scene);
-    void bindLightmapTexture(gfx::Encoder& encoder, uint8_t stage = 12) const;
+    void bindLightmapTexture(gfx::Encoder& encoder, uint8_t stage = 12,
+                             uint32_t lightmapSet = 0) const;
+    void bindLightmapSetTextures(gfx::Encoder& encoder) const;
+    bool hasLightmapTexture() const { return !m_lightmapTextures.empty(); }
+    gfx::TextureHandle lightmapTexture(uint32_t lightmapSet) const;
     bool bindInstancePropertyTexture(gfx::Encoder& encoder, const DrawItem& item) const;
     void bindSkinMatrices(gfx::Encoder& encoder, const DrawItem& item, bool includePrevious = false) const;
     void bindVertexBuffer(gfx::Encoder& encoder, const DrawItem& item, const GpuMesh& mesh) const;
@@ -479,7 +484,8 @@ class ForwardRenderer {
     void addSpritePass(RenderGraph& graph, const FramePassResources& resources,
                        const RenderScene& scene);
     void renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
-                          gfx::FrameBufferHandle frameBuffer, const RenderScene& scene);
+                          gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+                          gfx::TextureHandle sceneDepth);
     void addDebugMaterialPass(RenderGraph& graph, RenderGraphTextureHandle color, RenderGraphTextureHandle depth,
                               const RenderScene& scene, DebugDisplayMode debugMode);
     void addDebugGBufferPass(RenderGraph& graph, const FramePassResources& resources, DebugDisplayMode debugMode);
@@ -653,9 +659,10 @@ class ForwardRenderer {
     gfx::UniformHandle m_hdrSampler;
     gfx::TextureHandle m_environmentFallback;
     gfx::UniformHandle m_environmentSampler;
-    gfx::TextureHandle m_lightmapTexture;
+    std::vector<gfx::TextureHandle> m_lightmapTextures;
     gfx::TextureHandle m_lightmapFallback;
     gfx::UniformHandle m_lightmapSampler;
+    std::array<gfx::UniformHandle, kMaxLightmapSets - 1> m_lightmapSetSamplers{};
     Vec4 m_lightmapParams{};
     std::uint64_t m_lightmapRevision = 0;
     gfx::UniformHandle m_probeArraySampler;

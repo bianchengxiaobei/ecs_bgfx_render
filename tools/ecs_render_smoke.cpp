@@ -420,11 +420,11 @@ hbg::render::Light makePointLight() {
     return light;
 }
 
-hbg::asset::ImageAsset makeLightmapImage() {
+hbg::asset::ImageAsset makeLightmapImage(std::uint32_t size = 8, float tint = 1.0f) {
     hbg::asset::ImageAsset image;
-    image.name = "smoke_lightmap";
-    image.width = 8;
-    image.height = 8;
+    image.name = tint == 1.0f ? "smoke_lightmap" : "smoke_lightmap_alt";
+    image.width = size;
+    image.height = size;
     image.format = hbg::gfx::TextureFormat::RGBA32F;
     image.pixels.resize(static_cast<std::size_t>(image.width) * image.height * 16u);
     auto* texels = reinterpret_cast<float*>(image.pixels.data());
@@ -434,9 +434,9 @@ hbg::asset::ImageAsset makeLightmapImage() {
             const float v = (static_cast<float>(y) + 0.5f) / image.height;
             const std::size_t offset =
                 (static_cast<std::size_t>(y) * image.width + x) * 4u;
-            texels[offset + 0] = 0.25f + 0.75f * u;
-            texels[offset + 1] = 0.15f + 0.70f * v;
-            texels[offset + 2] = 0.10f + 0.35f * (1.0f - u);
+            texels[offset + 0] = (0.25f + 0.75f * u) * tint;
+            texels[offset + 1] = (0.15f + 0.70f * v) * tint;
+            texels[offset + 2] = (0.10f + 0.35f * (1.0f - u)) * tint;
             texels[offset + 3] = 1.0f;
         }
     }
@@ -799,6 +799,7 @@ int main(int argc, char** argv) {
     bool lightmap = false;
     bool lightmapDirection = false;
     bool lightmapShadowMask = false;
+    bool lightmapMulti = false;
     bool lightmapNoUv1 = false;
     float lodFade = -1.0f;
     bool distanceShadowMask = false;
@@ -916,6 +917,9 @@ int main(int argc, char** argv) {
         } else if (argument == "--lightmap-shadow-mask") {
             lightmap = true;
             lightmapShadowMask = true;
+        } else if (argument == "--lightmap-multi") {
+            lightmap = true;
+            lightmapMulti = true;
         } else if (argument == "--lightmap-no-uv1") {
             lightmapNoUv1 = true;
         } else if (argument.rfind("--lod-fade=", 0) == 0) {
@@ -1267,7 +1271,7 @@ int main(int argc, char** argv) {
                                  "[--frames=N] [--width=N] [--height=N] [--dynamic[=N]] "
                                  "[--ecs-bench] [--cull-bench] [--no-command-path] [--hi-z] [--hi-z-scene] [--hi-z-view] [--freeze-static] [--pick=x,y] [--pick-box=x0,y0,x1,y1] [--pick-instancing] [--select=slot] [--pick-include=slot] [--pick-exclude=slot] [--pick-include-entity=ID|empty] [--pick-exclude-entity=ID] [--cull-threads=N] [--static=N] [--visible=N] [--screenshot=path] "
                                  "[--shadows] [--punctual-shadow] [--gpu-shadow] [--toggle-shadows] [--toggle-filter] [--deferred] "
-                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--lightmap-no-uv1] [--lod-fade=N] [--lod-fade-basecolor=N] [--distance-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend|volume] "
+                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--lightmap-multi] [--lightmap-no-uv1] [--lod-fade=N] [--lod-fade-basecolor=N] [--distance-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend|volume] "
                                  "[--ecs-stats[=N]] [--stats-ui] [--force-instance-upload] "
                                  "[--texture-properties] [--material-overrides=path] [--material-overrides-out=path] [--material-overrides-runtime] [--material-editor] [--alpha-clip] [--alpha-clip-alpha=N] [--alpha-remap-min=N] [--alpha-remap-max=N] [--alpha-clip-transparent-texture] "
                                  "[--normal-map] [--mask-map] [--double-sided] [--cull-mode=off|front|back] [--negative-scale] [--plane] [--multi-view] [--multi-view-bench] [--skin] [--skin-compute] "
@@ -1373,6 +1377,14 @@ int main(int argc, char** argv) {
     }
     if (streamLightmap && streamTest == 0) {
         std::fprintf(stderr, "--stream-lightmap requires --stream-test or --stream-pack-test\n");
+        return 2;
+    }
+    if (lightmapMulti && streamTest > 0) {
+        std::fprintf(stderr, "--lightmap-multi does not support streamed scenes yet\n");
+        return 2;
+    }
+    if (lightmapMulti && (lightmapDirection || lightmapShadowMask)) {
+        std::fprintf(stderr, "--lightmap-multi currently supports color-only lightmaps\n");
         return 2;
     }
     std::vector<hbg::ecs_asset::MaterialOverride> materialOverrides;
@@ -1734,14 +1746,16 @@ int main(int argc, char** argv) {
     double steadyFrameMs = 0.0;
     std::string error;
     if (lightmap) {
-        const auto assignLightmap = [](hbg::ecs_asset::InstanceGroup& group) {
+        const auto assignLightmap = [&](hbg::ecs_asset::InstanceGroup& group,
+                                        std::uint32_t lightmapSet) {
             group.hasLightmap = true;
             group.lightmapIndex = 0;
+            group.lightmapSet = lightmapSet;
             group.lightmapST = hbg::Vec4(1.0f, 1.0f, 0.0f, 0.0f);
         };
-        assignLightmap(staticGroup);
-        assignLightmap(dynamicGroup);
-        assignLightmap(defaultGroup);
+        assignLightmap(staticGroup, 0);
+        assignLightmap(dynamicGroup, 0);
+        assignLightmap(defaultGroup, lightmapMulti ? 1 : 0);
     }
     if (probeUsage != hbg::ecs_lighting::ProbeUsage::Off) {
         const auto assignProbe = [&](hbg::ecs_asset::InstanceGroup& group) {
@@ -1847,6 +1861,7 @@ int main(int argc, char** argv) {
         if (lightmap) {
             groundGroup.hasLightmap = true;
             groundGroup.lightmapIndex = 0;
+            groundGroup.lightmapSet = lightmapMulti ? 1 : 0;
             groundGroup.lightmapST = hbg::Vec4(1.0f, 1.0f, 0.0f, 0.0f);
         }
         groundGroup.probeUsage = probeUsage;
@@ -1967,12 +1982,21 @@ int main(int argc, char** argv) {
             hbg::Vec3(kSkinBoundsTestOffset, 0.5f, 0.0f), hbg::Vec3(0.0f, 1.0f, 0.0f)));
     }
     if (lightmap) {
-        templateScene.lightmaps.colors.push_back(makeLightmapImage());
-        if (lightmapDirection) {
-            templateScene.lightmaps.directions.push_back(makeLightmapDirectionImage());
-        }
-        if (lightmapShadowMask) {
-            templateScene.lightmaps.shadowMasks.push_back(makeLightmapShadowMaskImage());
+        if (lightmapMulti) {
+            hbg::asset::LightmapSet first;
+            first.colors.push_back(makeLightmapImage());
+            hbg::asset::LightmapSet second;
+            second.colors.push_back(makeLightmapImage(16, 0.5f));
+            templateScene.lightmapSets.push_back(std::move(first));
+            templateScene.lightmapSets.push_back(std::move(second));
+        } else {
+            templateScene.lightmaps.colors.push_back(makeLightmapImage());
+            if (lightmapDirection) {
+                templateScene.lightmaps.directions.push_back(makeLightmapDirectionImage());
+            }
+            if (lightmapShadowMask) {
+                templateScene.lightmaps.shadowMasks.push_back(makeLightmapShadowMaskImage());
+            }
         }
     }
     hbg::render::Light sun = makeLight();

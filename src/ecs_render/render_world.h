@@ -89,6 +89,8 @@ public:
     std::span<const ecs::BlendShapeWeights> blendShapeWeights() const noexcept {
         return m_blendShapeWeights;
     }
+    std::span<std::uint32_t> lightmapSets() noexcept { return m_lightmapSets; }
+    std::span<const std::uint32_t> lightmapSets() const noexcept { return m_lightmapSets; }
     std::span<BatchId> slotToBatch() noexcept { return m_slotToBatch; }
     std::span<const BatchId> slotToBatch() const noexcept { return m_slotToBatch; }
     std::span<std::uint32_t> slotInBatch() noexcept { return m_slotInBatch; }
@@ -121,6 +123,7 @@ private:
     std::vector<std::uint32_t> m_flags;
     std::vector<std::uint32_t> m_skinHandles;
     std::vector<ecs::BlendShapeWeights> m_blendShapeWeights;
+    std::vector<std::uint32_t> m_lightmapSets;
     std::vector<BatchId> m_slotToBatch;
     std::vector<std::uint32_t> m_slotInBatch;
     std::vector<std::uint32_t> m_slotListIndex;

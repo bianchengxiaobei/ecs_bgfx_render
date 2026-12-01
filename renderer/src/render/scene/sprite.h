@@ -23,6 +23,10 @@ struct Sprite {
     int rendererPriority = 0;
     bool alphaClip = false;
     float alphaCutoff = 0.5f;
+    bool customSortPosition = false;
+    Vec3 sortPosition{};
+    // >0 enables scene-depth soft-particle fade in the sprite shader.
+    float softDistance = 0.0f;
 };
 
 } // namespace hbg::render

@@ -22,6 +22,8 @@ class EcsRenderSceneBridge {
               std::string* error = nullptr, bool includeObjects = true);
     bool setLightmaps(const asset::LightmapSet& lightmaps, std::uint64_t revision,
                       std::string* error = nullptr);
+    bool setLightmapSets(const std::vector<asset::LightmapSet>& lightmaps,
+                         std::uint64_t revision, std::string* error = nullptr);
     bool syncLightmaps(const SceneStreamer& streamer, std::string* error = nullptr);
 
     render::RenderScene& scene() { return m_scene; }

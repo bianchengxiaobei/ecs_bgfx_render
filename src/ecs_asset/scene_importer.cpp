@@ -1,4 +1,4 @@
-﻿#include "ecs_asset/scene_importer.h"
+#include "ecs_asset/scene_importer.h"
 
 #include "core/bounds.h"
 #include "ecs/components.h"
@@ -330,7 +330,8 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                 entity, ecs::BuiltinMaterialPropertyUnity_LightmapST{group.lightmapST});
             registry.emplace<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(
                 entity, ecs::BuiltinMaterialPropertyUnity_LightmapIndex{
-                            Vec4(static_cast<float>(group.lightmapIndex), 0.0f, 0.0f, 0.0f)});
+                            Vec4(static_cast<float>(group.lightmapIndex),
+                                 static_cast<float>(group.lightmapSet), 0.0f, 0.0f)});
         }
 
         switch (group.probeUsage) {

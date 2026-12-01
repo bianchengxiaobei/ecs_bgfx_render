@@ -361,7 +361,7 @@ SceneStreamer::~SceneStreamer() {
         releaseAssetPackAssets(assets);
     }
     m_packCache.clear();
-    m_lightmaps = {};
+    m_lightmapSets.clear();
 }
 
 bool SceneStreamer::load(SceneChunk chunk, std::string* error) {
@@ -731,9 +731,12 @@ SceneStreamerStats SceneStreamer::stats() const noexcept {
     SceneStreamerStats result;
     result.queuedLoads = m_loadPool.queued();
     result.activeLoads = m_loadPool.active();
-    result.lightmapLayers = m_lightmaps.colors.size();
-    result.lightmapDirectionLayers = m_lightmaps.directions.size();
-    result.lightmapShadowMaskLayers = m_lightmaps.shadowMasks.size();
+    result.lightmapSets = m_lightmapSets.size();
+    for (const asset::LightmapSet& set : m_lightmapSets) {
+        result.lightmapLayers += set.colors.size();
+        result.lightmapDirectionLayers += set.directions.size();
+        result.lightmapShadowMaskLayers += set.shadowMasks.size();
+    }
     for (const auto& [name, entry] : m_entries) {
         (void)name;
         switch (entry.state) {
@@ -873,89 +876,57 @@ bool SceneStreamer::appendChunkLightmaps(Entry& entry, asset::LightmapSet& light
         return false;
     }
     if (lightmaps.colors.empty()) {
+        entry.lightmapSet = 0;
+        entry.lightmapLayerCount = 0;
         return true;
     }
-
-    if (m_lightmaps.colors.empty()) {
-        entry.lightmapBase = 0;
-        entry.lightmapLayerCount = static_cast<std::uint32_t>(lightmaps.colors.size());
-        m_lightmaps = std::move(lightmaps);
-        ++m_lightmapRevision;
-        return true;
+    if (m_lightmapSets.size() >= kMaxStreamingLightmapSets) {
+        return setError(error, "scene chunk lightmap sets exceed the active array limit");
+    }
+    if (!m_lightmapSets.empty()) {
+        const asset::LightmapSet& first = m_lightmapSets.front();
+        if (first.hasDirections() != lightmaps.hasDirections() ||
+            first.hasShadowMask() != lightmaps.hasShadowMask()) {
+            return setError(error,
+                            "chunk lightmaps must match the active lightmap direction/shadow-mask layout");
+        }
     }
 
-    const asset::ImageAsset& current = m_lightmaps.colors.front();
-    const asset::ImageAsset& incoming = lightmaps.colors.front();
-    if (current.width != incoming.width || current.height != incoming.height ||
-        current.format != incoming.format) {
-        return setError(error,
-                        "chunk lightmaps must match the existing atlas dimensions and format");
-    }
-    if (m_lightmaps.hasDirections() != lightmaps.hasDirections()) {
-        return setError(error,
-                        "chunk lightmaps must match the atlas directional lightmap layout");
-    }
-    if (m_lightmaps.hasShadowMask() != lightmaps.hasShadowMask()) {
-        return setError(error,
-                        "chunk lightmaps must match the atlas shadow mask layout");
-    }
-
-    const std::size_t layerCount = m_lightmaps.colors.size() + lightmaps.colors.size();
-    const std::uint32_t stride = m_lightmaps.layerStride();
-    if (layerCount > std::numeric_limits<std::uint16_t>::max() ||
-        layerCount * stride > std::numeric_limits<std::uint16_t>::max()) {
-        return setError(error, "chunk lightmap atlas exceeds the texture layer limit");
-    }
-
-    entry.lightmapBase = static_cast<std::uint32_t>(m_lightmaps.colors.size());
+    entry.lightmapSet = static_cast<std::uint32_t>(m_lightmapSets.size());
     entry.lightmapLayerCount = static_cast<std::uint32_t>(lightmaps.colors.size());
-    const auto appendLayers = [](auto& target, auto& source) {
-        target.insert(target.end(), std::make_move_iterator(source.begin()),
-                      std::make_move_iterator(source.end()));
-    };
-    appendLayers(m_lightmaps.colors, lightmaps.colors);
-    appendLayers(m_lightmaps.directions, lightmaps.directions);
-    appendLayers(m_lightmaps.shadowMasks, lightmaps.shadowMasks);
+    m_lightmapSets.push_back(std::move(lightmaps));
     ++m_lightmapRevision;
     return true;
 }
 
 void SceneStreamer::removeChunkLightmaps(Entry& entry) noexcept {
-    const std::uint32_t base = entry.lightmapBase;
+    const std::uint32_t setIndex = entry.lightmapSet;
     const std::uint32_t count = entry.lightmapLayerCount;
     if (count == 0) {
         return;
     }
-    entry.lightmapBase = 0;
+    entry.lightmapSet = 0;
     entry.lightmapLayerCount = 0;
-
-    const auto eraseLayers = [base, count](auto& layers) {
-        if (base > layers.size() || count > layers.size() - base) {
-            return;
-        }
-        layers.erase(layers.begin() + base, layers.begin() + base + count);
-    };
-    eraseLayers(m_lightmaps.colors);
-    eraseLayers(m_lightmaps.directions);
-    eraseLayers(m_lightmaps.shadowMasks);
-    if (m_lightmaps.colors.empty()) {
-        m_lightmaps = {};
+    if (setIndex >= m_lightmapSets.size()) {
+        ++m_lightmapRevision;
+        return;
     }
 
+    m_lightmapSets.erase(m_lightmapSets.begin() + setIndex);
     for (auto& [name, other] : m_entries) {
         (void)name;
         if (&other == &entry || other.lightmapLayerCount == 0 ||
-            other.lightmapBase < base + count) {
+            other.lightmapSet <= setIndex) {
             continue;
         }
-        other.lightmapBase -= count;
+        --other.lightmapSet;
         for (const entt::entity entity : other.entities) {
             auto* index = m_world.registry()
                               .try_get<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
             if (index == nullptr) {
                 continue;
             }
-            index->value.x = std::max(0.0f, index->value.x - static_cast<float>(count));
+            index->value.y = std::max(0.0f, index->value.y - 1.0f);
             m_world.registry().patch<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
         }
     }
@@ -1065,8 +1036,6 @@ bool SceneStreamer::importChunk(Entry& entry, SceneChunk&& chunk, std::string* e
         destroyEntities(entry);
         return false;
     }
-    const std::uint32_t lightmapBase = entry.lightmapBase;
-
     std::map<std::string, entt::entity> lodGroupEntities;
     std::map<std::string, const LODGroup*> lodGroups;
     for (const LODGroup& group : chunk.lodGroups) {
@@ -1104,7 +1073,9 @@ bool SceneStreamer::importChunk(Entry& entry, SceneChunk&& chunk, std::string* e
         if (source.lodGroup.empty()) {
             ResolvedGroup resolved;
             resolved.group = source;
-            resolved.group.lightmapIndex += lightmapBase;
+            if (resolved.group.hasLightmap) {
+                resolved.group.lightmapSet = entry.lightmapSet;
+            }
             resolved.blobIndex = index;
             if (!resolveGroupAsset(resolved.group, packs, resolved.mesh, resolved.material,
                                    error)) {
@@ -1127,7 +1098,9 @@ bool SceneStreamer::importChunk(Entry& entry, SceneChunk&& chunk, std::string* e
             const LODLevel& level = lodGroup.levels[levelIndex];
             ResolvedGroup resolved;
             resolved.group = source;
-            resolved.group.lightmapIndex += lightmapBase;
+            if (resolved.group.hasLightmap) {
+                resolved.group.lightmapSet = entry.lightmapSet;
+            }
             resolved.group.mesh = level.mesh;
             if (!level.material.empty()) {
                 resolved.group.material = level.material;

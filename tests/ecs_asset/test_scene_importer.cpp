@@ -152,6 +152,7 @@ TEST_CASE("importInstanceGroup adds per-instance lightmap properties") {
     group.count = 1;
     group.hasLightmap = true;
     group.lightmapIndex = 2;
+    group.lightmapSet = 3;
     group.lightmapST = Vec4(0.5f, 0.25f, 0.125f, 0.75f);
 
     InstanceBlob blob;
@@ -169,6 +170,7 @@ TEST_CASE("importInstanceGroup adds per-instance lightmap properties") {
         world.registry().get<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
     CHECK(st.value == Vec4(0.5f, 0.25f, 0.125f, 0.75f));
     CHECK(index.value.x == doctest::Approx(2.0f));
+    CHECK(index.value.y == doctest::Approx(3.0f));
 }
 
 TEST_CASE("importInstanceGroup rejects missing assets and count mismatches") {

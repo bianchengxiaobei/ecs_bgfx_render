@@ -45,6 +45,7 @@ struct SpritePassVertex {
     std::uint32_t color;
     float alphaCutoff;
     float alphaClip;
+    float softDistance;
 };
 
 bgfx::VertexLayout spritePassLayout() {
@@ -53,7 +54,7 @@ bgfx::VertexLayout spritePassLayout() {
         .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
-        .add(bgfx::Attrib::TexCoord1, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord1, 3, bgfx::AttribType::Float)
         .end();
     return layout;
 }
@@ -260,6 +261,8 @@ uint64_t gbufferState(const asset::Material& material, bool flipWinding = false,
     return applyMaterialCullState(gfx::state::kGBufferNoCull, material.cullMode, flipWinding,
                                   forceNoCull);
 }
+
+
 
 uint64_t motionVectorState(const asset::Material& material, bool flipWinding = false,
                            bool forceNoCull = false) {
@@ -1024,6 +1027,11 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, const RenderScene& s
     }
     m_environmentSampler = resources.createUniform({"s_environmentMap", gfx::UniformType::Sampler, 1});
     m_lightmapSampler = resources.createUniform({"s_lightmapColor", gfx::UniformType::Sampler, 1});
+    for (std::size_t index = 0; index < m_lightmapSetSamplers.size(); ++index) {
+        const std::string name = "s_lightmapColor" + std::to_string(index + 1);
+        m_lightmapSetSamplers[index] =
+            resources.createUniform({name.c_str(), gfx::UniformType::Sampler, 1});
+    }
     m_probeArraySampler = resources.createUniform({"s_probeMaps", gfx::UniformType::Sampler, 1});
     for (std::size_t face = 0; face < m_probeCaptureSamplers.size(); ++face) {
         const std::string name = "s_probeCaptureFace" + std::to_string(face);
@@ -1448,58 +1456,42 @@ void ForwardRenderer::bindProbeTextures(gfx::Encoder& encoder) const {
 
 bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
                                             const RenderScene& scene) {
-    if (m_lightmapTexture.valid()) {
-        resources.destroyTexture(m_lightmapTexture);
-        m_lightmapTexture = {};
+    for (const gfx::TextureHandle texture : m_lightmapTextures) {
+        if (texture.valid()) {
+            resources.destroyTexture(texture);
+        }
     }
+    m_lightmapTextures.clear();
     m_lightmapParams = {};
-    const asset::LightmapSet& set = scene.lightmaps;
-    if (set.colors.empty()) {
+
+    std::vector<const asset::LightmapSet*> sets;
+    if (!scene.lightmapSets.empty()) {
+        sets.reserve(scene.lightmapSets.size());
+        for (const asset::LightmapSet& set : scene.lightmapSets) {
+            sets.push_back(&set);
+        }
+    } else if (!scene.lightmaps.colors.empty()) {
+        sets.push_back(&scene.lightmaps);
+    }
+    if (sets.empty()) {
         return true;
     }
-
-    const asset::ImageAsset& first = set.colors.front();
-    if (!first.valid() || first.width > UINT16_MAX || first.height > UINT16_MAX ||
-        set.colors.size() > UINT16_MAX || set.textureLayerCount() > UINT16_MAX ||
-        (first.format != gfx::TextureFormat::RGBA8 &&
-         first.format != gfx::TextureFormat::RGBA32F)) {
-        return false;
-    }
-    if (set.hasDirections() && set.directions.size() != set.colors.size()) {
-        HBG_LOGW("lightmap: directional layer count does not match colors");
-        return false;
-    }
-    if (set.hasShadowMask() && set.shadowMasks.size() != set.colors.size()) {
-        HBG_LOGW("lightmap: shadow mask layer count does not match colors");
-        return false;
+    if (sets.size() > kMaxLightmapSets) {
+        HBG_LOGW("lightmap: {} sets exceed the {} active-set limit", sets.size(),
+                 kMaxLightmapSets);
     }
 
-    const bool hasDirections = set.hasDirections();
-    const bool hasShadowMask = set.hasShadowMask();
-    const std::uint32_t stride = set.layerStride();
     const auto anyFloat = [](const std::vector<asset::ImageAsset>& layers) {
         return std::any_of(layers.begin(), layers.end(), [](const asset::ImageAsset& image) {
             return image.format == gfx::TextureFormat::RGBA32F;
         });
     };
-    const gfx::TextureFormat targetFormat =
-        first.format == gfx::TextureFormat::RGBA32F || anyFloat(set.directions) ||
-                anyFloat(set.shadowMasks)
-            ? gfx::TextureFormat::RGBA32F
-            : gfx::TextureFormat::RGBA8;
-    const std::size_t bytesPerPixel =
-        targetFormat == gfx::TextureFormat::RGBA32F ? 16u : 4u;
-    const std::size_t layerBytes =
-        static_cast<std::size_t>(first.width) * first.height * bytesPerPixel;
-    std::vector<std::uint8_t> combined;
-    combined.reserve(layerBytes * stride * set.colors.size());
-
-    const auto appendLayer = [&](const asset::ImageAsset& image, const char* label) {
-        if (!image.valid() || image.width != first.width || image.height != first.height ||
-            (image.format != gfx::TextureFormat::RGBA8 &&
-             image.format != gfx::TextureFormat::RGBA32F)) {
-            HBG_LOGW("lightmap: {} layer '{}' does not match the color layer", label,
-                     image.name);
+    const auto appendLayer = [](std::vector<std::uint8_t>& combined,
+                                const asset::ImageAsset& image,
+                                gfx::TextureFormat targetFormat, const char* label) {
+        if (!image.valid() || (image.format != gfx::TextureFormat::RGBA8 &&
+                               image.format != gfx::TextureFormat::RGBA32F)) {
+            HBG_LOGW("lightmap: {} layer '{}' is invalid", label, image.name);
             return false;
         }
         const std::size_t sourceBytes = static_cast<std::size_t>(image.width) *
@@ -1510,77 +1502,153 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
                      image.name);
             return false;
         }
-
         if (image.format == targetFormat) {
             combined.insert(combined.end(), image.pixels.begin(), image.pixels.end());
             return true;
         }
-
-        const std::size_t texelCount =
-            static_cast<std::size_t>(image.width) * image.height;
+        const std::size_t texelCount = static_cast<std::size_t>(image.width) * image.height;
         if (targetFormat == gfx::TextureFormat::RGBA32F) {
             const std::size_t offset = combined.size();
             combined.resize(offset + texelCount * 16u);
             auto* destination = reinterpret_cast<float*>(combined.data() + offset);
             for (std::size_t index = 0; index < texelCount * 4u; ++index) {
-                destination[index] =
-                    static_cast<float>(image.pixels[index]) * (1.0f / 255.0f);
+                destination[index] = static_cast<float>(image.pixels[index]) * (1.0f / 255.0f);
             }
         } else {
             const auto* source = reinterpret_cast<const float*>(image.pixels.data());
             for (std::size_t index = 0; index < texelCount * 4u; ++index) {
                 const float value = std::clamp(source[index], 0.0f, 1.0f);
-                combined.push_back(
-                    static_cast<std::uint8_t>(value * 255.0f + 0.5f));
+                combined.push_back(static_cast<std::uint8_t>(value * 255.0f + 0.5f));
             }
         }
         return true;
     };
 
-    for (std::size_t index = 0; index < set.colors.size(); ++index) {
-        if (!appendLayer(set.colors[index], "color") ||
-            (hasDirections && !appendLayer(set.directions[index], "direction")) ||
-            (hasShadowMask && !appendLayer(set.shadowMasks[index], "shadowMask"))) {
+    m_lightmapTextures.resize(sets.size());
+    bool haveLayout = false;
+    bool hasDirections = false;
+    bool hasShadowMask = false;
+    std::uint32_t stride = 1;
+    const std::size_t buildCount = std::min<std::size_t>(sets.size(), kMaxLightmapSets);
+    for (std::size_t setIndex = 0; setIndex < buildCount; ++setIndex) {
+        const asset::LightmapSet& set = *sets[setIndex];
+        if (set.colors.empty()) {
+            continue;
+        }
+        const bool setHasDirections = set.hasDirections();
+        const bool setHasShadowMask = set.hasShadowMask();
+        if (haveLayout &&
+            (setHasDirections != hasDirections || setHasShadowMask != hasShadowMask)) {
+            HBG_LOGW("lightmap: set {} has a mismatched direction/shadow-mask layout",
+                     setIndex);
             return false;
         }
-    }
-    if (combined.size() > UINT32_MAX) {
-        HBG_LOGW("lightmap: texture array exceeds the upload size limit");
-        return false;
-    }
+        if (!haveLayout) {
+            hasDirections = setHasDirections;
+            hasShadowMask = setHasShadowMask;
+            stride = set.layerStride();
+            haveLayout = true;
+        }
+        if (setHasDirections && set.directions.size() != set.colors.size()) {
+            HBG_LOGW("lightmap: directional layer count does not match colors in set {}",
+                     setIndex);
+            return false;
+        }
+        if (setHasShadowMask && set.shadowMasks.size() != set.colors.size()) {
+            HBG_LOGW("lightmap: shadow mask layer count does not match colors in set {}",
+                     setIndex);
+            return false;
+        }
 
-    gfx::TextureDesc desc;
-    desc.width = static_cast<uint16_t>(first.width);
-    desc.height = static_cast<uint16_t>(first.height);
-    desc.layers = static_cast<uint16_t>(set.textureLayerCount());
-    desc.format = targetFormat;
-    desc.data = combined.data();
-    desc.dataSize = static_cast<uint32_t>(combined.size());
-    desc.flags = BGFX_TEXTURE_NONE | BGFX_SAMPLER_UVW_CLAMP;
-    desc.name = "lightmap.packed";
-    m_lightmapTexture = resources.createTexture(desc);
-    if (!m_lightmapTexture.valid()) {
-        HBG_LOGW("lightmap: failed to create the packed texture array");
-        return false;
+        const asset::ImageAsset& first = set.colors.front();
+        if (!first.valid() || first.width > UINT16_MAX || first.height > UINT16_MAX ||
+            set.colors.size() > UINT16_MAX || set.textureLayerCount() > UINT16_MAX ||
+            (first.format != gfx::TextureFormat::RGBA8 &&
+             first.format != gfx::TextureFormat::RGBA32F)) {
+            HBG_LOGW("lightmap: set {} has invalid dimensions or format", setIndex);
+            return false;
+        }
+        const gfx::TextureFormat targetFormat =
+            first.format == gfx::TextureFormat::RGBA32F || anyFloat(set.directions) ||
+                    anyFloat(set.shadowMasks)
+                ? gfx::TextureFormat::RGBA32F
+                : gfx::TextureFormat::RGBA8;
+        std::vector<std::uint8_t> combined;
+        for (std::size_t index = 0; index < set.colors.size(); ++index) {
+            if (!appendLayer(combined, set.colors[index], targetFormat, "color") ||
+                (setHasDirections &&
+                 !appendLayer(combined, set.directions[index], targetFormat, "direction")) ||
+                (setHasShadowMask &&
+                 !appendLayer(combined, set.shadowMasks[index], targetFormat, "shadowMask"))) {
+                return false;
+            }
+        }
+        if (combined.size() > UINT32_MAX) {
+            HBG_LOGW("lightmap: set {} exceeds the upload size limit", setIndex);
+            return false;
+        }
+
+        gfx::TextureDesc desc;
+        desc.width = static_cast<uint16_t>(first.width);
+        desc.height = static_cast<uint16_t>(first.height);
+        desc.layers = static_cast<uint16_t>(set.textureLayerCount());
+        desc.format = targetFormat;
+        desc.data = combined.data();
+        desc.dataSize = static_cast<uint32_t>(combined.size());
+        desc.flags = BGFX_TEXTURE_NONE | BGFX_SAMPLER_UVW_CLAMP;
+        desc.name = "lightmap.packed." + std::to_string(setIndex);
+        m_lightmapTextures[setIndex] = resources.createTexture(desc);
+        if (!m_lightmapTextures[setIndex].valid()) {
+            HBG_LOGW("lightmap: failed to create the packed texture array for set {}",
+                     setIndex);
+            return false;
+        }
+        HBG_LOGI("lightmap: packed array ready set={} colors={} directions={} shadowMasks={} "
+                 "layers={} size={}x{}",
+                 setIndex, set.colors.size(), setHasDirections ? set.directions.size() : 0u,
+                 setHasShadowMask ? set.shadowMasks.size() : 0u, desc.layers, desc.width,
+                 desc.height);
     }
-    m_lightmapParams =
-        Vec4(static_cast<float>(stride), hasDirections ? 1.0f : 0.0f,
-             hasShadowMask ? 1.0f : 0.0f, static_cast<float>(set.colors.size()));
-    HBG_LOGI("lightmap: packed array ready colors={} directions={} shadowMasks={} "
-             "layers={} size={}x{}",
-             set.colors.size(), hasDirections ? set.directions.size() : 0u,
-             hasShadowMask ? set.shadowMasks.size() : 0u, desc.layers, desc.width,
-             desc.height);
+    if (haveLayout) {
+        m_lightmapParams = Vec4(static_cast<float>(stride), hasDirections ? 1.0f : 0.0f,
+                                hasShadowMask ? 1.0f : 0.0f,
+                                static_cast<float>(sets.size()));
+    }
     return true;
 }
 
-void ForwardRenderer::bindLightmapTexture(gfx::Encoder& encoder, uint8_t stage) const {
+gfx::TextureHandle ForwardRenderer::lightmapTexture(uint32_t lightmapSet) const {
+    return lightmapSet < m_lightmapTextures.size() ? m_lightmapTextures[lightmapSet] : gfx::TextureHandle{};
+}
+
+void ForwardRenderer::bindLightmapTexture(gfx::Encoder& encoder, uint8_t stage,
+                                          uint32_t lightmapSet) const {
     if (!m_lightmapSampler.valid()) {
         return;
     }
-    const gfx::TextureHandle texture =
-        m_lightmapTexture.valid() ? m_lightmapTexture : m_lightmapFallback;
-    encoder.setTexture(stage, m_lightmapSampler, texture, BGFX_SAMPLER_UVW_CLAMP);
+    const gfx::TextureHandle texture = lightmapTexture(lightmapSet);
+    encoder.setTexture(stage, m_lightmapSampler,
+                       texture.valid() ? texture : m_lightmapFallback,
+                       BGFX_SAMPLER_UVW_CLAMP);
+}
+
+void ForwardRenderer::bindLightmapSetTextures(gfx::Encoder& encoder) const {
+    if (!m_lightmapSampler.valid()) {
+        return;
+    }
+    encoder.setTexture(5, m_lightmapSampler,
+                       lightmapTexture(0).valid() ? lightmapTexture(0) : m_lightmapFallback,
+                       BGFX_SAMPLER_UVW_CLAMP);
+    constexpr std::array<uint8_t, kMaxLightmapSets - 1> kStages = {7, 8, 9, 10, 11, 12, 13};
+    for (std::size_t index = 0; index < m_lightmapSetSamplers.size(); ++index) {
+        if (!m_lightmapSetSamplers[index].valid()) {
+            continue;
+        }
+        const gfx::TextureHandle texture = lightmapTexture(static_cast<uint32_t>(index + 1));
+        encoder.setTexture(kStages[index], m_lightmapSetSamplers[index],
+                           texture.valid() ? texture : m_lightmapFallback,
+                           BGFX_SAMPLER_UVW_CLAMP);
+    }
 }
 
 void ForwardRenderer::bindCookieAtlas(gfx::Encoder& encoder) const {
@@ -6510,7 +6578,7 @@ void ForwardRenderer::addGBufferShadowMaskPass(RenderGraph& graph, const FramePa
         }
     }
     const bool hasStaticShadowMask =
-        (hasLightmapBatch && m_lightmapParams.z > 0.5f && m_lightmapTexture.valid()) ||
+        (hasLightmapBatch && m_lightmapParams.z > 0.5f && hasLightmapTexture()) ||
         hasSHBatch;
     if (!hasLightmapBatch && !hasSHBatch) {
         return;
@@ -6921,7 +6989,7 @@ void ForwardRenderer::addDeferredLightingPass(RenderGraph& graph, const FramePas
 
 void ForwardRenderer::addDeferredLightmapPass(RenderGraph& graph, const FramePassResources& resources) {
     if (!resources.color.valid() || !resources.gbufferLightmap.valid() || !resources.fullscreen.valid() ||
-        !m_lightmapTexture.valid() || !m_lightmapSampler.valid() || !m_gbufferLightmapSampler.valid() ||
+        !hasLightmapTexture() || !m_lightmapSampler.valid() || !m_gbufferLightmapSampler.valid() ||
         !std::all_of(resources.gbuffer.begin(), resources.gbuffer.end(),
                      [](RenderGraphTextureHandle texture) { return texture.valid(); })) {
         return;
@@ -7153,10 +7221,11 @@ void ForwardRenderer::addSpritePass(RenderGraph& graph, const FramePassResources
     RenderGraphBuilder pass = graph.addRasterPass("Sprites");
     pass.setColorAttachment(resources.color);
     pass.readTexture(resources.depth);
-    pass.setDepthAttachment(resources.depth);
+    pass.setDepthAttachment(resources.depth, 0, true);
     pass.allowCulling(false);
-    pass.setRenderFunc([this, &scene](RenderGraphContext& context) {
-        renderSpritePass(context.encoder(), context.viewId(), context.frameBuffer(), scene);
+    pass.setRenderFunc([this, &scene, resources](RenderGraphContext& context) {
+        renderSpritePass(context.encoder(), context.viewId(), context.frameBuffer(), scene,
+                         context.texture(resources.depth));
     });
 }
 
@@ -8017,7 +8086,7 @@ bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view,
     }
     bindLightList(encoder, clusterList);
     if (lightmapped) {
-        bindLightmapTexture(encoder);
+        bindLightmapTexture(encoder, 12, first.lightmapSet);
     }
     encoder.setTexture(11, m_contactShadowSampler,
                        contactShadow.valid() ? contactShadow : m_contactShadowFallback,
@@ -8654,7 +8723,7 @@ void ForwardRenderer::renderDeferredLightmap(gfx::Encoder& encoder, bgfx::ViewId
     const gfx::ProgramHandle program =
         m_shaderLibrary.program(shader::ProgramKey{shader::PassId::DeferredLightmap, 0, 0});
     if (!program.valid() || !m_fullscreenVertexBuffer.valid() || !gbufferLightmap.valid() ||
-        !m_gbufferLightmapSampler.valid() || !m_lightmapTexture.valid() || !m_lightmapSampler.valid() ||
+        !m_gbufferLightmapSampler.valid() || !hasLightmapTexture() || !m_lightmapSampler.valid() ||
         !std::all_of(gbuffer.begin(), gbuffer.end(),
                      [](gfx::TextureHandle texture) { return texture.valid(); }) ||
         width == 0 || height == 0) {
@@ -8676,7 +8745,7 @@ void ForwardRenderer::renderDeferredLightmap(gfx::Encoder& encoder, bgfx::ViewId
     }
     encoder.setTexture(4, m_gbufferLightmapSampler, gbufferLightmap,
                        BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
-    bindLightmapTexture(encoder, 5);
+    bindLightmapSetTextures(encoder);
     encoder.setTexture(6, m_ssaoSampler, ssao.valid() ? ssao : m_ssaoFallback,
                        BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
     encoder.setVertexBuffer(0, m_fullscreenVertexBuffer);
@@ -9124,7 +9193,8 @@ void ForwardRenderer::renderGBufferLightmapPass(gfx::Encoder& encoder, bgfx::Vie
         }
         m_objectUniforms.lightLayerMask =
             Vec4(static_cast<float>(objectLayerMask),
-                 sourceMaterial.alphaMode == asset::AlphaMode::Mask ? 1.0f : 0.0f, 0.0f, 0.0f);
+                 sourceMaterial.alphaMode == asset::AlphaMode::Mask ? 1.0f : 0.0f,
+                 static_cast<float>(item.lightmapSet), 0.0f);
         m_objectBinder.upload(m_objectUniforms);
         m_materialBinder.upload(gpuMaterial.uniforms);
         encoder.setTexture(0, m_materialSamplers.baseColorMap, gpuMaterial.baseColorTexture);
@@ -9132,6 +9202,7 @@ void ForwardRenderer::renderGBufferLightmapPass(gfx::Encoder& encoder, bgfx::Vie
         encoder.setTexture(2, m_materialSamplers.normalMap, gpuMaterial.normalTexture);
         encoder.setTexture(3, m_materialSamplers.occlusionMap, gpuMaterial.occlusionTexture);
         encoder.setTexture(4, m_materialSamplers.emissiveMap, gpuMaterial.emissiveTexture);
+        bindLightmapTexture(encoder, 5, item.lightmapSet);
         bindInstancePropertyTexture(encoder, item);
         bindSkinMatrices(encoder, item);
         bindVertexBuffer(encoder, item, mesh);
@@ -9252,7 +9323,7 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
         }
         bindLightList(encoder, useCluster);
         if (lightmapped) {
-            bindLightmapTexture(encoder);
+            bindLightmapTexture(encoder, 12, item.lightmapSet);
         }
         encoder.setTexture(11, m_contactShadowSampler,
                            contactShadow.valid() ? contactShadow : m_contactShadowFallback,
@@ -9347,7 +9418,7 @@ void ForwardRenderer::renderWireframePass(gfx::Encoder& encoder, bgfx::ViewId vi
 
 void ForwardRenderer::renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
                                        gfx::FrameBufferHandle frameBuffer,
-                                       const RenderScene& scene) {
+                                       const RenderScene& scene, gfx::TextureHandle sceneDepth) {
     if (m_resources == nullptr || scene.sprites.empty()) {
         return;
     }
@@ -9371,8 +9442,10 @@ void ForwardRenderer::renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
 
     const Vec3 cameraPosition = m_viewState.cameraPosition();
     const auto distanceSquared = [&cameraPosition](const Sprite& sprite) {
-        const Vec3 position(sprite.world.values[12], sprite.world.values[13],
-                            sprite.world.values[14]);
+        const Vec3 position =
+            sprite.customSortPosition
+                ? sprite.sortPosition
+                : Vec3(sprite.world.values[12], sprite.world.values[13], sprite.world.values[14]);
         const Vec3 delta{position.x - cameraPosition.x, position.y - cameraPosition.y,
                          position.z - cameraPosition.z};
         return delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
@@ -9406,6 +9479,10 @@ void ForwardRenderer::renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
     const gfx::UniformHandle sampler = m_materialSystem.samplers().baseColorMap;
     if (!sampler.valid()) {
         return;
+    }
+    if (sceneDepth.valid() && m_depthSourceSampler.valid()) {
+        encoder.setTexture(1, m_depthSourceSampler, sceneDepth,
+                           BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
     }
 
     for (std::size_t begin = 0; begin < sorted.size();) {
@@ -9467,6 +9544,7 @@ void ForwardRenderer::renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
                 vertex.color = color;
                 vertex.alphaCutoff = sprite.alphaCutoff;
                 vertex.alphaClip = clip;
+                vertex.softDistance = sprite.softDistance;
             }
             std::uint32_t* quad = indices + index * 6u;
             const std::uint32_t base = index * 4u;
@@ -10895,10 +10973,12 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
         resources.destroyUniform(m_environmentSampler);
         m_environmentSampler = {};
     }
-    if (m_lightmapTexture.valid()) {
-        resources.destroyTexture(m_lightmapTexture);
-        m_lightmapTexture = {};
+    for (const gfx::TextureHandle texture : m_lightmapTextures) {
+        if (texture.valid()) {
+            resources.destroyTexture(texture);
+        }
     }
+    m_lightmapTextures.clear();
     if (m_lightmapFallback.valid()) {
         resources.destroyTexture(m_lightmapFallback);
         m_lightmapFallback = {};
@@ -10906,6 +10986,12 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
     if (m_lightmapSampler.valid()) {
         resources.destroyUniform(m_lightmapSampler);
         m_lightmapSampler = {};
+    }
+    for (gfx::UniformHandle& sampler : m_lightmapSetSamplers) {
+        if (sampler.valid()) {
+            resources.destroyUniform(sampler);
+            sampler = {};
+        }
     }
     if (m_gbufferLightmapSampler.valid()) {
         resources.destroyUniform(m_gbufferLightmapSampler);

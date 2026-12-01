@@ -50,6 +50,7 @@ struct RenderScene {
     std::vector<ReflectionProbe> probes;
     std::vector<Camera> cameras;
     asset::LightmapSet lightmaps;
+    std::vector<asset::LightmapSet> lightmapSets;
     Bounds bounds;
     std::uint64_t assetRevision = 0;
     std::uint64_t lightmapRevision = 0;

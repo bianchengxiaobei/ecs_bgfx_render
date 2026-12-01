@@ -17,6 +17,7 @@ void RenderWorld::reserve(std::size_t capacity) {
     m_flags.reserve(capacity);
     m_skinHandles.reserve(capacity);
     m_blendShapeWeights.reserve(capacity);
+    m_lightmapSets.reserve(capacity);
     m_slotToBatch.reserve(capacity);
     m_slotInBatch.reserve(capacity);
     m_slotListIndex.reserve(capacity);
@@ -40,6 +41,7 @@ void RenderWorld::clear() noexcept {
     m_flags.clear();
     m_skinHandles.clear();
     m_blendShapeWeights.clear();
+    m_lightmapSets.clear();
     m_slotToBatch.clear();
     m_slotInBatch.clear();
     m_slotListIndex.clear();
@@ -65,6 +67,7 @@ void RenderWorld::pushSlot() {
     m_flags.push_back(0);
     m_skinHandles.push_back(UINT32_MAX);
     m_blendShapeWeights.emplace_back();
+    m_lightmapSets.push_back(0);
     m_slotToBatch.push_back(kInvalidBatch);
     m_slotInBatch.push_back(kInvalidBatchSlot);
     m_slotListIndex.push_back(UINT32_MAX);
@@ -87,6 +90,7 @@ void RenderWorld::reserveSlot(std::uint32_t slot) {
         m_flags.resize(newSize, 0);
         m_skinHandles.resize(newSize, UINT32_MAX);
         m_blendShapeWeights.resize(newSize);
+        m_lightmapSets.resize(newSize, 0);
         m_slotToBatch.resize(newSize, kInvalidBatch);
         m_slotInBatch.resize(newSize, kInvalidBatchSlot);
         m_slotListIndex.resize(newSize, UINT32_MAX);
@@ -114,6 +118,7 @@ std::uint32_t RenderWorld::add(entt::entity entity) {
     m_slotListIndex[slot] = UINT32_MAX;
     m_skinHandles[slot] = UINT32_MAX;
     m_blendShapeWeights[slot] = {};
+    m_lightmapSets[slot] = 0;
     m_slots.emplace(entity, slot);
     ++m_liveCount;
     return slot;

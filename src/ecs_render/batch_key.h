@@ -23,6 +23,7 @@ struct BatchKey {
     std::uint16_t submesh = 0;
     std::uint16_t filterIndex = 0;
     std::uint8_t lodIndex = 0;
+    std::uint32_t lightmapSet = 0;
 
     bool operator==(const BatchKey&) const = default;
 };
@@ -43,6 +44,7 @@ struct BatchKeyHash {
         mix(key.submesh);
         mix(key.filterIndex);
         mix(key.lodIndex);
+        mix(key.lightmapSet);
 
         return static_cast<std::size_t>(hash ^ (hash >> 32));
     }

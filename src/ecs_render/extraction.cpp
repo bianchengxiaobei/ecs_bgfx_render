@@ -2,6 +2,8 @@
 
 #include "ecs/components.h"
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace hbg::ecs_render {
@@ -112,6 +114,13 @@ void extractEntity(const entt::registry& registry, RenderWorld& renderWorld,
         renderWorld.blendShapeWeights()[slot] = *weights;
     } else {
         renderWorld.blendShapeWeights()[slot] = {};
+    }
+    if (const auto* lightmap = registry.try_get<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(
+            entity)) {
+        renderWorld.lightmapSets()[slot] = static_cast<std::uint32_t>(
+            std::max(0.0f, std::floor(lightmap->value.y + 0.5f)));
+    } else {
+        renderWorld.lightmapSets()[slot] = 0;
     }
 }
 
