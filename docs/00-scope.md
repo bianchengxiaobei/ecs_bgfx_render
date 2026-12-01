@@ -58,7 +58,7 @@
 |---|---|---|
 | 蒙皮 | GPU 计算蒙皮，dense 1/2/4 + variable sparse（含 >8 influence）；CPU fallback | `$EG/.../Deformations/**`；`$HBG` compute 路径 |
 | BlendShape | GPU 计算 morph，限制目标数（D98 扩到 ≤32） | `BlendShapeDeformationSystem.cs` |
-| Lightmap | 预烘焙 color/direction/shadowMask + per-instance ST/index（M9 已接入；alpha-clip/double-sided forward、ShadowMask/Distance ShadowMask、D107 deferred color/direction、D108 deferred static mask 与 D111 renderer-side 多 LightmapSet 已支持）；不做烘焙器 | `LightMaps.cs`；`BuiltinMaterialPropertyUnity_Lightmap*` |
+| Lightmap | 预烘焙 color/direction/shadowMask + per-instance ST/index（M9 已接入；alpha-clip/double-sided forward、ShadowMask/Distance ShadowMask、D107 deferred color/direction、D108 deferred static mask、D111 renderer-side 多 LightmapSet 与 D112 chunk-owned per-LightMaps 多数组已支持）；不做烘焙器 | `LightMaps.cs`；`BuiltinMaterialPropertyUnity_Lightmap*` |
 | SH 探针 | per-instance SH + ambient/blend/custom + sidecar LPPV AABB grid（M9/T2-02；D109/D110 起 deferred SH ambient 与 ProbesOcclusion 已接入） | `Probes/LightProbeUpdateSystem.cs`、`ManageSHPropertiesSystem.cs`；HDRP `BuiltinGIUtilities.hlsl:108-126` |
 | 遮挡剔除 | Hi-Z（GPU 8x8 max-depth 回读 + CPU max chain/AABB 保守测试，至少一帧延迟），不移植 EG masked rasterizer | `$EG/Occlusion/**` 作为行为参考 |
 | 拾取/选中 | Entity ID pass + 1x1 readback + wireframe 选中轮廓（M10 首版）；slot/entity include/exclude、skinned pick/outline、框选/逐 submesh、alpha-clip 点选/框选、可选 GPU ID instancing 与 picking/selection-outline 空 include 语义已接（T2-03 Phase 1/3/4/5/6/7/8）；alpha-clip 使用 base map alpha + 有效 `_BaseColor.a`/`_AlphaCutoff`，含实例属性覆盖 | EG 的 picking include/exclude 语义；HDRP `Lit.shader:354-390` ScenePickingPass |
@@ -72,7 +72,7 @@
 - APV/Probe Volume（LPPV Phase 1 已接，APV 仍受 C04 冻结）。
 - Picking include/exclude 列表的完整语义、SelectionOutline 边界行为（T2-03 已收口；空 include 的 picking/selection-outline 差异已对齐，层级展开由调用方负责）。
 - variable sparse（含 >8 influence）、CPU fallback 与可选 CPU 变形 bounds 已接；默认 vertex-LBS 仍只读前 4。
-- 实例分块流式加载已接（T2-05 Phase 1）；AssetRegistry 句柄引用计数/chunk lease（Phase 2A）、chunk-owned glTF assetPacks（Phase 2B）、运行时资产追加/最后引用自动释放 GPU（Phase 2C/2D/2F）、source/signature 缓存失效（Phase 2E/2G）、稳定 asset/view ID 增量 GPU 同步（Phase 2G）、chunk-owned `lodGroups`（Phase 2H）、chunk-owned lightmap（Phase 2I）、异步优先级/取消任务池（Phase 2J）与 refcount 0 句柄精确 unregister（Phase 2K）已接；dormant cache 保留到显式 evict。
+- 实例分块流式加载已接（T2-05 Phase 1）；AssetRegistry 句柄引用计数/chunk lease（Phase 2A）、chunk-owned glTF assetPacks（Phase 2B）、运行时资产追加/最后引用自动释放 GPU（Phase 2C/2D/2F）、source/signature 缓存失效（Phase 2E/2G）、稳定 asset/view ID 增量 GPU 同步（Phase 2G）、chunk-owned `lodGroups`（Phase 2H）、chunk-owned lightmap per-`LightMaps` 多数组（Phase 2I/2L）、异步优先级/取消任务池（Phase 2J）与 refcount 0 句柄精确 unregister（Phase 2K）已接；dormant cache 保留到显式 evict。
 - Unity 式完整编辑器/Inspector/材质覆盖编辑 UI；本项目的应用内 DebugUI 版已在 T2-06 提供。
 - 与 Entities Graphics 更细的边界行为对齐（例如 GPU bounds readback、scene view draw modes）。
 

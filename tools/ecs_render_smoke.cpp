@@ -1566,7 +1566,8 @@ int main(int argc, char** argv) {
         group.isStatic = true;
         group.filter.motionMode = hbg::ecs::MotionVectorGenerationMode::Camera;
         if (streamLightmap) {
-            hbg::asset::ImageAsset image = makeLightmapImage();
+            hbg::asset::ImageAsset image =
+                makeLightmapImage(chunk.name == "alpha" ? 8u : 16u);
             image.name = chunk.name + ".lightmap";
             chunk.lightmaps.colors.push_back(std::move(image));
             group.hasLightmap = true;
@@ -3337,23 +3338,34 @@ int main(int argc, char** argv) {
                         static_cast<unsigned long long>(assetStats.materialReferences));
             if (streamLightmap) {
                 std::size_t wrongIndices = 0;
+                std::size_t wrongSets = 0;
                 for (const entt::entity entity : world.registry().view<
                          hbg::ecs::BuiltinMaterialPropertyUnity_LightmapIndex>()) {
                     const auto& index =
                         world.registry()
                             .get<hbg::ecs::BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
-                    if (index.value.x != 0.0f) {
+                    if (index.value.x != 0.0f || index.value.y != 0.0f) {
                         ++wrongIndices;
                     }
+                    const std::uint32_t slot = renderWorld.find(entity);
+                    if (slot == hbg::ecs_render::RenderWorld::kInvalidSlot ||
+                        renderWorld.lightmapSets()[slot] != 0) {
+                        ++wrongSets;
+                    }
                 }
-                std::printf("stream_lightmap chunks=%zu color_layers=%zu revision=%llu "
-                            "bridge_layers=%zu\n",
-                            streamStats.lightmapChunks, streamStats.lightmapLayers,
+                std::printf("stream_lightmap chunks=%zu sets=%zu color_layers=%zu "
+                            "revision=%llu bridge_sets=%zu\n",
+                            streamStats.lightmapChunks, streamStats.lightmapSets,
+                            streamStats.lightmapLayers,
                             static_cast<unsigned long long>(streamer->lightmapRevision()),
-                            bridge.scene().lightmaps.colors.size());
-                if (streamStats.lightmapChunks != 1 || streamStats.lightmapLayers != 1 ||
-                    streamer->lightmaps().colors.size() != 1 ||
-                    bridge.scene().lightmaps.colors.size() != 1 || wrongIndices != 0) {
+                            bridge.scene().lightmapSets.size());
+                if (streamStats.lightmapChunks != 1 || streamStats.lightmapSets != 1 ||
+                    streamStats.lightmapLayers != 1 ||
+                    streamer->lightmapSets().size() != 1 ||
+                    streamer->lightmapSets()[0].colors[0].name != "beta.lightmap" ||
+                    bridge.scene().lightmapSets.size() != 1 ||
+                    !bridge.scene().lightmaps.colors.empty() || wrongIndices != 0 ||
+                    wrongSets != 0) {
                     std::fprintf(stderr, "stream lightmap remap mismatch\n");
                     exitCode = 1;
                     break;
@@ -3734,9 +3746,11 @@ int main(int argc, char** argv) {
                              error.c_str());
                 exitCode = 1;
             }
-            std::printf("stream_cleanup_lightmaps color_layers=%zu\n",
-                        streamer->lightmaps().colors.size());
-            if (!streamer->lightmaps().colors.empty() ||
+            std::printf("stream_cleanup_lightmaps sets=%zu color_layers=%zu\n",
+                        streamer->lightmapSets().size(),
+                        streamStats.lightmapLayers);
+            if (!streamer->lightmapSets().empty() ||
+                !bridge.scene().lightmapSets.empty() ||
                 !bridge.scene().lightmaps.colors.empty()) {
                 std::fprintf(stderr, "stream cleanup left live lightmaps\n");
                 exitCode = 1;

@@ -20,7 +20,7 @@
 | **T2-02** | Probe Volume / APV / Light Probe Proxy Volume | `done`（LPPV Phase 1）；sidecar AABB/SH 网格 + 三线性采样 + 动态更新已接；APV 仍 `blocked`（C04 烘焙数据冻结） | P1 | M13+ | A04、资产管线、C04 解冻 |
 | **T2-03** | Picking include/exclude 完整语义、SelectionOutline 边界 | `done`；slot/entity index include/exclude、compute/CPU 蒙皮拾取/轮廓、框选、逐 submesh 轮廓、alpha-clip 点选/框选与可选 GPU ID instancing 已接；picking/selection-outline 空 include 语义已对齐，层级展开由调用方负责 | P0 | M13 | 无 |
 | **T2-04** | Sparse skinning、任意 influence、CPU skinning fallback | `done`；dense1/2/4 + variable sparse（含 >8）与 CPU fallback 已接，双后端逐字节一致；默认 vertex-LBS 仍只读前 4；变形 bounds 由 T2-07 可选处理 | P0 | M13 | 变形 buffer/资产管线 |
-| **T2-05** | 场景流式加载、SubScene 式分块加载 | `done`（Phase 1 + 2A/2B/2C/2D/2E/2F/2G/2H/2I/2J/2K）；实例 manifest/异步/chunk 引用计数、AssetRegistry lease、chunk-owned glTF、运行时追加、最后引用自动归还 pack owner、稳定 asset/view ID 增量 GPU 同步、source/signature（含外部 glTF 依赖）缓存失效、pack GPU 回收 smoke、chunk-owned `lodGroups`、chunk-owned lightmap、异步优先级/取消池与 refcount 0 句柄精确 unregister 已接 | P1 | M13+ | 资产管线、句柄生命周期 |
+| **T2-05** | 场景流式加载、SubScene 式分块加载 | `done`（Phase 1 + 2A/2B/2C/2D/2E/2F/2G/2H/2I/2J/2K/2L）；实例 manifest/异步/chunk 引用计数、AssetRegistry lease、chunk-owned glTF、运行时追加、最后引用自动归还 pack owner、稳定 asset/view ID 增量 GPU 同步、source/signature（含外部 glTF 依赖）缓存失效、pack GPU 回收 smoke、chunk-owned `lodGroups`、chunk-owned per-`LightMaps` 多数组、异步优先级/取消池与 refcount 0 句柄精确 unregister 已接 | P1 | M13+ | 资产管线、句柄生命周期 |
 | **T2-06** | 完整 Inspector / 材质覆盖编辑 UI | `done`（应用内 DebugUI；不做 Unity Editor）；可编辑 Transform/Filter/Rendering/内建与已注册自定义属性，校验/undo/redo/JSON round-trip 已完成 | P1 | M13+ | D52、D60 |
 | **T2-07** | 变形后 bounds 更新 | `done`；可选 CPU 精确重算，默认关闭；GPU readback 未做 | P1 | M13 | T2-04 |
 | **T2-08** | 更细的 EG 边界行为（场景视图 draw modes 等） | `frozen`；Unity SceneView/Editor 不在本项目范围；只做应用内等价项 | P2 | 按需 | 无 Unity Editor |
@@ -170,7 +170,7 @@
 - `SceneStreamer` 支持 sync `load`/`loadFile`、async `requestLoad` + `poll`、`release` 引用计数；同一块重复 acquire 不重复导入；异步 worker 只读 sidecar/`.ecsinst`，提交在拥有 ECS World 的线程完成。
 - 失败回滚：`importInstanceGroup` 增加可选 imported entities 输出；chunk 内任一 group 导入失败时销毁本 chunk 已创建实体，异步解析失败/取消不留下实体；修复后同一 name 可重试。
 - 卸载销毁 chunk 实体；`DirtyObserver`/`extractDirty` 走既有 removal → `RetiredBatchSlot` → `BatchBuilder` release/复用路径。单测把 `RenderWorld` free-slot 复用与 `BatchTable` release 组合验证。
-- 限制：无 `assetPacks` 时 mesh/material/texture 仍由场景级 `AssetRegistry` 共享且不按 chunk 释放；`lodGroups` 已在 Phase 2H、chunk lightmap 已在 Phase 2I 接入 chunk 流式；后台优先级/取消任务池已由 Phase 2J 补齐。
+- 限制：无 `assetPacks` 时 mesh/material/texture 仍由场景级 `AssetRegistry` 共享且不按 chunk 释放；`lodGroups` 已在 Phase 2H、chunk lightmap 已在 Phase 2I/2L 以 per-chunk `LightmapSet` 接入 chunk 流式；后台优先级/取消任务池已由 Phase 2J 补齐。
 - 关闭条件满足：重复加载/卸载、异步失败回滚、1M 切换后 `resource-live live=0`。
 
 **已做（2026-11-24，Phase 2A：AssetRegistry 句柄引用计数）**
@@ -235,15 +235,15 @@
 - 限制：只支持单层 LOD group，`parentGroup` 为空，不实现 deep HLOD（EG 也对 deep HLOD 抛 `NotImplementedException`）；每级距离使用 sidecar `size`，不乘 group transform scale；流式批处理没有 group 层级变换，因此实例 LOD 距离使用每个实例的平移参考点，而不是 EG 的共享 group world reference。所有 LOD 级资源随 chunk 加载/卸载，不做“只驻留当前级”。
 - 单测覆盖 sidecar size/referencePoint/material 解析、重复/未知/递减校验、`createLODGroupEntity` 距离、`importEcsSidecar` 逐级实体和 `SceneStreamer` 逐级实体、mask/range/material 映射、卸载销毁 group/子实体与 lease 归还。
 
-**已做（2026-11-24，Phase 2I：chunk-owned lightmap）**
+**已做（2026-11-24/12-01，Phase 2I/2L：chunk-owned lightmap per-`LightMaps` 多数组）**
 
-- 参考 EG `LightMaps.cs:13-114`：一个 `LightMaps` 按 color/direction/shadowMask 组合数组，`RenderMeshBakingContext.cs:128-187` 按内容 hash 去重并为 renderer 分配 lightmap index；本项目把多个 chunk 的层合并到一个全局 `LightmapSet`，每个 chunk 得到连续 base。
+- 参考 EG `LightMaps.cs:13-114`：一个 `LightMaps` 按 color/direction/shadowMask 组合数组；`RenderMeshBakingContext.cs:128-187` 按内容 hash 去重并为 renderer 分配 lightmap index。本项目采用 per-chunk `LightmapSet`，不跨 chunk 去重。
 - `SceneChunk` 增加 `asset::LightmapSet lightmaps`；`loadSceneChunkFile` 在异步 worker 内按 chunk sidecar 目录执行 `loadLightmapSet`，移除“chunk 不允许 lightmap”的旧限制。
-- `SceneStreamer` 提交时校验 chunk lightmap 的尺寸、color format、direction/shadowMask 布局与现有 atlas 一致；不兼容时整块失败并回滚，不改变已有 atlas/实体/资产引用。兼容时追加 color/direction/shadowMask 层，记录 `Entry.lightmapBase/lightmapLayerCount`，并将实例 `lightmapIndex` 加上 base。
-- 卸载/失败/取消时 `removeChunkLightmaps` 删除对应层、压缩 atlas，并把仍存活 chunk 的 `BuiltinMaterialPropertyUnity_LightmapIndex` 减去删除层数后 `registry.patch`；`DirtyObserver` 新增 lightmap ST/index 的 update/construct/destroy 监听，确保属性纹理重传。
-- `SceneStreamerStats` 增加 `lightmapChunks/lightmapLayers/lightmapDirectionLayers/lightmapShadowMaskLayers`；暴露 `SceneStreamer::lightmaps()/lightmapRevision()`。
-- `EcsRenderSceneBridge::setLightmaps/syncLightmaps` 把 atlas 与 revision 写入 `RenderScene`；`ForwardRenderer::render` 在 `lightmapRevision` 变化时重建 packed Texture2DArray。chunk 变更后调用方必须执行 `syncLightmaps`。
-- 限制：所有 chunk lightmap 必须同尺寸/同 color format/同 aux 布局；使用单个全局 atlas，不实现 EG 的 per-`LightMaps` 多数组与 per-array 材质变体；卸载压缩会遍历仍存活 chunk 实体并 patch 索引，适合低频 chunk 切换，不是逐帧路径。
+- `SceneStreamer` 每个 chunk 保留独立 set，记录 `Entry.lightmapSet/lightmapLayerCount`；只要求 direction/shadowMask 布局一致，允许不同尺寸/格式；最多 8 个 active set，超出时整块失败并回滚。实例 `lightmapSet` 指向 chunk set、`lightmapIndex` 保持 chunk 内层号。
+- 卸载/失败/取消时 `removeChunkLightmaps` 删除对应 set，并对仍存活且 `lightmapSet > removed` 的实体执行 `LightmapIndex.y -= 1` + `registry.patch`；`DirtyObserver` 的 lightmap ST/index 监听确保属性纹理重传。
+- `SceneStreamerStats` 增加 `lightmapChunks/lightmapSets/lightmapLayers/lightmapDirectionLayers/lightmapShadowMaskLayers`；暴露 `SceneStreamer::lightmapSets()/lightmapRevision()`。
+- `EcsRenderSceneBridge::setLightmapSets/syncLightmaps` 把 per-chunk sets 与 revision 写入 `RenderScene.lightmapSets`；`ForwardRenderer::render` 在 `lightmapRevision` 变化时逐 set 重建 packed Texture2DArray。chunk 变更后调用方必须执行 `syncLightmaps`。
+- 限制：最多 8 个 active set；所有 set 仍需同 direction/shadowMask 布局；不实现 EG per-array 材质变体；卸载压缩会遍历仍存活 chunk 实体并 patch set index，适合低频 chunk 切换，不是逐帧路径。
 
 **已做（2026-11-24，Phase 2J：异步优先级/取消任务池）**
 
@@ -264,10 +264,10 @@
 
 **验证**
 
-- `ecs_graphics_tests` 新增 manifest 解析/重复名拒绝、chunk 引用计数与 slot/BatchTable 复用、异步成功/失败 group 回滚/重试、AssetRegistry acquire/release/stats/稳定 ID、chunk asset lease、失败不改变引用、析构归还；另覆盖 sidecar assetPacks 解析/重复名、glTF pack 加载、本地 mesh/material 名覆盖场景资产、release 后 refs 归零与 bridge 压缩、同句柄重载复用、同路径 glTF 版本变化/同名 chunk 换 source/外部 `.bin` 变化的缓存失效、bridge 初始化后资产追加、最后引用释放后自动压缩与 material 重映射、压缩后稳定 image/material/mesh ID 保持、chunk-owned LOD group 逐级导入/销毁与租约归还、chunk lightmap sidecar 加载/atlas 合并/卸载重映射/不兼容拒绝/bridge revision、priority task pool 高优先级/FIFO/重排/取消、SceneStreamer async 优先级/cancel/reload/release-cancel、AssetRegistry 按句柄 unregister 与 evict/invalidation/析构退休；当前 **254/16603**。
+- `ecs_graphics_tests` 新增 manifest 解析/重复名拒绝、chunk 引用计数与 slot/BatchTable 复用、异步成功/失败 group 回滚/重试、AssetRegistry acquire/release/stats/稳定 ID、chunk asset lease、失败不改变引用、析构归还；另覆盖 sidecar assetPacks 解析/重复名、glTF pack 加载、本地 mesh/material 名覆盖场景资产、release 后 refs 归零与 bridge 压缩、同句柄重载复用、同路径 glTF 版本变化/同名 chunk 换 source/外部 `.bin` 变化的缓存失效、bridge 初始化后资产追加、最后引用释放后自动压缩与 material 重映射、压缩后稳定 image/material/mesh ID 保持、chunk-owned LOD group 逐级导入/销毁与租约归还、chunk lightmap sidecar 加载/per-chunk set/卸载重映射/布局不兼容拒绝/8-set 上限/bridge revision、priority task pool 高优先级/FIFO/重排/取消、SceneStreamer async 优先级/cancel/reload/release-cancel、AssetRegistry 按句柄 unregister 与 evict/invalidation/析构退休；本次相关 lightmap/SceneStreamer **32/710**（未重跑全量）。
 - smoke `--stream-test=N`：alpha → beta 两块各 N 实例；输出 `stream_switch chunks=2 instances=1000000 live_slots=1000000 batch_live=1000000`、`stream_assets leases=2 mesh_refs=2 material_refs=2`、`stream_cleanup entities=0 live_slots=0`、`stream_cleanup_assets leases=0 mesh_refs=1 material_refs=1`；D3D11/Vulkan 1M 均 `resource-live live=0 leaked=0`。
 - smoke `--stream-pack-test=N`：alpha/beta 使用 chunk-owned glTF pack（含外部 TGA 纹理），cleanup 输出 `stream_cleanup_gpu mesh_uploads=2 mesh_releases=2 material_releases=2 texture_releases=2`，随后 `resource-live live=0 leaked=0`。
-- smoke `--stream-test=N --stream-lightmap`：beta 追加为第二层、alpha 释放后 atlas 压缩，输出 `stream_lightmap chunks=1 color_layers=1`、`stream_cleanup_lightmaps color_layers=0`、`resource-live live=0 leaked=0`。
+- smoke `--stream-test=N --stream-lightmap`：alpha 8×8 与 beta 16×16 作为两个 per-chunk set，beta 加载后释放 alpha，压缩 set 数组并把 beta `LightmapIndex.y` 从 1 重映射到 0；输出 `stream_lightmap chunks=1 sets=1 color_layers=1`、`stream_cleanup_lightmaps sets=0 color_layers=0`、`resource-live live=0 leaked=0`。
 - CI 新增 `stream-switch-1m-d3d11`/`stream-switch-1m-vulkan`、`stream-pack-d3d11`/`stream-pack-vulkan`、`stream-lightmap-d3d11`/`stream-lightmap-vulkan`，并校验上述 asset lease/GPU 回收/lightmap 行。
 
 **关闭条件**
@@ -275,7 +275,7 @@
 - 支持分块加载/卸载、重复加载同一块、异步加载失败回滚；1M 实例流式切换后 `resource-live live=0`。
 - 异步请求支持 priority/FIFO 调度、pending 取消与 active 结果丢弃；取消/失败不提交实体、资产 lease 或 lightmap。`SceneStreamer` 析构取消 pending 并 join active worker。
 - 卸载不触发 use-after-free；batch/slot 回收与 `BatchTable` 稳定性测试组合通过。
-- Phase 2 后续：Phase 2E/2F/2G 已让同名 chunk 在 source/signature（含外部 glTF 依赖）变化时替换 cache，最后引用释放时自动降到 dormant，并基于稳定 asset/view ID 增量释放/复用 GPU 资源；Phase 2H 已让 chunk-owned `lodGroups` 随 chunk 加载/卸载并生成 per-instance mask/range；Phase 2I 已让 chunk-owned lightmap 合并到 atlas、卸载时压缩并重映射；Phase 2J 已提供异步优先级/取消池；Phase 2K 已补 refcount 0 句柄的精确 unregister。槽位数组不压缩、不复用，保留旧句柄失效语义。
+- Phase 2 后续：Phase 2E/2F/2G 已让同名 chunk 在 source/signature（含外部 glTF 依赖）变化时替换 cache，最后引用释放时自动降到 dormant，并基于稳定 asset/view ID 增量释放/复用 GPU 资源；Phase 2H 已让 chunk-owned `lodGroups` 随 chunk 加载/卸载并生成 per-instance mask/range；Phase 2I/2L 已让 chunk-owned lightmap 使用 per-chunk set、卸载时压缩 set 并重映射 `LightmapIndex.y`；Phase 2J 已提供异步优先级/取消池；Phase 2K 已补 refcount 0 句柄的精确 unregister。槽位数组不压缩、不复用，保留旧句柄失效语义。
 
 ### T2-06 完整 Inspector / 材质覆盖编辑 UI
 
@@ -397,7 +397,7 @@
 2. **T2-03**：slot/entity index include/exclude、蒙皮拾取/轮廓、框选、逐 submesh、alpha-clip 拾取、可选 GPU ID instancing 与 picking/selection-outline 空 include 语义已接；层级展开由调用方负责。
 3. **T2-04**：dense + variable sparse（含 >8）+ CPU fallback 已接；T2-07 可选 deformed bounds 已接。
 4. **T2-02**：LPPV Phase 1 已接（AABB/SH 网格、三线性采样、动态更新）；APV 继续等待 C04 重新决策。
-5. **T2-06**：应用内 Inspector 与材质覆盖编辑已完成（内建/自定义属性、校验、undo/redo、增量迁移、清除 0 diff）；T2-05 Phase 2A/2B/2C/2D/2E/2F/2G/2H/2I/2J/2K 已接 AssetRegistry 句柄引用计数、chunk-owned glTF assetPacks、运行时资产追加、最后引用自动归还 pack owner、稳定 asset/view ID 增量 GPU 同步、source/signature（含外部 glTF 依赖）缓存失效、dormant cache 重载、GPU 回收 smoke、chunk-owned `lodGroups`、chunk-owned lightmap、异步优先级/取消池与 refcount 0 句柄精确 unregister；T2-08 按内容制作/工具需求继续排期。
+5. **T2-06**：应用内 Inspector 与材质覆盖编辑已完成（内建/自定义属性、校验、undo/redo、增量迁移、清除 0 diff）；T2-05 Phase 2A/2B/2C/2D/2E/2F/2G/2H/2I/2J/2K/2L 已接 AssetRegistry 句柄引用计数、chunk-owned glTF assetPacks、运行时资产追加、最后引用自动归还 pack owner、稳定 asset/view ID 增量 GPU 同步、source/signature（含外部 glTF 依赖）缓存失效、dormant cache 重载、GPU 回收 smoke、chunk-owned `lodGroups`、chunk-owned per-`LightMaps` 多数组、异步优先级/取消池与 refcount 0 句柄精确 unregister；T2-08 按内容制作/工具需求继续排期。
 
 ## 7. DoD
 
