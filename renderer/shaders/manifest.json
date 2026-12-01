@@ -781,6 +781,10 @@
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
         "fragment": "build/dxbc/deferred_lightmap.fs.bin"
       },
+      "deferredShAmbient": {
+        "vertex": "build/dxbc/depth_pyramid.vs.bin",
+        "fragment": "build/dxbc/deferred_sh_ambient.fs.bin"
+      },
       "ssao": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
         "fragment": "build/dxbc/ssao.fs.bin"
@@ -1825,6 +1829,10 @@
       "deferredLightmap": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
         "fragment": "build/spirv/deferred_lightmap.fs.bin"
+      },
+      "deferredShAmbient": {
+        "vertex": "build/spirv/depth_pyramid.vs.bin",
+        "fragment": "build/spirv/deferred_sh_ambient.fs.bin"
       },
       "ssao": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",

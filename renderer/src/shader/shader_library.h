@@ -129,6 +129,7 @@ class ShaderLibrary {
         PassFiles decalClear;
         PassFiles deferredLighting;
         PassFiles deferredLightmap;
+        PassFiles deferredShAmbient;
         PassFiles ssao;
         PassFiles ssaoBlur;
         PassFiles ssaoTemporal;

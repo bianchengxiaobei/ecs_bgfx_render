@@ -462,6 +462,7 @@ class ForwardRenderer {
     void addSSGIPasses(RenderGraph& graph, FramePassResources& resources);
     void addDeferredLightingPass(RenderGraph& graph, const FramePassResources& resources);
     void addDeferredLightmapPass(RenderGraph& graph, const FramePassResources& resources);
+    void addDeferredSHAmbientPass(RenderGraph& graph, const FramePassResources& resources);
     void recordForwardFrame(RenderGraph& graph, FramePassResources& resources, const RenderScene& scene,
                             DebugDisplayMode debugMode, bool materialDebug);
     void recordDeferredFrame(RenderGraph& graph, FramePassResources& resources, const RenderScene& scene,
@@ -516,8 +517,8 @@ class ForwardRenderer {
                            const RenderScene& scene, bool decals);
     void renderGBufferLightmapPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                                     const RenderScene& scene);
-    void renderGBufferShadowMask(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
-                                 uint16_t width, uint16_t height, gfx::TextureHandle gbufferLightmap);
+    void renderGBufferShadowMask(gfx::Encoder& encoder, bgfx::ViewId view,
+                                 gfx::FrameBufferHandle frameBuffer);
     void renderGBufferClear(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                             bool useShader);
     void renderDecalClear(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer);
@@ -575,6 +576,11 @@ class ForwardRenderer {
                                 uint16_t width, uint16_t height,
                                 const std::array<gfx::TextureHandle, 4>& gbuffer,
                                 gfx::TextureHandle gbufferLightmap, gfx::TextureHandle ssao);
+    void renderDeferredSHAmbient(gfx::Encoder& encoder, bgfx::ViewId view,
+                                 gfx::FrameBufferHandle frameBuffer, uint16_t width, uint16_t height,
+                                 const std::array<gfx::TextureHandle, 4>& gbuffer,
+                                 gfx::TextureHandle depthPyramid, gfx::TextureHandle gbufferLightmap,
+                                 gfx::TextureHandle environment, gfx::TextureHandle ssao);
     void renderDeferredLighting(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                                 gfx::TextureHandle depthPyramid, const std::array<gfx::TextureHandle, 4>& gbuffer,
                                 gfx::TextureHandle lightData,

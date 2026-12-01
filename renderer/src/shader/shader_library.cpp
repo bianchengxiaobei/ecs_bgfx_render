@@ -233,6 +233,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto decalClear = backend->find("decalClear");
     const auto deferredLighting = backend->find("deferredLighting");
     const auto deferredLightmap = backend->find("deferredLightmap");
+    const auto deferredShAmbient = backend->find("deferredShAmbient");
     const auto ssao = backend->find("ssao");
     const auto ssaoBlur = backend->find("ssaoBlur");
     const auto ssaoTemporal = backend->find("ssaoTemporal");
@@ -320,6 +321,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
         gbufferShadowMask == backend->end() ||
         deferredLighting == backend->end() ||
         deferredLightmap == backend->end() ||
+        deferredShAmbient == backend->end() ||
         ssao == backend->end() || ssaoBlur == backend->end() || ssaoTemporal == backend->end() ||
         ssaoUpsample == backend->end() || debugSsao == backend->end() || ssrTrace == backend->end() ||
         ssrTemporal == backend->end() || ssrComposite == backend->end() ||
@@ -502,6 +504,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.decalClear = readFiles(*decalClear, false);
     m_files.deferredLighting = readFiles(*deferredLighting, false);
     m_files.deferredLightmap = readFiles(*deferredLightmap, false);
+    m_files.deferredShAmbient = readFiles(*deferredShAmbient, false);
     m_files.ssao = readFiles(*ssao, false);
     m_files.ssaoBlur = readFiles(*ssaoBlur, false);
     m_files.ssaoTemporal = readFiles(*ssaoTemporal, false);
@@ -612,6 +615,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.decalClear.fragments.empty() && !m_files.deferredLighting.vertex.empty() &&
               !m_files.deferredLighting.fragments.empty() &&
               !m_files.deferredLightmap.vertex.empty() && !m_files.deferredLightmap.fragments.empty() &&
+              !m_files.deferredShAmbient.vertex.empty() && !m_files.deferredShAmbient.fragments.empty() &&
               !m_files.ssao.vertex.empty() &&
               !m_files.ssao.fragments.empty() && !m_files.ssaoBlur.vertex.empty() &&
               !m_files.ssaoBlur.fragments.empty() && !m_files.ssaoTemporal.vertex.empty() &&
@@ -1051,6 +1055,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::DeferredLightmap:
         files = &m_files.deferredLightmap;
+        variant = 0;
+        break;
+    case PassId::DeferredSHAmbient:
+        files = &m_files.deferredShAmbient;
         variant = 0;
         break;
     case PassId::SSAO:

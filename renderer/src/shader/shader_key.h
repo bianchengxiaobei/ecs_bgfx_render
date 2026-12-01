@@ -92,6 +92,7 @@ enum class PassId : uint8_t {
     DecalClear,
     DeferredLighting,
     DeferredLightmap,
+    DeferredSHAmbient,
     SSAO,
     SSAOBlur,
     SSAOTemporal,

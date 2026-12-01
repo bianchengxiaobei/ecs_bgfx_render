@@ -619,6 +619,9 @@ def main() -> int:
         deferred_lightmap_fragment = backend_root / "deferred_lightmap.fs.bin"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/deferred_lightmap.fs.sc",
                        deferred_lightmap_fragment, "fragment", backend, [], args.force, newest_input)
+        deferred_sh_ambient_fragment = backend_root / "deferred_sh_ambient.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/deferred_sh_ambient.fs.sc",
+                       deferred_sh_ambient_fragment, "fragment", backend, [], args.force, newest_input)
 
         ssao_fragment = backend_root / "ssao.fs.bin"
         ssao_blur_fragment = backend_root / "ssao_blur.fs.bin"
@@ -1356,6 +1359,10 @@ def main() -> int:
             "deferredLightmap": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": deferred_lightmap_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "deferredShAmbient": {
+                "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": deferred_sh_ambient_fragment.relative_to(root / "shaders").as_posix(),
             },
             "ssao": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
