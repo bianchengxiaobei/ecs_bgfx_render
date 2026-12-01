@@ -193,7 +193,7 @@ struct LightmapST { float4 value; };
 - `ForwardRenderer` 将 color/direction/shadowMask 按每 lightmap 的固定顺序打包进同一个 `s_lightmapColor` Texture2DArray（stage 12），`u_pass_lightmapParams = (stride, hasDirection, hasShadowMask, colorLayers)`；RGBA8 aux 与 RGBA32F color 混合时统一转换到 float 或 RGBA8。
 - `forward_lightmap_instanced.fs.sc`：`lmUV = uv1 * st.xy + st.zw`，`layerStride` 来自 `u_pass_lightmapParams.x`；先从 ambient 中减去 diffuse（保留环境 specular），再加 `lightmap * baseColor * (1-metallic)`；direction 存在时再乘 `halfLambert / directionality`。shadowMask 在 light loop 前采样，`occlusionMaskChannel` 通过 light-data texel 6.w 接入；正值表示 ShadowMask 模式，负值表示 Distance ShadowMask 模式；`ProbesOcclusion` 在非 lightmap 的 `forward_basecolor[_alpha]_texture` 中写入 `SurfaceData.shadowMask`。
 - T2-05 Phase 2I 起，`SceneChunk.lightmaps` 可在 worker 内加载；`SceneStreamer` 把各 chunk 的 color/direction/shadowMask 层按兼容布局合并到单个 atlas，实例索引按 chunk base 偏移；卸载时压缩 atlas 并对存活实例 patch `BuiltinMaterialPropertyUnity_LightmapIndex`。bridge 通过 `lightmapRevision` 让 `ForwardRenderer` 重建 packed array。
-- 限制：D107 起 lightmap-only batch 走 GBuffer + `DeferredLightmap` pass；SH batch 仍走 `ForwardOnly`；deferred direct light 的 static shadowMask 已由 D108 接入（方向光 PCSS 时跳过），混合场景的其余物体仍走 deferred；shadowMask 支持 HDRP ShadowMask 与 Distance ShadowMask 两种模式；D108 重编 deferred lighting 后 lightmap forward 与 deferred 均启用距离模式，其他 forward/basecolor 消费者仍需下一次全量 shader build；lightmap 属性 batch 的 forward texture shader 已覆盖 alpha-clip 与 double-sided（D87），normal/mask map 已由 D104 提供 4 个 forward lightmap 变体（deferred 由 D107 支持）；UV1 优先使用 mesh 自带数据；D100 起缺失 UV1 的 mesh view 由 `Mesh::generateLightmapUVs()` 生成：D101 对多面 mesh 逐 face 网格 unwrap，D102 扩到 skinned/morph 并统一 texel density，D103 改为 shelf packing；其余按 bounds 两个最大轴投影，均非完整 lightmap unwrap。chunk lightmap 使用单全局 atlas，所有 chunk 必须同尺寸/同 color format/同 aux 布局；不实现 EG 的多 `LightMaps` 数组或 per-array 材质变体。
+- 限制：D107 起 lightmap-only batch 走 GBuffer + `DeferredLightmap` pass；D109 起 SH batch 也保留在 GBuffer，由 `GBufferLightmap` 写 SH irradiance、`GBufferShadowMask` 写入 static-lighting aux，再由 `DeferredLighting` 应用；deferred direct light 的 static shadowMask 已由 D108 接入（方向光 PCSS 时跳过），混合场景的其余物体仍走 deferred；shadowMask 支持 HDRP ShadowMask 与 Distance ShadowMask 两种模式；D108 重编 deferred lighting 后 lightmap forward 与 deferred 均启用距离模式，其他 forward/basecolor 消费者仍需下一次全量 shader build；lightmap 属性 batch 的 forward texture shader 已覆盖 alpha-clip 与 double-sided（D87），normal/mask map 已由 D104 提供 4 个 forward lightmap 变体（deferred 由 D107 支持）；UV1 优先使用 mesh 自带数据；D100 起缺失 UV1 的 mesh view 由 `Mesh::generateLightmapUVs()` 生成：D101 对多面 mesh 逐 face 网格 unwrap，D102 扩到 skinned/morph 并统一 texel density，D103 改为 shelf packing；其余按 bounds 两个最大轴投影，均非完整 lightmap unwrap。chunk lightmap 使用单全局 atlas，所有 chunk 必须同尺寸/同 color format/同 aux 布局；不实现 EG 的多 `LightMaps` 数组或 per-array 材质变体。
 
 ## 4. SH 探针
 
@@ -232,7 +232,7 @@ struct ProxyVolumeProbeTag { uint32_t volumeIndex; };
 
 - 不做 Probe Volume/APV（T2-02 APV 仍 blocked）；LPPV Phase 1 已接，但只在实体原点采样，不是逐像素 3D texture 采样。
 - 不做 Unity 探针网格资产格式；sidecar 自定义 AABB/SH 网格或四面体探针。
-- 当前 SH 只影响 forward lit；deferred 场景下 SH batch 改走 `ForwardOnly` pass，其余 deferred 物体仍使用全局 ambient；lightmap 已由 D107 支持 deferred color/direction，D108 起 static shadowMask 也进入 deferred direct light（方向光 PCSS 时跳过）。`ProbesOcclusion` 已保存/插值，并在非 lightmap 的 forward texture shader 中通过 per-light selector 应用。
+- D109 起 SH ambient 也进入 deferred：`GBufferLightmap` 写入 SH irradiance，`GBufferShadowMask` 生成 RGBA16F static-lighting aux，`DeferredLighting` 在 stage 12 解码并保留环境 specular。当前 deferred SH 仍不应用 `ProbesOcclusion`（只在非 lightmap 的 forward texture shader 中通过 per-light selector 应用），SH+lightmap 像素以 lightmap 优先，方向光 PCSS 时 SH 回退全局 ambient；lightmap 已由 D107 支持 deferred color/direction，D108 起 static shadowMask 也进入 deferred direct light（方向光 PCSS 时跳过）。
 
 ### 4.5 当前实现（M9 + T2-02 LPPV）
 
@@ -240,7 +240,7 @@ struct ProxyVolumeProbeTag { uint32_t volumeIndex; };
 - `sidecar` 支持 `ecs.probes { positions, sh, tetrahedra }`、`ecs.probeVolumes[]` 与 `instanceGroups[].probe`；`custom` 写 `BuiltinMaterialPropertyUnity_SHCoefficients`，`blend` 写插值结果，`proxyVolume` 写三线性采样结果 + `ProxyVolumeProbeTag`，`ambient` 仅标记。
 - `unity_SHCoefficients` 注册为 instance property，texel 7–14；`kInstanceSHPropertyMask = 1 << 6`；SH batch 强制 `InstancePropertyTexture`。
 - `--probe=ambient|custom|blend|volume` smoke：custom 使用固定 `(0.55,0.80,0.65)` ambient SH；blend 使用 8 个立方体角探针 + 6 个四面体；volume 使用 2×2×2 LPPV 网格。D3D11/Vulkan 截图一致。
-- deferred 路由：`EcsBatchDrawSource` 只对带 SH 属性的 opaque batch 去掉 `Forward`/`GBuffer` pass、加上 `ForwardOnly`；lightmap-only batch 已由 D107 保留在 GBuffer，并在 deferred lighting 后由 `DeferredLightmap` 叠加 baked color/direction；D108 另外在 `GBufferLightmap` 后由 `GBufferShadowMask` 生成屏幕空间静态 mask，deferred lighting 通过 stage 12 应用。SH batch 仍不走 GBuffer，避免增加 per-instance SH 附件。
+- deferred 路由：`EcsBatchDrawSource` 不再把 SH batch 改成 `ForwardOnly`；SH batch 保留 `Forward`/`GBuffer`，在 deferred 下由 `GBufferLightmap` 写 SH irradiance，`GBufferShadowMask` 在 `GBufferLightmap` 后生成 RGBA16F static-lighting aux（SH 标记 4、lightmap mask 2..2.5），deferred lighting 通过 stage 12 应用。lightmap-only batch 已由 D107 保留在 GBuffer，并由 `DeferredLightmap` 叠加 baked color/direction；D108 的 static mask 与 D109 的 SH ambient 共用该 aux，不增加 sampler 或第五个 GBuffer MRT。
 
 ## 5. 与剔除/绘制的集成
 

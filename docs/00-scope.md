@@ -58,8 +58,8 @@
 |---|---|---|
 | 蒙皮 | GPU 计算蒙皮，dense 1/2/4 + variable sparse（含 >8 influence）；CPU fallback | `$EG/.../Deformations/**`；`$HBG` compute 路径 |
 | BlendShape | GPU 计算 morph，限制目标数（D98 扩到 ≤32） | `BlendShapeDeformationSystem.cs` |
-| Lightmap | 预烘焙 color/direction/shadowMask + per-instance ST/index（M9 已接入；alpha-clip/double-sided forward、ShadowMask/Distance ShadowMask（当前 lightmap forward）已支持）；不做烘焙器 | `LightMaps.cs`；`BuiltinMaterialPropertyUnity_Lightmap*` |
-| SH 探针 | per-instance SH + ambient/blend/custom + sidecar LPPV AABB grid（M9/T2-02；forward lit，deferred 走 ForwardOnly fallback） | `Probes/LightProbeUpdateSystem.cs`、`ManageSHPropertiesSystem.cs`；HDRP `BuiltinGIUtilities.hlsl:108-126` |
+| Lightmap | 预烘焙 color/direction/shadowMask + per-instance ST/index（M9 已接入；alpha-clip/double-sided forward、ShadowMask/Distance ShadowMask、D107 deferred color/direction 与 D108 deferred static mask 已支持）；不做烘焙器 | `LightMaps.cs`；`BuiltinMaterialPropertyUnity_Lightmap*` |
+| SH 探针 | per-instance SH + ambient/blend/custom + sidecar LPPV AABB grid（M9/T2-02；D109 起 deferred SH ambient 已接入，ProbesOcclusion 仍仅 forward） | `Probes/LightProbeUpdateSystem.cs`、`ManageSHPropertiesSystem.cs`；HDRP `BuiltinGIUtilities.hlsl:108-126` |
 | 遮挡剔除 | Hi-Z（GPU 8x8 max-depth 回读 + CPU max chain/AABB 保守测试，至少一帧延迟），不移植 EG masked rasterizer | `$EG/Occlusion/**` 作为行为参考 |
 | 拾取/选中 | Entity ID pass + 1x1 readback + wireframe 选中轮廓（M10 首版）；slot/entity include/exclude、skinned pick/outline、框选/逐 submesh、alpha-clip 点选/框选、可选 GPU ID instancing 与 picking/selection-outline 空 include 语义已接（T2-03 Phase 1/3/4/5/6/7/8）；alpha-clip 使用 base map alpha + 有效 `_BaseColor.a`/`_AlphaCutoff`，含实例属性覆盖 | EG 的 picking include/exclude 语义；HDRP `Lit.shader:354-390` ScenePickingPass |
 | 编辑器 | DebugUI Entity Inspector（T2-06 可编辑 Transform/Filter/Rendering/材质属性）+ JSON 材质覆盖编辑 | `EntitiesGraphicsEditorTools.cs`、`EntitiesGraphicsStatsDrawer.cs` |

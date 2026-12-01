@@ -477,7 +477,7 @@ TEST_CASE("EcsBatchDrawSource routes unlit materials through the forward-only pa
     CHECK(transparent.size() == 0);
 }
 
-TEST_CASE("EcsBatchDrawSource routes SH forward-only and lightmap through GBuffer") {
+TEST_CASE("EcsBatchDrawSource routes SH and lightmap through GBuffer") {
     ecs::World world;
     const entt::entity shEntity = makeRenderable(world.registry(), -1.0f);
     const entt::entity lightmapEntity = makeRenderable(world.registry(), 0.0f);
@@ -527,17 +527,17 @@ TEST_CASE("EcsBatchDrawSource routes SH forward-only and lightmap through GBuffe
     source.rebuild();
     REQUIRE(source.items().size() == 3);
 
-    std::uint32_t forwardOnlyCount = 0;
+    std::uint32_t shCount = 0;
     std::uint32_t gbufferCount = 0;
     std::uint32_t lightmapCount = 0;
     for (const render::DrawItem& item : source.items()) {
         const bool hasSH = (item.instancePropertyMask & kInstanceSHPropertyMask) != 0;
         const bool hasLightmap = (item.instancePropertyMask & kInstanceLightmapPropertyMask) != 0;
         if (hasSH) {
-            ++forwardOnlyCount;
-            CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::ForwardOnly)) != 0);
-            CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::Forward)) == 0);
-            CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::GBuffer)) == 0);
+            ++shCount;
+            CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::ForwardOnly)) == 0);
+            CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::Forward)) != 0);
+            CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::GBuffer)) != 0);
             CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::DepthOnly)) != 0);
             CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::ShadowCaster)) != 0);
         } else {
@@ -552,7 +552,7 @@ TEST_CASE("EcsBatchDrawSource routes SH forward-only and lightmap through GBuffe
             }
         }
     }
-    CHECK(forwardOnlyCount == 1);
+    CHECK(shCount == 1);
     CHECK(gbufferCount == 2);
     CHECK(lightmapCount == 1);
 
@@ -573,12 +573,12 @@ TEST_CASE("EcsBatchDrawSource routes SH forward-only and lightmap through GBuffe
     desc.passTags = render::kForwardOnlyOpaquePassMask;
     render::DrawList forwardOnly;
     forwardOnly.buildFromSource(source, viewState, desc);
-    CHECK(forwardOnly.size() == 1);
+    CHECK(forwardOnly.size() == 0);
 
     desc.passTags = render::shaderPassMask(render::ShaderPass::GBuffer);
     render::DrawList gbuffer;
     gbuffer.buildFromSource(source, viewState, desc);
-    CHECK(gbuffer.size() == 2);
+    CHECK(gbuffer.size() == 3);
 
     desc.passTags = render::kForwardPassMask;
     render::DrawList opaque;

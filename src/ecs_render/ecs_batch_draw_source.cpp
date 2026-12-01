@@ -35,15 +35,7 @@ const asset::Skin& morphOnlySkin() {
     return skin;
 }
 
-void routeLightingPropertiesToForwardOnly(render::DrawItem& item) {
-    if (item.transparent || !item.persistentInstances ||
-        (item.instancePropertyMask & kInstanceSHPropertyMask) == 0) {
-        return;
-    }
-    item.passMask &= ~(render::shaderPassMask(render::ShaderPass::Forward) |
-                       render::shaderPassMask(render::ShaderPass::GBuffer));
-    item.passMask |= render::shaderPassMask(render::ShaderPass::ForwardOnly);
-}
+
 
 void classifyBatchWinding(const RenderWorld& renderWorld, const BatchId batchId,
                           render::DrawItem& item) {
@@ -214,7 +206,6 @@ void EcsBatchDrawSource::rebuild() {
             item.sortKey.rendererPriority = filter->rendererPriority;
         }
         item.sortKey.stateKey = item.batchStateKey;
-        routeLightingPropertiesToForwardOnly(item);
         applyFilter(item, filter);
         m_items.push_back(item);
     }
@@ -407,7 +398,6 @@ void EcsBatchDrawSource::rebuild() {
                 item.sortKey.rendererPriority = filter->rendererPriority;
             }
             item.sortKey.stateKey = item.batchStateKey;
-            routeLightingPropertiesToForwardOnly(item);
             applyFilter(item, filter);
             applyFrozenMotion(item, m_renderWorld->flags()[slot]);
             m_items.push_back(item);

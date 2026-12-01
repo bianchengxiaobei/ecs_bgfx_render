@@ -74,6 +74,7 @@ constexpr uint16_t kPickInstanceStride =
     static_cast<uint16_t>(sizeof(float) * kPickInstanceFloatCount);
 constexpr uint32_t kInstancePropertyMask = 0xffu;
 constexpr uint32_t kInstanceLightmapPropertyMask = 1u << 5;
+constexpr uint32_t kInstanceSHPropertyMask = 1u << 6;
 constexpr uint32_t kPickIdMask = 0x00ffffffu;
 
 float pickAlphaThreshold(const EcsPickInstance& instance) {
@@ -462,7 +463,7 @@ bool ForwardRenderer::ensureGBufferTextures(uint16_t renderWidth, uint16_t rende
     gfx::TextureDesc shadowMaskDesc;
     shadowMaskDesc.width = renderWidth;
     shadowMaskDesc.height = renderHeight;
-    shadowMaskDesc.format = gfx::TextureFormat::RGBA8;
+    shadowMaskDesc.format = gfx::TextureFormat::RGBA16F;
     shadowMaskDesc.renderTarget = true;
     shadowMaskDesc.flags = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
     shadowMaskDesc.name = "gbuffer.shadowMask";
@@ -6459,14 +6460,15 @@ void ForwardRenderer::addGBufferLightmapPass(RenderGraph& graph, const FramePass
     if (!resources.gbufferLightmap.valid() || !resources.depth.valid() || m_gbufferDrawList.empty()) {
         return;
     }
-    bool hasLightmapBatch = false;
+    bool hasLightingBatch = false;
     for (const DrawItem& item : m_gbufferDrawList.items()) {
-        if ((item.instancePropertyMask & kInstanceLightmapPropertyMask) != 0) {
-            hasLightmapBatch = true;
+        if ((item.instancePropertyMask &
+             (kInstanceLightmapPropertyMask | kInstanceSHPropertyMask)) != 0) {
+            hasLightingBatch = true;
             break;
         }
     }
-    if (!hasLightmapBatch) {
+    if (!hasLightingBatch) {
         return;
     }
     const gfx::ProgramHandle program =
@@ -6488,20 +6490,28 @@ void ForwardRenderer::addGBufferLightmapPass(RenderGraph& graph, const FramePass
 void ForwardRenderer::addGBufferShadowMaskPass(RenderGraph& graph, const FramePassResources& resources) {
     m_deferredStaticShadowMaskActive = false;
     if (!resources.gbufferLightmap.valid() || !resources.gbufferShadowMask.valid() ||
-        !resources.fullscreen.valid() || m_lightmapParams.z <= 0.5f || !m_lightmapTexture.valid() ||
-        !m_lightmapSampler.valid() || !m_gbufferLightmapSampler.valid() ||
+        !resources.fullscreen.valid() || !m_lightmapSampler.valid() ||
+        !m_gbufferLightmapSampler.valid() ||
         m_shadowSettings.directionalFilter == ShadowFilter::Pcss) {
         return;
     }
     bool hasLightmapBatch = false;
+    bool hasSHBatch = false;
     for (const DrawItem& item : m_gbufferDrawList.items()) {
-        if ((item.instancePropertyMask & kInstanceLightmapPropertyMask) != 0 &&
-            item.instancePropertyTexture) {
+        if (!item.instancePropertyTexture) {
+            continue;
+        }
+        if ((item.instancePropertyMask & kInstanceLightmapPropertyMask) != 0) {
             hasLightmapBatch = true;
-            break;
+        }
+        if ((item.instancePropertyMask & kInstanceSHPropertyMask) != 0) {
+            hasSHBatch = true;
         }
     }
-    if (!hasLightmapBatch) {
+    const bool hasStaticLighting =
+        (hasLightmapBatch && m_lightmapParams.z > 0.5f && m_lightmapTexture.valid()) ||
+        hasSHBatch;
+    if (!hasStaticLighting) {
         return;
     }
     const gfx::ProgramHandle program =
@@ -8982,7 +8992,8 @@ void ForwardRenderer::renderGBufferLightmapPass(gfx::Encoder& encoder, bgfx::Vie
     const std::vector<GpuMesh>& meshes = m_materialSystem.meshes();
     const std::vector<GpuMaterial>& materials = m_materialSystem.materials();
     for (const DrawItem& item : m_gbufferDrawList.items()) {
-        if ((item.instancePropertyMask & kInstanceLightmapPropertyMask) == 0 ||
+        if ((item.instancePropertyMask &
+             (kInstanceLightmapPropertyMask | kInstanceSHPropertyMask)) == 0 ||
             !item.instancePropertyTexture) {
             continue;
         }

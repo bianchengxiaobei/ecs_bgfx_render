@@ -28,7 +28,7 @@ void main()
 {
     const vec2 gbufferUV = vec2(v_texcoord0.x, 1.0 - v_texcoord0.y);
     const vec4 lightmapData = texture2D(s_gbuffer4, gbufferUV);
-    if (lightmapData.a <= 0.5)
+    if (lightmapData.a <= 0.5 || lightmapData.a > 1.5)
     {
         gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
         return;

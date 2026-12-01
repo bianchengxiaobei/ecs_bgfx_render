@@ -19,6 +19,20 @@ void main()
     }
 
     const int base = int(v_propertyWords.x + 0.5);
+    if ((properties.mask & HBG_INSTANCE_PROPERTY_LIGHTMAP) == 0) {
+        if ((properties.mask & HBG_INSTANCE_PROPERTY_SH) != 0) {
+#ifdef HBG_INSTANCE_PROPERTY_TEXTURE
+            const vec3 sh = hbgSampleInstanceSH9(base, surfaceData.normalWS);
+            gl_FragColor = vec4(sh, 2.0);
+#else
+            gl_FragColor = vec4(1.0, 1.0, 1.0, 2.0);
+#endif
+        } else {
+            gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
+        }
+        return;
+    }
+
     const vec4 lightmapST =
         hbgFetchInstanceProperty(base, HBG_INSTANCE_PROPERTY_UNITY_LIGHTMAP_ST_TEXEL);
     const float lightmapIndex =
