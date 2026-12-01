@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 using namespace hbg;
@@ -167,6 +168,115 @@ TEST_CASE("EcsRenderSceneBridge handles meshes without submeshes") {
     CHECK(object.world.values[12] == doctest::Approx(1.0f));
     CHECK(object.world.values[13] == doctest::Approx(2.0f));
     CHECK(object.world.values[14] == doctest::Approx(3.0f));
+}
+
+TEST_CASE("EcsRenderSceneBridge generates lightmap UV1 when the mesh has none") {
+    ecs::World world;
+    AssetRegistry assets;
+    asset::Mesh mesh = makeBridgeMesh(1);
+    mesh.vertices[0].position = Vec3(-2.0f, -1.0f, 0.0f);
+    mesh.vertices[1].position = Vec3(2.0f, -1.0f, 0.0f);
+    mesh.vertices[2].position = Vec3(0.0f, 1.0f, 0.0f);
+    mesh.bounds.min = Vec3(-2.0f, -1.0f, 0.0f);
+    mesh.bounds.max = Vec3(2.0f, 1.0f, 0.0f);
+    assets.addMesh("mesh", std::move(mesh));
+    assets.addMaterial("material", asset::Material{});
+
+    InstanceGroup group;
+    group.mesh = "mesh";
+    group.material = "material";
+    group.count = 1;
+    group.isStatic = true;
+
+    InstanceBlob blob;
+    blob.count = 1;
+    blob.transforms.push_back(translation(0.0f, 0.0f, 0.0f));
+
+    std::string error;
+    REQUIRE(importInstanceGroup(world, assets, group, blob, &error));
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets, nullptr, &error));
+    REQUIRE(bridge.sync(assets, renderWorld, &error, false));
+    REQUIRE(bridge.scene().meshes.size() == 1);
+    const asset::Mesh& view = bridge.scene().meshes[0];
+    REQUIRE(view.hasUv1);
+    CHECK(view.vertices[0].texcoord1 == Vec2(0.0f, 0.0f));
+    CHECK(view.vertices[1].texcoord1 == Vec2(1.0f, 0.0f));
+    CHECK(view.vertices[2].texcoord1.x == doctest::Approx(0.5f));
+    CHECK(view.vertices[2].texcoord1.y == doctest::Approx(1.0f));
+}
+
+TEST_CASE("Mesh::generateLightmapUVs unwraps multi-face meshes without skin") {
+    asset::Mesh mesh;
+    mesh.vertices.resize(8);
+    mesh.vertices[0].position = Vec3(-1.0f, -1.0f, -1.0f);
+    mesh.vertices[1].position = Vec3(1.0f, -1.0f, -1.0f);
+    mesh.vertices[2].position = Vec3(1.0f, 1.0f, -1.0f);
+    mesh.vertices[3].position = Vec3(-1.0f, 1.0f, -1.0f);
+    mesh.vertices[4].position = Vec3(-1.0f, -1.0f, 1.0f);
+    mesh.vertices[5].position = Vec3(1.0f, -1.0f, 1.0f);
+    mesh.vertices[6].position = Vec3(1.0f, 1.0f, 1.0f);
+    mesh.vertices[7].position = Vec3(-1.0f, 1.0f, 1.0f);
+    mesh.indices = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1,
+                    3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2};
+    mesh.bounds.min = Vec3(-1.0f, -1.0f, -1.0f);
+    mesh.bounds.max = Vec3(1.0f, 1.0f, 1.0f);
+
+    mesh.generateLightmapUVs();
+    REQUIRE(mesh.hasUv1);
+    REQUIRE(mesh.vertices.size() == 36);
+    REQUIRE(mesh.indices.size() == 36);
+    CHECK(mesh.vertices[0].texcoord1.x >= 0.0f);
+    CHECK(mesh.vertices[0].texcoord1.y >= 0.0f);
+    CHECK(mesh.vertices[0].texcoord1.x <= 0.25f);
+    CHECK(mesh.vertices[0].texcoord1.y <= 1.0f / 3.0f);
+    CHECK(mesh.vertices[3].texcoord1.x >= 0.25f);
+    CHECK(mesh.vertices[3].texcoord1.x <= 0.5f);
+}
+
+TEST_CASE("Mesh::generateLightmapUVs duplicates skin and morph streams") {
+    asset::Mesh mesh;
+    mesh.vertices.resize(8);
+    mesh.vertices[0].position = Vec3(-1.0f, -1.0f, -1.0f);
+    mesh.vertices[1].position = Vec3(1.0f, -1.0f, -1.0f);
+    mesh.vertices[2].position = Vec3(1.0f, 1.0f, -1.0f);
+    mesh.vertices[3].position = Vec3(-1.0f, 1.0f, -1.0f);
+    mesh.vertices[4].position = Vec3(-1.0f, -1.0f, 1.0f);
+    mesh.vertices[5].position = Vec3(1.0f, -1.0f, 1.0f);
+    mesh.vertices[6].position = Vec3(1.0f, 1.0f, 1.0f);
+    mesh.vertices[7].position = Vec3(-1.0f, 1.0f, 1.0f);
+    mesh.indices = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1,
+                    3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2};
+    mesh.bounds.min = Vec3(-1.0f, -1.0f, -1.0f);
+    mesh.bounds.max = Vec3(1.0f, 1.0f, 1.0f);
+    mesh.hasSkin = true;
+    mesh.boneWeights.resize(mesh.vertices.size());
+    mesh.skinInfluenceRanges.resize(mesh.vertices.size());
+    for (std::uint32_t index = 0; index < mesh.vertices.size(); ++index) {
+        mesh.boneWeights[index].weights = Vec4(static_cast<float>(index), 0.0f, 0.0f, 0.0f);
+        const std::uint32_t first = static_cast<std::uint32_t>(mesh.skinInfluences.size());
+        mesh.skinInfluences.push_back(asset::SkinInfluence{1.0f, index});
+        mesh.skinInfluenceRanges[index] = asset::SkinInfluenceRange{first, 1};
+    }
+    mesh.morphTargets.resize(1);
+    mesh.morphTargets[0].positionDeltas.resize(mesh.vertices.size());
+    for (std::uint32_t index = 0; index < mesh.vertices.size(); ++index) {
+        mesh.morphTargets[0].positionDeltas[index] = Vec3(static_cast<float>(index), 0.0f, 0.0f);
+    }
+
+    mesh.generateLightmapUVs();
+    REQUIRE(mesh.hasUv1);
+    REQUIRE(mesh.vertices.size() == 36);
+    REQUIRE(mesh.boneWeights.size() == 36);
+    REQUIRE(mesh.skinInfluenceRanges.size() == 36);
+    REQUIRE(mesh.skinInfluences.size() == 36);
+    REQUIRE(mesh.morphTargets[0].positionDeltas.size() == 36);
+    CHECK(mesh.boneWeights[4].weights.x == 2.0f);
+    CHECK(mesh.morphTargets[0].positionDeltas[4].x == 2.0f);
+    CHECK(mesh.skinInfluences[mesh.skinInfluenceRanges[4].first].joint == 2);
 }
 
 TEST_CASE("EcsRenderSceneBridge appends assets registered after initialization") {

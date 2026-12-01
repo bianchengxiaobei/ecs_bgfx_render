@@ -4,6 +4,49 @@
 #include <cmath>
 
 namespace hbg::ecs_render {
+namespace {
+
+float normalizedPlaneLength(const Vec4& plane) {
+    return std::sqrt(plane.x * plane.x + plane.y * plane.y + plane.z * plane.z);
+}
+
+Vec4 normalizedPlane(const Vec4& plane) {
+    const float length = normalizedPlaneLength(plane);
+    if (length <= 1.0e-8f) {
+        return plane;
+    }
+    const float inverseLength = 1.0f / length;
+    return Vec4(plane.x * inverseLength, plane.y * inverseLength, plane.z * inverseLength,
+                plane.w * inverseLength);
+}
+
+bool normalizeAxis(Vec3& axis) {
+    const float magnitude = length(axis);
+    if (!(magnitude > 1.0e-8f) || !std::isfinite(magnitude)) {
+        return false;
+    }
+    axis = axis * (1.0f / magnitude);
+    return true;
+}
+
+std::uint8_t allSplitMask(const std::size_t splitCount) {
+    if (splitCount >= 8) {
+        return 0xffu;
+    }
+    return static_cast<std::uint8_t>((1u << splitCount) - 1u);
+}
+
+bool sphereContainsSphere(const Vec3& center, const float radius, const Vec3& containedCenter,
+                          const float containedRadius) {
+    if (!(radius > containedRadius)) {
+        return false;
+    }
+    const float radiusDelta = radius - containedRadius;
+    const Vec3 delta = center - containedCenter;
+    return dot(delta, delta) < radiusDelta * radiusDelta;
+}
+
+} // namespace
 
 std::vector<Vec4> filterBackfacingReceiverPlanes(const std::span<const Vec4> planes,
                                                  const bool isOrtho,
@@ -31,7 +74,13 @@ void CullingSplits::clear() {
     m_receiverPackets.clear();
     m_receiverOffsets.clear();
     m_receiverCounts.clear();
+    m_receiverSphereLightSpace.clear();
+    m_shadowPlanes.clear();
+    m_lightRight = Vec3(1.0f, 0.0f, 0.0f);
+    m_lightUp = Vec3(0.0f, 1.0f, 0.0f);
+    m_lightForward = Vec3(0.0f, 0.0f, 1.0f);
     m_hasReceiverPlanes = false;
+    m_hasReceiverSpheres = false;
 }
 
 void CullingSplits::rebuild(const CullingView& view) {
@@ -78,7 +127,38 @@ void CullingSplits::rebuild(const CullingView& view) {
         m_combinedPackets.insert(m_combinedPackets.end(), combinedPackets.begin(),
                                  combinedPackets.end());
 
+        for (const Vec4& plane : source.cullingPlanes) {
+            m_shadowPlanes.push_back(normalizedPlane(plane));
+        }
+
         m_splits.push_back(data);
+    }
+
+    if (view.type != CullingViewType::Light || m_splits.empty()) {
+        return;
+    }
+
+    m_lightRight = view.lightRight;
+    m_lightUp = view.lightUp;
+    m_lightForward = view.lightForward;
+    if (!normalizeAxis(m_lightRight) || !normalizeAxis(m_lightUp) ||
+        !normalizeAxis(m_lightForward)) {
+        return;
+    }
+
+    m_hasReceiverSpheres = true;
+    m_receiverSphereLightSpace.reserve(m_splits.size());
+    for (const CullingSplitData& split : m_splits) {
+        if (!(split.sphereRadius > 0.0f) || !std::isfinite(split.sphereRadius) ||
+            !std::isfinite(split.sphereCenter.x) || !std::isfinite(split.sphereCenter.y) ||
+            !std::isfinite(split.sphereCenter.z)) {
+            m_hasReceiverSpheres = false;
+            m_receiverSphereLightSpace.clear();
+            return;
+        }
+        m_receiverSphereLightSpace.push_back(
+            Vec3(dot(split.sphereCenter, m_lightRight), dot(split.sphereCenter, m_lightUp),
+                 dot(split.sphereCenter, m_lightForward)));
     }
 }
 
@@ -123,6 +203,74 @@ IntersectResult CullingSplits::intersectReceiver(const std::size_t splitIndex,
                                           m_receiverOffsets[splitIndex],
                                       m_receiverCounts[splitIndex]),
         bounds);
+}
+
+std::uint8_t CullingSplits::receiverSphereMask(const Bounds& bounds) const {
+    if (!m_hasReceiverSpheres || m_receiverSphereLightSpace.size() != m_splits.size()) {
+        return allSplitMask(m_splits.size());
+    }
+    if (!bounds.valid()) {
+        return allSplitMask(m_splits.size());
+    }
+
+    const Vec3 center = bounds.center();
+    const float casterRadius = length(bounds.extents());
+    if (!(casterRadius >= 0.0f) || !std::isfinite(casterRadius)) {
+        return allSplitMask(m_splits.size());
+    }
+
+    const Vec3 lightCenter(dot(center, m_lightRight), dot(center, m_lightUp),
+                           dot(center, m_lightForward));
+
+    float shadowLength = 0.0f;
+    bool casterInsideShadowFrustum = true;
+    for (const Vec4& plane : m_shadowPlanes) {
+        const float height = plane.x * center.x + plane.y * center.y + plane.z * center.z +
+                             plane.w;
+        if (height < casterRadius) {
+            casterInsideShadowFrustum = false;
+        }
+        const float cosine = plane.x * m_lightForward.x + plane.y * m_lightForward.y +
+                             plane.z * m_lightForward.z;
+        if (cosine < -1.0e-6f) {
+            const float sine = std::sqrt(std::max(0.0f, 1.0f - cosine * cosine));
+            const float distance = (height + casterRadius * sine) / -cosine;
+            shadowLength = std::max(shadowLength, distance);
+        }
+    }
+
+    std::uint8_t mask = 0;
+    const std::size_t count = std::min<std::size_t>(m_splits.size(), 8);
+    for (std::size_t index = 0; index < count; ++index) {
+        const CullingSplitData& split = m_splits[index];
+        const Vec3& receiverCenter = m_receiverSphereLightSpace[index];
+        const float combinedRadius = casterRadius + split.sphereRadius;
+        const float dx = lightCenter.x - receiverCenter.x;
+        const float dy = lightCenter.y - receiverCenter.y;
+        const float zSquared = combinedRadius * combinedRadius - dx * dx - dy * dy;
+        if (!(zSquared >= 0.0f)) {
+            continue;
+        }
+
+        const float dz = lightCenter.z - receiverCenter.z;
+        if (dz > 0.0f && dz * dz > zSquared) {
+            continue;
+        }
+
+        mask |= static_cast<std::uint8_t>(1u << index);
+
+        const float coreRadius = split.sphereRadius * split.shadowCascadeBlendCullingFactor;
+        if (casterInsideShadowFrustum && shadowLength > 0.0f &&
+            coreRadius > casterRadius) {
+            const Vec3 shadowEnd(lightCenter.x, lightCenter.y,
+                                 lightCenter.z + shadowLength);
+            if (sphereContainsSphere(receiverCenter, coreRadius, lightCenter, casterRadius) &&
+                sphereContainsSphere(receiverCenter, coreRadius, shadowEnd, casterRadius)) {
+                break;
+            }
+        }
+    }
+    return mask;
 }
 
 } // namespace hbg::ecs_render

@@ -110,6 +110,7 @@ class ShaderLibrary {
         PassFiles debugRoughness;
         PassFiles debugGbuffer;
         PassFiles wireframe;
+        PassFiles sprite;
         PassFiles gbuffer;
         PassFiles gbufferInstanced;
         PassFiles gbufferPropertyInstanced;
@@ -121,10 +122,13 @@ class ShaderLibrary {
         PassFiles gbufferPropertyTextureInstancedLightLayers;
         PassFiles gbufferPropertyAlphaClipTextureInstancedLightLayers;
         PassFiles gbufferClear;
+        PassFiles gbufferLightmap;
+        PassFiles gbufferShadowMask;
         PassFiles gbufferDecals;
         PassFiles decal;
         PassFiles decalClear;
         PassFiles deferredLighting;
+        PassFiles deferredLightmap;
         PassFiles ssao;
         PassFiles ssaoBlur;
         PassFiles ssaoTemporal;

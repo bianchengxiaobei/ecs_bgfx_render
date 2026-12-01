@@ -11,6 +11,7 @@
 #include "render/scene/light.h"
 #include "render/scene/reflection_probe.h"
 #include "render/scene/render_object.h"
+#include "render/scene/sprite.h"
 
 #include <cstdint>
 #include <string>
@@ -42,6 +43,7 @@ struct RenderScene {
     std::vector<asset::ImageAsset> images;
     std::vector<std::uint64_t> imageIds;
     std::vector<RenderObject> objects;
+    std::vector<Sprite> sprites;
     std::vector<Light> lights;
     std::vector<LocalFogVolume> localFogVolumes;
     std::vector<Decal> decals;

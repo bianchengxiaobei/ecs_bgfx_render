@@ -137,8 +137,8 @@ for each batch (parallel):
 
 - 对每个 split：先做 batch 级测试，再对 Partial 做实例级测试；同时维护 `splitMasks[entity]`。
 - 参考 `EntitiesGraphicsCulling.cs:786-925`。
-- 接收者平面：只对 shadow view 生效；可选球测试（`ReceiverSphereCuller`）。
-- 第一年实现平面测试 + split mask；球测试可作为 T1 后半段优化。
+- 接收者平面：只对 shadow view 生效；backfacing receiver planes 与 split planes 组合成 combined packets。
+- 接收者球：`CullingView` 提供 light 三轴，`CullingSplit` 提供 sphere center/radius/cascadeBlendCullingFactor；`CullingSplits::receiverSphereMask()` 做 light-space 圆相交 + behind 测试，并用 core capsule 提前终止更高 cascade。当前由 `--multi-view` 填方向光 sphere，实际 shadow pass 仍走 per-request `DrawList`。
 
 ### 3.4 输出
 

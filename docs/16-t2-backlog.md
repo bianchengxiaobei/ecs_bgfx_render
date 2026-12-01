@@ -16,7 +16,7 @@
 
 | ID | 项目 | 当前状态 | 优先级 | 目标 | 依赖 |
 |---|---|---|---|---|---|
-| **T2-01** | 超大实例属性集（>32 vec4 / 512B 的完整纹理 fallback） | `done`；Phase 1/2a/2b 已支持单 layout 16MiB / 1,048,576 自定义 vec4（纹理 1,048,591 texels）；单页 512MiB，按纹理高度约束 batch capacity；超限拒绝 | P0 | M13 | 属性布局/采样器预算 |
+| **T2-01** | 超大实例属性集（>32 vec4 / 512B 的完整纹理 fallback） | `done`；Phase 1/2a/2b 已支持单 layout 16MiB / 1,048,576 自定义 vec4（纹理 1,048,592 texels）；单页 512MiB，按纹理高度约束 batch capacity；超限拒绝 | P0 | M13 | 属性布局/采样器预算 |
 | **T2-02** | Probe Volume / APV / Light Probe Proxy Volume | `done`（LPPV Phase 1）；sidecar AABB/SH 网格 + 三线性采样 + 动态更新已接；APV 仍 `blocked`（C04 烘焙数据冻结） | P1 | M13+ | A04、资产管线、C04 解冻 |
 | **T2-03** | Picking include/exclude 完整语义、SelectionOutline 边界 | `done`；slot/entity index include/exclude、compute/CPU 蒙皮拾取/轮廓、框选、逐 submesh 轮廓、alpha-clip 点选/框选与可选 GPU ID instancing 已接；picking/selection-outline 空 include 语义已对齐，层级展开由调用方负责 | P0 | M13 | 无 |
 | **T2-04** | Sparse skinning、任意 influence、CPU skinning fallback | `done`；dense1/2/4 + variable sparse（含 >8）与 CPU fallback 已接，双后端逐字节一致；默认 vertex-LBS 仍只读前 4；变形 bounds 由 T2-07 可选处理 | P0 | M13 | 变形 buffer/资产管线 |
@@ -43,14 +43,14 @@
 
 - Phase 1：`InstancePropertyLayout` 纹理预算提升为 **256 自定义 vec4 / 4096B**；`InstancePropertyTexture` 提升为 **512 texels/instance**（含内建 texel 余量）。
 - Phase 2a：纹理预算提升为 **4095 自定义 vec4 / 65520B**，`InstancePropertyTexture` 提升为 **4110 texels/instance**；`EcsBatchBuilder::maxEntitiesForBatch` 按 `width*height/texels` 限制 batch capacity，避免单页纹理超过 16384 高度。
-- Phase 2b：将 layout 预算提升到 **16MiB / 1,048,576 自定义 vec4**，`byteOffset`/`byteSize`/`vec4Count`/texel 索引改为 32-bit；`InstancePropertyTexture` 提升到 **1,048,591 texels/instance**，最大 layout 的 batch capacity 为 **31**。仍使用单张 `2048x16384` RGBA32F 页（512MiB），不引入多纹理；EG 本身也是每 batch 16MiB 连续数据，本项目单页阈值更高。超出 16MiB layout 或 512MiB 页预算时拒绝并打印原因。
+- Phase 2b：将 layout 预算提升到 **16MiB / 1,048,576 自定义 vec4**，`byteOffset`/`byteSize`/`vec4Count`/texel 索引改为 32-bit；`InstancePropertyTexture` 提升到 **1,048,592 texels/instance**，最大 layout 的 batch capacity 为 **31**。仍使用单张 `2048x16384` RGBA32F 页（512MiB），不引入多纹理；EG 本身也是每 batch 16MiB 连续数据，本项目单页阈值更高。超出 16MiB layout 或 512MiB 页预算时拒绝并打印原因。
 - shader 仍使用现有 `hbgFetchInstanceProperty` 动态 `texels`/固定 2048 宽，无需新增变体；新增布局/纹理/容量单元测试，`ecs_graphics_tests` **254/16603**。
 - 既有 ≤32 vec4 属性截图 hash 不变；D3D11 CI 通过。
 
 **关闭条件**
 
 1. 属性集可以超过 32 vec4，并按 batch 生成稳定布局；纹理/attribute 两种路径都有明确上限与 fallback。
-2. 支持真正“任意”属性集时，按 batch 拆多张纹理或采用等价布局，并定义容量/显存 fallback；当前 Phase 2b 采用 EG 式“每 batch 连续预算 + 单页 512MiB”等价布局，16MiB layout / 1,048,591 texels / 纹理高度 fallback 已在文档和错误信息中可见。
+2. 支持真正“任意”属性集时，按 batch 拆多张纹理或采用等价布局，并定义容量/显存 fallback；当前 Phase 2b 采用 EG 式“每 batch 连续预算 + 单页 512MiB”等价布局，16MiB layout / 1,048,592 texels / 纹理高度 fallback 已在文档和错误信息中可见。
 3. 不破坏现有五属性、lightmap、SH 的 texel 约定；超限时打印一次原因。
 4. 单元测试覆盖布局/对齐/超限；D3D11/Vulkan 截图在 ≤32 vec4 时与 M12 基线 0 diff。
 
@@ -138,7 +138,7 @@
 
 - `EcsBatchDrawSource::setCpuSkinningEnabled` / smoke `--skin-cpu` 强制 CPU dense 1/2/4 LBS；CPU 路径同时应用 morph，结果写入完整 `MeshVertex` 与 position-only 缓冲。
 - `ForwardRenderer` 在 CPU 模式下跳过 compute dispatch，但仍把 CPU deformed buffer 作为 draw 顶点输入；deformed/position buffer 使用 `BGFX_BUFFER_NONE` 以允许 CPU upload，切回 GPU 时自动重建 compute 写 buffer。
-- 双后端 320×180 截图与 GPU 路径逐字节一致：skin hash `8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6`，skin+morph hash `8BF8F9F76E4DEFD8223FA28EE6C0C67D831107ADD6174243B831F45E005E23C3`；已加入 CI 的 D3D11/Vulkan 用例。
+- 双后端 320×180 截图与 GPU 路径逐字节一致：skin hash `8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6`，skin+morph hash `8BF8F9F76E4DEFD8223FA28EE6C0C67D831107ADD6174243B831F45E005E23C3`；已加入 CI 的 D3D11/Vulkan 用例。D98 扩到 32 target：`--morph-targets=9` 的 9th-target 变形 D3D11/Vulkan GPU 与 D3D11 CPU 同 hash `E7A0D97D22C5FF8248026D4DE3B509486F2B28BF93B955B0E21024C7A5A2C024`，1-target 基线不变。
 - 单测覆盖 CPU 1/2/4 与 12 influence 混合、position-only 输出、`DeformationFrame` CPU 标记与数据落位；`ecs_graphics_tests` **254/16603**。
 - `asset::BoneWeight` 保留前 8 个兼容 influence；glTF 将 `JOINTS_0..N/WEIGHTS_0..N` 写入可变 `skinInfluences/skinInfluenceRanges`，`buildSparseSkinData` 生成每 vertex `(first,last)` range 与 `(weight,joint)` 对。
 - `DeformationLayout::allocateSparse` / `DeformationBuffer::copySparse` / renderer sparse storage buffer 按 source mesh 共享；`ecs_deform_skin.cs.sc` 以 `SKIN_SPARSE=1` 编译 `EcsDeformSkinSparse`，按 range 遍历并按权重和归一化；dense 1/2/4 路径与 hashes 不变。

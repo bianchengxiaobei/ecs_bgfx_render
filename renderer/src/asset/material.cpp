@@ -36,6 +36,7 @@ MaterialKey makeMaterialKey(const Material& material) {
     MaterialKey key;
     key.type = static_cast<uint32_t>(material.type);
     key.alphaMode = static_cast<uint32_t>(material.alphaMode);
+    key.cullMode = static_cast<uint32_t>(material.cullMode);
     key.features = material.features;
     key.doubleSided = material.doubleSided;
     key.renderQueue = material.renderQueue;
@@ -47,6 +48,8 @@ MaterialKey makeMaterialKey(const Material& material) {
     key.normalScale = material.normalScale;
     key.occlusionStrength = material.occlusionStrength;
     key.alphaCutoff = material.alphaCutoff;
+    key.alphaRemapMin = material.alphaRemapMin;
+    key.alphaRemapMax = material.alphaRemapMax;
     key.baseColorImage = material.baseColorTexture.imageIndex;
     key.baseColorUv = material.baseColorTexture.uvSet;
     key.metallicRoughnessImage = material.metallicRoughnessTexture.imageIndex;
@@ -64,6 +67,7 @@ std::size_t MaterialKeyHash::operator()(const MaterialKey& key) const {
     std::size_t seed = 0;
     hashCombine(seed, key.type);
     hashCombine(seed, key.alphaMode);
+    hashCombine(seed, key.cullMode);
     hashCombine(seed, key.features);
     hashCombine(seed, key.doubleSided);
     hashCombine(seed, key.renderQueue);
@@ -75,6 +79,8 @@ std::size_t MaterialKeyHash::operator()(const MaterialKey& key) const {
     hashCombine(seed, key.normalScale);
     hashCombine(seed, key.occlusionStrength);
     hashCombine(seed, key.alphaCutoff);
+    hashCombine(seed, key.alphaRemapMin);
+    hashCombine(seed, key.alphaRemapMax);
     hashCombine(seed, key.baseColorImage);
     hashCombine(seed, key.baseColorUv);
     hashCombine(seed, key.metallicRoughnessImage);

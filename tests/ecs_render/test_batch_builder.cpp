@@ -664,7 +664,7 @@ TEST_CASE("EcsBatchBuilder packs 9 or more vec4 properties into an instance text
     const RenderBatch* batch = table.batch(batchId);
     REQUIRE(batch != nullptr);
     REQUIRE(batch->instancePropertyTexture);
-    CHECK(batch->instancePropertyTextureTexels == 21);
+    CHECK(batch->instancePropertyTextureTexels == 22);
     CHECK(builder.hasInstancePropertyTexture(batchId));
     CHECK(builder.instancePropertyTexel(batchId, materialPropertyNameId("_BaseColor")) == 0);
     CHECK(builder.instancePropertyTexel(batchId, materialPropertyNameId("_Smoothness")) == 4);
@@ -871,4 +871,43 @@ TEST_CASE("EcsBatchBuilder packs SH coefficients into an instance texture") {
         CHECK(textureData[7 + index] ==
               Vec4(static_cast<float>(index), 1.0f, 2.0f, 3.0f));
     }
+}
+
+TEST_CASE("EcsBatchBuilder packs unity_LODFade into an instance texture") {
+    ecs::World world;
+    const entt::entity entity = makeRenderable(world.registry(), 1.0f);
+    world.registry().emplace<ecs::BuiltinMaterialPropertyUnity_LODFade>(entity).value =
+        Vec4(0.25f, 1.0f, 0.0f, 0.0f);
+
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makePropertyLayout(), storeConfig()));
+
+    MaterialPropertyRegistry properties;
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t emptyArchetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, emptyArchetype, 2);
+    builder.setMaterialPropertySource(world.registry(), properties, archetypes);
+
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+
+    const std::uint32_t slot = renderWorld.find(entity);
+    REQUIRE(slot != RenderWorld::kInvalidSlot);
+    const BatchId batchId = renderWorld.batchId(slot);
+    const RenderBatch* batch = table.batch(batchId);
+    REQUIRE(batch != nullptr);
+    CHECK(batch->instancePropertyTexture);
+    CHECK((batch->instancePropertyMask & kInstanceLODFadePropertyMask) != 0);
+    CHECK(batch->instancePropertyTextureTexels == 16);
+    CHECK(builder.instancePropertyTexel(batchId,
+                                        materialPropertyNameId("unity_LODFade")) == 15);
+
+    const std::span<const Vec4> textureData = builder.instancePropertyTextureData(batchId);
+    REQUIRE(textureData.size() >= 16);
+    CHECK(textureData[15] == Vec4(0.25f, 1.0f, 0.0f, 0.0f));
 }

@@ -133,7 +133,8 @@ bool isHdrpInstanceProperty(const std::uint32_t nameId) {
            nameId == materialPropertyNameId(generated::kEmissiveColorName) ||
            nameId == materialPropertyNameId(generated::kAlphaCutoffName) ||
            nameId == materialPropertyNameId(generated::kMetallicName) ||
-           nameId == materialPropertyNameId(generated::kSmoothnessName);
+           nameId == materialPropertyNameId(generated::kSmoothnessName) ||
+           nameId == materialPropertyNameId(generated::kUnityLODFadeName);
 }
 
 BatchKey keyFor(const RenderWorld& renderWorld, const std::uint32_t slot, BatchTable& table,
@@ -143,6 +144,9 @@ BatchKey keyFor(const RenderWorld& renderWorld, const std::uint32_t slot, BatchT
     BatchFilterSettings filter;
     filter.layer = static_cast<std::uint8_t>(std::clamp(settings.layer, 0, 255));
     filter.renderingLayerMask = settings.renderingLayerMask;
+    filter.sortingLayer = settings.sortingLayer;
+    filter.sortingOrder = settings.sortingOrder;
+    filter.rendererPriority = settings.rendererPriority;
     filter.motionMode = static_cast<BatchMotionMode>(settings.motionMode);
     filter.shadowCastingMode = static_cast<BatchShadowMode>(settings.shadowCastingMode);
     filter.receiveShadows = settings.receiveShadows;
@@ -187,6 +191,48 @@ void EcsBatchBuilder::setMaterialPropertySource(
     m_slotArchetypes.clear();
 }
 
+void EcsBatchBuilder::setMaterialAlphaRemapLookup(MaterialAlphaRemapLookup lookup) {
+    m_materialAlphaRemapLookup = std::move(lookup);
+}
+
+void EcsBatchBuilder::applyMaterialAlphaRemap(InstancePropertyValues& values,
+                                               const BatchId batchId) {
+    if (!m_materialAlphaRemapLookup || m_table == nullptr) {
+        return;
+    }
+    RenderBatch* batch = m_table->batch(batchId);
+    if (batch == nullptr) {
+        return;
+    }
+    const MaterialAlphaRemap remap = m_materialAlphaRemapLookup(batch->key.materialId);
+    if (!remap.alphaClip) {
+        return;
+    }
+    const float remapMin = std::min(remap.remapMin, remap.remapMax);
+    const float remapMax = std::max(remap.remapMin, remap.remapMax);
+    const float range = remapMax - remapMin;
+    if (range == 1.0f && remapMin == 0.0f) {
+        return;
+    }
+    const bool baseColorOverride =
+        (values.mask & kInstanceBaseColorPropertyMask) != 0;
+    const bool cutoffOverride =
+        (values.mask & kInstanceAlphaCutoffPropertyMask) != 0;
+    if (!baseColorOverride && !cutoffOverride) {
+        return;
+    }
+    const float baseAlpha = baseColorOverride ? values.baseColor.w : remap.baseAlpha;
+    if (baseColorOverride) {
+        values.baseColor.w = baseAlpha * range;
+    }
+    const float cutoff = cutoffOverride ? values.alphaCutoff : remap.alphaCutoff;
+    values.alphaCutoff = cutoff - remapMin * baseAlpha;
+    values.mask |= kInstanceAlphaCutoffPropertyMask;
+    if (batch != nullptr) {
+        batch->instancePropertyMask |= kInstanceAlphaCutoffPropertyMask;
+    }
+}
+
 std::uint32_t EcsBatchBuilder::graphicsArchetypeForSlot(
     const RenderWorld& renderWorld, const std::uint32_t slot) {
     if (m_ecsRegistry == nullptr || m_materialProperties == nullptr ||
@@ -209,6 +255,8 @@ bool EcsBatchBuilder::usesInstancePropertyTexture(const GraphicsArchetype& arche
            layout.findByName(materialPropertyNameId(generated::kUnityLightmapIndexName)) !=
                nullptr ||
            layout.findByName(materialPropertyNameId(generated::kUnitySHCoefficientsName)) !=
+               nullptr ||
+           layout.findByName(materialPropertyNameId(generated::kUnityLODFadeName)) !=
                nullptr;
 }
 
@@ -719,10 +767,13 @@ bool EcsBatchBuilder::readInstancePropertyValues(
                  sizeof(values.metallic));
     copyProperty("_Smoothness", kInstanceSmoothnessPropertyMask, &values.smoothness,
                  sizeof(values.smoothness));
+    copyProperty("unity_LODFade", kInstanceLODFadePropertyMask, &values.lodFade,
+                 sizeof(values.lodFade));
     return error == nullptr || error->empty();
 }
 
 bool EcsBatchBuilder::packInstanceProperties(const RenderWorld& renderWorld,
+                                             const BatchId batchId,
                                              const std::uint32_t slot,
                                              const GraphicsArchetype& archetype,
                                              void* destination,
@@ -737,6 +788,7 @@ bool EcsBatchBuilder::packInstanceProperties(const RenderWorld& renderWorld,
     if (!readInstancePropertyValues(renderWorld, slot, archetype, values, error)) {
         return false;
     }
+    applyMaterialAlphaRemap(values, batchId);
 
     const std::uint32_t word0 = packHalf2(values.baseColor.x, values.baseColor.y);
     const std::uint32_t word1 =
@@ -779,6 +831,7 @@ bool EcsBatchBuilder::writeInstancePropertyTexture(
     if (!readInstancePropertyValues(renderWorld, slot, archetype, values, error)) {
         return false;
     }
+    applyMaterialAlphaRemap(values, batchId);
 
     std::vector<Vec4> texels(texture->texelsPerInstance(), Vec4{});
     texels[generated::kBaseColorTexel] = values.baseColor;
@@ -790,6 +843,10 @@ bool EcsBatchBuilder::writeInstancePropertyTexture(
         Vec4(values.metallic, 0.0f, 0.0f, 0.0f);
     texels[generated::kSmoothnessTexel] =
         Vec4(values.smoothness, 0.0f, 0.0f, 0.0f);
+    if ((values.mask & kInstanceLODFadePropertyMask) != 0 &&
+        generated::kUnityLODFadeTexel < texels.size()) {
+        texels[generated::kUnityLODFadeTexel] = values.lodFade;
+    }
 
     const InstancePropertyLayout layout = InstancePropertyLayout::fromArchetype(archetype);
     for (const InstanceProperty& property : archetype.properties()) {
@@ -870,7 +927,7 @@ bool EcsBatchBuilder::enqueueTransform(const RenderWorld& renderWorld,
                 static_cast<float>(slotInBatch), 0.0f, 0.0f, 0.0f};
             std::memcpy(propertyDestination, instanceIndex.data(), sizeof(instanceIndex));
         } else if (!packInstanceProperties(
-                       renderWorld, slot, *archetype, propertyDestination,
+                       renderWorld, batchId, slot, *archetype, propertyDestination,
                        InstancePropertyLayout::kAttributeBlockBytes, error)) {
             return false;
         }
@@ -930,8 +987,8 @@ bool EcsBatchBuilder::enqueueProperties(const RenderWorld& renderWorld,
         const std::array<float, 4> instanceIndex{
             static_cast<float>(slotInBatch), 0.0f, 0.0f, 0.0f};
         std::memcpy(propertyData.data(), instanceIndex.data(), sizeof(instanceIndex));
-    } else if (!packInstanceProperties(renderWorld, slot, archetype, propertyData.data(),
-                                       propertyData.size(), error)) {
+    } else if (!packInstanceProperties(renderWorld, batchId, slot, archetype,
+                                       propertyData.data(), propertyData.size(), error)) {
         return false;
     }
     if (!m_uploads.enqueueRaw(offset, propertyData.data(), propertyData.size())) {

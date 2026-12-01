@@ -74,9 +74,11 @@ TEST_CASE("generated instance property texel table matches built-in layout") {
           hbg::ecs_render::generated::kMetallicTexel);
     CHECK(layout.textureTexelIndex(materialPropertyNameId("_Smoothness")) ==
           hbg::ecs_render::generated::kSmoothnessTexel);
-    CHECK(hbg::ecs_render::generated::kBuiltinTexelCount == 15);
+    CHECK(hbg::ecs_render::generated::kBuiltinTexelCount == 16);
     CHECK(layout.textureTexelIndex(materialPropertyNameId("unity_SHCoefficients")) ==
           hbg::ecs_render::generated::kUnitySHCoefficientsTexel);
+    CHECK(layout.textureTexelIndex(materialPropertyNameId("unity_LODFade")) ==
+          hbg::ecs_render::generated::kUnityLODFadeTexel);
 
     const InstancePropertyLayout withCustom(
         std::vector<InstanceProperty>{InstanceProperty{1234, 16, 16, 6}});

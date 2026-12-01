@@ -296,7 +296,7 @@
 ### 任务
 
 - [x] glTF morph target 导入；数据上限检查。
-- [x] `src/ecs_deform/blendshape.*`：compute morph（限制 ≤8 target）。
+- [x] `src/ecs_deform/blendshape.*`：compute morph（限制 ≤32 target，D98）。
   - 参考：`$EG/.../BlendShapeDeformationSystem.cs:11-105`
 - [x] `InstantiateDeformationSystem` 等价：bind pose → 变形缓冲。
   - 参考：`$EG/.../InstantiateDeformationSystem.cs:9-64`

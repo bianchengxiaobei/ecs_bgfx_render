@@ -161,7 +161,8 @@ std::array<Vec3, 8> cameraSliceCorners(const ViewConstants& view, const Camera& 
 
 bool fitDirectionalRequest(const ViewConstants& view, const Camera& camera, const Light& light, float nearZ, float farZ,
                            bool homogeneousDepth, bool originBottomLeft, Mat4& outView, Mat4& outProjection,
-                           Mat4& outWorldToShadow, float& outNearPlane, float& outFarPlane) {
+                           Mat4& outWorldToShadow, float& outNearPlane, float& outFarPlane,
+                           Vec3& outCullingSphereCenter, float& outCullingSphereRadius) {
     if (!(farZ > nearZ)) {
         return false;
     }
@@ -177,6 +178,9 @@ bool fitDirectionalRequest(const ViewConstants& view, const Camera& camera, cons
         radius = std::max(radius, length(corner - center));
     }
     radius = std::max(radius, 0.1f);
+
+    outCullingSphereCenter = center;
+    outCullingSphereRadius = radius;
 
     const Vec3 lightDirection = normalize(transformDirection(light.world, Vec3(0.0f, 0.0f, 1.0f)));
     const Vec3 eye = center + lightDirection * (radius * 2.0f + 1.0f);
@@ -639,7 +643,8 @@ bool ShadowManager::buildDirectionalRequests(const RenderScene& scene, const Vie
         float lightFarPlane = 1.0f;
         if (!fitDirectionalRequest(view, camera, light, previousFar, farZ, homogeneousDepth, originBottomLeft,
                                    request.view, request.projection, request.worldToShadow, lightNearPlane,
-                                   lightFarPlane)) {
+                                   lightFarPlane, request.cullingSphereCenter,
+                                   request.cullingSphereRadius)) {
             return false;
         }
         request.enabled = true;

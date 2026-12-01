@@ -208,6 +208,49 @@ TEST_CASE("EcsBatchDrawSource builds one persistent item per batch") {
     CHECK(source.compactedInstanceCount() == 0);
 }
 
+TEST_CASE("EcsBatchDrawSource marks negative-scale batches for flipped winding") {
+    ecs::World world;
+    const entt::entity first = makeRenderable(world.registry(), 1.0f);
+    const entt::entity second = makeRenderable(world.registry(), 2.0f);
+    for (const entt::entity entity : {first, second}) {
+        Mat4& worldMatrix = world.registry().get<ecs::LocalToWorld>(entity).value;
+        worldMatrix.values[0] = -1.0f;
+    }
+
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    InstanceStore store;
+    REQUIRE(store.initialize(nullptr, makeLayout(), storeConfig()));
+    GraphicsArchetypeRegistry archetypes;
+    const std::uint32_t archetype = archetypes.findOrAdd(GraphicsArchetype({}, 64));
+    InstanceStoreBatchAllocator allocator(store, archetypes);
+    BatchTable table(BatchTableConfig{2, 2, &allocator});
+    EcsBatchBuilder builder(table, store, archetype, 2);
+    std::string error;
+    REQUIRE(builder.rebuild(renderWorld, &error));
+
+    ecs_asset::AssetRegistry assets;
+    const ecs_asset::MeshHandle mesh = assets.addMesh("cube", makeCube());
+    const ecs_asset::MaterialHandle material =
+        assets.addMaterial("default", asset::Material{});
+    ecs_asset::EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets));
+    REQUIRE(bridge.sync(assets, renderWorld, &error));
+
+    render::RenderScene scene;
+    scene.meshes.push_back(assets.mesh(mesh));
+    scene.materials.push_back(assets.material(material));
+
+    EcsBatchDrawSource source(table, store, renderWorld, bridge, scene);
+    source.rebuild();
+    REQUIRE(source.items().size() == 1);
+    const render::DrawItem& item = source.items().front();
+    CHECK(item.flipWinding);
+    CHECK_FALSE(item.forceNoCull);
+    CHECK((item.batchStateKey & render::kWindingStateKeyBit) != 0);
+}
+
 TEST_CASE("EcsBatchDrawSource compacts partially visible batches into one command") {
     ecs::World world;
     makeRenderable(world.registry(), 0.0f);
@@ -434,7 +477,7 @@ TEST_CASE("EcsBatchDrawSource routes unlit materials through the forward-only pa
     CHECK(transparent.size() == 0);
 }
 
-TEST_CASE("EcsBatchDrawSource routes SH and lightmap batches through the forward-only pass") {
+TEST_CASE("EcsBatchDrawSource routes SH forward-only and lightmap through GBuffer") {
     ecs::World world;
     const entt::entity shEntity = makeRenderable(world.registry(), -1.0f);
     const entt::entity lightmapEntity = makeRenderable(world.registry(), 0.0f);
@@ -486,11 +529,11 @@ TEST_CASE("EcsBatchDrawSource routes SH and lightmap batches through the forward
 
     std::uint32_t forwardOnlyCount = 0;
     std::uint32_t gbufferCount = 0;
+    std::uint32_t lightmapCount = 0;
     for (const render::DrawItem& item : source.items()) {
-        const bool special =
-            (item.instancePropertyMask &
-             (kInstanceLightmapPropertyMask | kInstanceSHPropertyMask)) != 0;
-        if (special) {
+        const bool hasSH = (item.instancePropertyMask & kInstanceSHPropertyMask) != 0;
+        const bool hasLightmap = (item.instancePropertyMask & kInstanceLightmapPropertyMask) != 0;
+        if (hasSH) {
             ++forwardOnlyCount;
             CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::ForwardOnly)) != 0);
             CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::Forward)) == 0);
@@ -502,10 +545,16 @@ TEST_CASE("EcsBatchDrawSource routes SH and lightmap batches through the forward
             CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::ForwardOnly)) == 0);
             CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::Forward)) != 0);
             CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::GBuffer)) != 0);
+            if (hasLightmap) {
+                ++lightmapCount;
+                CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::DepthOnly)) != 0);
+                CHECK((item.passMask & render::shaderPassMask(render::ShaderPass::ShadowCaster)) != 0);
+            }
         }
     }
-    CHECK(forwardOnlyCount == 2);
-    CHECK(gbufferCount == 1);
+    CHECK(forwardOnlyCount == 1);
+    CHECK(gbufferCount == 2);
+    CHECK(lightmapCount == 1);
 
     render::Camera camera;
     camera.world = inverse(lookAtRH(Vec3(0.0f, 0.0f, 10.0f), Vec3(0.0f, 0.0f, 0.0f),
@@ -524,12 +573,12 @@ TEST_CASE("EcsBatchDrawSource routes SH and lightmap batches through the forward
     desc.passTags = render::kForwardOnlyOpaquePassMask;
     render::DrawList forwardOnly;
     forwardOnly.buildFromSource(source, viewState, desc);
-    CHECK(forwardOnly.size() == 2);
+    CHECK(forwardOnly.size() == 1);
 
     desc.passTags = render::shaderPassMask(render::ShaderPass::GBuffer);
     render::DrawList gbuffer;
     gbuffer.buildFromSource(source, viewState, desc);
-    CHECK(gbuffer.size() == 1);
+    CHECK(gbuffer.size() == 2);
 
     desc.passTags = render::kForwardPassMask;
     render::DrawList opaque;
@@ -673,6 +722,9 @@ TEST_CASE("EcsBatchDrawSource applies filter settings to draw items") {
 
     ecs::RenderFilterSettings filter;
     filter.renderingLayerMask = 0x1234u;
+    filter.sortingLayer = 7;
+    filter.sortingOrder = -4;
+    filter.rendererPriority = 11;
     filter.motionMode = ecs::MotionVectorGenerationMode::Camera;
     filter.shadowCastingMode = ecs::ShadowCastingMode::ShadowsOnly;
     filter.receiveShadows = false;
@@ -710,6 +762,9 @@ TEST_CASE("EcsBatchDrawSource applies filter settings to draw items") {
     REQUIRE(source.items().size() == 1);
     const render::DrawItem& item = source.items().front();
     CHECK(item.lightLayerMask == 0x1234u);
+    CHECK(item.sortKey.sortingLayer == 7);
+    CHECK(item.sortKey.sortingOrder == -4);
+    CHECK(item.sortKey.rendererPriority == 11);
     CHECK(item.shadowCastingMode == render::ShadowCastingMode::ShadowsOnly);
     CHECK(item.motionMode == render::MotionVectorGenerationMode::Camera);
     CHECK_FALSE(item.receiveShadows);
@@ -1069,6 +1124,9 @@ TEST_CASE("EcsBatchDrawSource resolves effective alpha clip pick properties") {
     asset::Material alphaMaterial;
     alphaMaterial.alphaMode = asset::AlphaMode::Mask;
     alphaMaterial.alphaCutoff = 0.5f;
+    alphaMaterial.alphaRemapMin = 0.25f;
+    alphaMaterial.alphaRemapMax = 0.75f;
+    alphaMaterial.cullMode = asset::CullMode::Front;
     alphaMaterial.baseColorFactor = Vec4(1.0f, 1.0f, 1.0f, 0.8f);
     const ecs_asset::MaterialHandle material =
         assets.addMaterial("default", alphaMaterial);
@@ -1091,4 +1149,7 @@ TEST_CASE("EcsBatchDrawSource resolves effective alpha clip pick properties") {
     CHECK(pick.alphaClip);
     CHECK(pick.baseColorFactor.w == doctest::Approx(0.25f));
     CHECK(pick.alphaCutoff == doctest::Approx(0.75f));
+    CHECK(pick.alphaRemapMin == doctest::Approx(0.25f));
+    CHECK(pick.alphaRemapMax == doctest::Approx(0.75f));
+    CHECK(pick.cullMode == asset::CullMode::Front);
 }

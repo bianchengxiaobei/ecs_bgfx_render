@@ -208,6 +208,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto debugRoughness = backend->find("debugRoughness");
     const auto debugGbuffer = backend->find("debugGbuffer");
     const auto wireframe = backend->find("wireframe");
+    const auto sprite = backend->find("sprite");
     const auto gbuffer = backend->find("gbuffer");
     const auto gbufferInstanced = backend->find("gbufferInstanced");
     const auto gbufferPropertyInstanced = backend->find("gbufferPropertyInstanced");
@@ -225,10 +226,13 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto gbufferPropertyAlphaClipTextureInstancedLightLayers =
         backend->find("gbufferPropertyAlphaClipTextureInstancedLightLayers");
     const auto gbufferClear = backend->find("gbufferClear");
+    const auto gbufferLightmap = backend->find("gbufferLightmap");
+    const auto gbufferShadowMask = backend->find("gbufferShadowMask");
     const auto gbufferDecals = backend->find("gbufferDecals");
     const auto decal = backend->find("decal");
     const auto decalClear = backend->find("decalClear");
     const auto deferredLighting = backend->find("deferredLighting");
+    const auto deferredLightmap = backend->find("deferredLightmap");
     const auto ssao = backend->find("ssao");
     const auto ssaoBlur = backend->find("ssaoBlur");
     const auto ssaoTemporal = backend->find("ssaoTemporal");
@@ -301,6 +305,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
         debugDepth == backend->end() || debugDepthPyramid == backend->end() || debugLightCluster == backend->end() ||
         debugShadowAtlas == backend->end() || debugColor == backend->end() || debugAlbedo == backend->end() ||
         debugRoughness == backend->end() || debugGbuffer == backend->end() || wireframe == backend->end() ||
+        sprite == backend->end() ||
         gbuffer == backend->end() || gbufferInstanced == backend->end() ||
         gbufferPropertyInstanced == backend->end() ||
         gbufferPropertyAlphaClipInstanced == backend->end() ||
@@ -311,7 +316,10 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
         gbufferPropertyTextureInstancedLightLayers == backend->end() ||
         gbufferPropertyAlphaClipTextureInstancedLightLayers == backend->end() ||
         gbufferDecals == backend->end() ||
-        decal == backend->end() || decalClear == backend->end() || deferredLighting == backend->end() ||
+        decal == backend->end() || decalClear == backend->end() || gbufferLightmap == backend->end() ||
+        gbufferShadowMask == backend->end() ||
+        deferredLighting == backend->end() ||
+        deferredLightmap == backend->end() ||
         ssao == backend->end() || ssaoBlur == backend->end() || ssaoTemporal == backend->end() ||
         ssaoUpsample == backend->end() || debugSsao == backend->end() || ssrTrace == backend->end() ||
         ssrTemporal == backend->end() || ssrComposite == backend->end() ||
@@ -467,6 +475,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.debugRoughness = readFiles(*debugRoughness, true);
     m_files.debugGbuffer = readFiles(*debugGbuffer, false);
     m_files.wireframe = readFiles(*wireframe, false);
+    m_files.sprite = readFiles(*sprite, false);
     m_files.gbuffer = readFiles(*gbuffer, true);
     m_files.gbufferInstanced = readFiles(*gbufferInstanced, true);
     m_files.gbufferPropertyInstanced = readFiles(*gbufferPropertyInstanced, true);
@@ -486,10 +495,13 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     if (gbufferClear != backend->end()) {
         m_files.gbufferClear = readFiles(*gbufferClear, false);
     }
+    m_files.gbufferLightmap = readFiles(*gbufferLightmap, false);
+    m_files.gbufferShadowMask = readFiles(*gbufferShadowMask, false);
     m_files.gbufferDecals = readFiles(*gbufferDecals, true);
     m_files.decal = readFiles(*decal, false);
     m_files.decalClear = readFiles(*decalClear, false);
     m_files.deferredLighting = readFiles(*deferredLighting, false);
+    m_files.deferredLightmap = readFiles(*deferredLightmap, false);
     m_files.ssao = readFiles(*ssao, false);
     m_files.ssaoBlur = readFiles(*ssaoBlur, false);
     m_files.ssaoTemporal = readFiles(*ssaoTemporal, false);
@@ -588,13 +600,19 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.debugAlbedo.fragments.empty() && !m_files.debugRoughness.vertex.empty() &&
               !m_files.debugRoughness.fragments.empty() && !m_files.debugGbuffer.vertex.empty() &&
               !m_files.debugGbuffer.fragments.empty() && !m_files.wireframe.vertex.empty() &&
-              !m_files.wireframe.fragments.empty() && !m_files.gbuffer.vertex.empty() &&
+              !m_files.wireframe.fragments.empty() && !m_files.sprite.vertex.empty() &&
+              !m_files.sprite.fragments.empty() && !m_files.gbuffer.vertex.empty() &&
               !m_files.gbuffer.fragments.empty() && !m_files.gbufferInstanced.vertex.empty() &&
-              !m_files.gbufferInstanced.fragments.empty() && !m_files.gbufferDecals.vertex.empty() &&
+              !m_files.gbufferInstanced.fragments.empty() &&
+              !m_files.gbufferLightmap.vertex.empty() && !m_files.gbufferLightmap.fragments.empty() &&
+              !m_files.gbufferShadowMask.vertex.empty() && !m_files.gbufferShadowMask.fragments.empty() &&
+              !m_files.gbufferDecals.vertex.empty() &&
               !m_files.gbufferDecals.fragments.empty() && !m_files.decal.vertex.empty() &&
               !m_files.decal.fragments.empty() && !m_files.decalClear.vertex.empty() &&
               !m_files.decalClear.fragments.empty() && !m_files.deferredLighting.vertex.empty() &&
-              !m_files.deferredLighting.fragments.empty() && !m_files.ssao.vertex.empty() &&
+              !m_files.deferredLighting.fragments.empty() &&
+              !m_files.deferredLightmap.vertex.empty() && !m_files.deferredLightmap.fragments.empty() &&
+              !m_files.ssao.vertex.empty() &&
               !m_files.ssao.fragments.empty() && !m_files.ssaoBlur.vertex.empty() &&
               !m_files.ssaoBlur.fragments.empty() && !m_files.ssaoTemporal.vertex.empty() &&
               !m_files.ssaoTemporal.fragments.empty() && !m_files.ssaoUpsample.vertex.empty() &&
@@ -746,7 +764,7 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::ForwardLightmapTextureInstanced:
         files = &m_files.forwardLightmapTextureInstanced;
-        variant = 0;
+        variant = instancePropertyVariant(materialKey) & 3u;
         break;
     case PassId::Tonemap:
         files = &m_files.tonemap;
@@ -970,6 +988,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         files = &m_files.wireframe;
         variant = 0;
         break;
+    case PassId::Sprite:
+        files = &m_files.sprite;
+        variant = 0;
+        break;
     case PassId::GBuffer:
         files = &m_files.gbuffer;
         break;
@@ -1004,6 +1026,14 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         files = &m_files.gbufferClear;
         variant = 0;
         break;
+    case PassId::GBufferLightmap:
+        files = &m_files.gbufferLightmap;
+        variant = 0;
+        break;
+    case PassId::GBufferShadowMask:
+        files = &m_files.gbufferShadowMask;
+        variant = 0;
+        break;
     case PassId::GBufferDecals:
         files = &m_files.gbufferDecals;
         break;
@@ -1017,6 +1047,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::DeferredLighting:
         files = &m_files.deferredLighting;
+        variant = 0;
+        break;
+    case PassId::DeferredLightmap:
+        files = &m_files.deferredLightmap;
         variant = 0;
         break;
     case PassId::SSAO:

@@ -4,6 +4,7 @@
 #include "core/log.h"
 #include "shader/shader_key.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -104,6 +105,8 @@ uint64_t materialDependencyKey(const RenderScene& scene, const asset::Material& 
     hash = hashCombine(hash, floatBits(material.normalScale));
     hash = hashCombine(hash, floatBits(material.occlusionStrength));
     hash = hashCombine(hash, floatBits(material.alphaCutoff));
+    hash = hashCombine(hash, floatBits(material.alphaRemapMin));
+    hash = hashCombine(hash, floatBits(material.alphaRemapMax));
     return hash;
 }
 
@@ -335,9 +338,17 @@ bool MaterialSystem::sync(gfx::ResourceManager& resources, const RenderScene& sc
             textureForImage(resources, scene, material.emissiveTexture, true, false);
         gpuMaterial.dependencyKey = materialDependencyKey(scene, material);
 
-        gpuMaterial.uniforms.baseColorFactor = material.baseColorFactor;
+        Vec4 baseColorFactor = material.baseColorFactor;
+        float alphaCutoff = material.alphaCutoff;
+        if (material.alphaMode == asset::AlphaMode::Mask) {
+            const float remapMin = std::min(material.alphaRemapMin, material.alphaRemapMax);
+            const float remapMax = std::max(material.alphaRemapMin, material.alphaRemapMax);
+            alphaCutoff -= remapMin * baseColorFactor.w;
+            baseColorFactor.w *= remapMax - remapMin;
+        }
+        gpuMaterial.uniforms.baseColorFactor = baseColorFactor;
         gpuMaterial.uniforms.metallicRoughness =
-            Vec4(material.metallic, material.roughness, material.normalScale, material.alphaCutoff);
+            Vec4(material.metallic, material.roughness, material.normalScale, alphaCutoff);
         gpuMaterial.uniforms.emissiveFactor =
             Vec4(material.emissiveFactor.x * material.emissiveStrength,
                  material.emissiveFactor.y * material.emissiveStrength,
@@ -460,6 +471,14 @@ bool MaterialSystem::ensureWireframeBuffers(gfx::ResourceManager& resources, con
         }
     }
     return true;
+}
+
+gfx::TextureHandle MaterialSystem::imageTexture(const RenderScene& scene, int imageIndex, bool srgb,
+                                                bool normalMap) {
+    asset::TextureRef ref;
+    ref.imageIndex = imageIndex;
+    ref.uvSet = 0;
+    return textureForImage(*m_resources, scene, ref, srgb, normalMap);
 }
 
 gfx::TextureHandle MaterialSystem::textureForImage(gfx::ResourceManager& resources, const RenderScene& scene,

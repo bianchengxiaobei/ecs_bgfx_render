@@ -132,20 +132,20 @@ TEST_CASE("InstancePropertyTexture supports property sets beyond the old vec4 ca
 
 TEST_CASE("InstancePropertyTexture enforces the expanded texture budget") {
     InstancePropertyTexture invalidTexels;
-    CHECK_FALSE(invalidTexels.initialize(nullptr, 1'048'592, 1));
+    CHECK_FALSE(invalidTexels.initialize(nullptr, 1'048'593, 1));
     CHECK_FALSE(invalidTexels.initialize(nullptr, 0, 1));
 
     InstancePropertyTexture invalidCapacity;
     CHECK_FALSE(invalidCapacity.initialize(nullptr, 4110, 0));
 
     InstancePropertyTexture validMaxTexels;
-    REQUIRE(validMaxTexels.initialize(nullptr, 1'048'591, 1, "test.propertiesMax"));
-    CHECK(validMaxTexels.texelsPerInstance() == 1'048'591);
+    REQUIRE(validMaxTexels.initialize(nullptr, 1'048'592, 1, "test.propertiesMax"));
+    CHECK(validMaxTexels.texelsPerInstance() == 1'048'592);
     CHECK(validMaxTexels.height() == 513);
 
-    CHECK(InstancePropertyTexture::maxCapacityFor(1'048'591) == 31);
+    CHECK(InstancePropertyTexture::maxCapacityFor(1'048'592) == 31);
     InstancePropertyTexture tooManyInstances;
-    CHECK_FALSE(tooManyInstances.initialize(nullptr, 1'048'591, 32));
+    CHECK_FALSE(tooManyInstances.initialize(nullptr, 1'048'592, 32));
 
     CHECK(InstancePropertyTexture::maxCapacityFor(4110) == 8164);
     InstancePropertyTexture tooManySmallTexels;

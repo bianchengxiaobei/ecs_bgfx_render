@@ -68,6 +68,9 @@ enum class ShadowCastingMode : std::int32_t {
 struct RenderFilterSettings {
     std::int32_t layer = 0;
     std::uint32_t renderingLayerMask = 0xffffffffu;
+    std::int32_t sortingLayer = 0;
+    std::int32_t sortingOrder = 0;
+    std::int32_t rendererPriority = 0;
     MotionVectorGenerationMode motionMode = MotionVectorGenerationMode::Object;
     ShadowCastingMode shadowCastingMode = ShadowCastingMode::On;
     bool receiveShadows = true;
@@ -138,6 +141,10 @@ struct BuiltinMaterialPropertyUnity_LightmapIndex {
     Vec4 value = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
 };
 
+struct BuiltinMaterialPropertyUnity_LODFade {
+    Vec4 value = Vec4(1.0f, 1.0f, 0.0f, 0.0f);
+};
+
 struct SHCoefficients {
     std::array<Vec4, 8> sh{};
 
@@ -181,8 +188,10 @@ struct BlendWeightBufferIndex {
     std::int32_t value = 0;
 };
 
+inline constexpr std::uint32_t kMaxBlendShapeWeights = 32;
+
 struct BlendShapeWeights {
-    std::array<float, 8> values{};
+    std::array<float, kMaxBlendShapeWeights> values{};
     std::uint32_t count = 0;
 };
 

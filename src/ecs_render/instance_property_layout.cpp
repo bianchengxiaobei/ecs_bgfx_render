@@ -21,7 +21,8 @@ bool isBuiltinTextureProperty(const std::uint32_t nameId) noexcept {
            nameId == materialPropertyNameId(generated::kSmoothnessName) ||
            nameId == materialPropertyNameId(generated::kUnityLightmapSTName) ||
            nameId == materialPropertyNameId(generated::kUnityLightmapIndexName) ||
-           nameId == materialPropertyNameId(generated::kUnitySHCoefficientsName);
+           nameId == materialPropertyNameId(generated::kUnitySHCoefficientsName) ||
+           nameId == materialPropertyNameId(generated::kUnityLODFadeName);
 }
 
 std::uint32_t texelCountForBytes(const std::uint16_t bytes) noexcept {
@@ -148,6 +149,9 @@ std::optional<std::uint32_t> InstancePropertyLayout::textureTexelIndex(
     }
     if (nameId == materialPropertyNameId(generated::kUnitySHCoefficientsName)) {
         return generated::kUnitySHCoefficientsTexel;
+    }
+    if (nameId == materialPropertyNameId(generated::kUnityLODFadeName)) {
+        return generated::kUnityLODFadeTexel;
     }
 
     std::uint32_t customIndex = generated::kBuiltinTexelCount;

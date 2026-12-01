@@ -1,4 +1,4 @@
-﻿# ecs-graphics
+# ecs-graphics
 
 在 C++20 中用 **entt** 重建 Unity **Entities Graphics 1.0.16** 的运行时能力，并以 **hdrp-bgfx** 作为渲染后端的新项目。
 
@@ -188,7 +188,7 @@ ctest --preset vs2022-local-debug
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=4 --stream-pack-test=1000
 # T2-05 Phase 2I：chunk-owned lightmap atlas 合并、卸载重映射与 renderer revision 重传
 .\build\vs2022\tools\Debug\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=4 --stream-test=1000 --stream-lightmap
-# M8 compute morph（glTF/procedural target delta + 每实体权重；morph 后仍走 deformed buffer）
+# M8 compute morph（glTF/procedural target delta + 每实体最多 32 weights；morph 后仍走 deformed buffer）
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=10 --skin-morph`
   --screenshot=build\ecs_skin_morph.png
 # 权重 0 应与 --skin 基线逐字节一致；morph-only 覆盖无 skin 网格
@@ -196,6 +196,9 @@ ctest --preset vs2022-local-debug
   --screenshot=build\ecs_skin_morph_weight0.png
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=10 --morph-only`
   --screenshot=build\ecs_morph_only.png
+# D98：程序化 9 个 target，只有第 9 个 target 权重为 1；GPU/CPU 应同 hash
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --skin-morph --morph-targets=9`
+  --screenshot=build\ecs_morph_targets9.png
 
 # M9 lightmap（程序化 8×8 packed color/direction/shadowMask array + 每实体 ST/index；forward lit）
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --lightmap`
@@ -204,6 +207,23 @@ ctest --preset vs2022-local-debug
   --screenshot=build\ecs_lightmap_direction_vulkan.png
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --lightmap-direction --lightmap-shadow-mask`
   --screenshot=build\ecs_lightmap_direction_shadow.png
+# D100：plane 没有 UV1，bridge 自动生成 bounds 投影 UV1 后采样 lightmap
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --plane --lightmap`
+  --screenshot=build\ecs_lightmap_plane_generated_uv1.png
+# D103：cube 去掉 UV1，逐 face unwrap + shelf packing 后采样 lightmap
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --lightmap --lightmap-no-uv1`
+  --screenshot=build\ecs_lightmap_multiface_generated_uv1.png
+# D104：lightmap normal/mask map 变体
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --lightmap --normal-map`
+  --screenshot=build\ecs_lightmap_normal.png
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --lightmap --mask-map`
+  --screenshot=build\ecs_lightmap_mask.png
+# D105：unity_LODFade screen-door（--lod-fade 会自动开启 lightmap）
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --lightmap --lod-fade=0.5`
+  --screenshot=build\ecs_lightmap_lod_fade.png
+# D106：非 lightmap 的 property texture basecolor 路径也应用 LOD fade
+.\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --lod-fade-basecolor=0.5`
+  --screenshot=build\ecs_basecolor_lod_fade.png
 
 # M9 SH probes：custom 固定 ambient SH；blend 从 8 个角探针 + 6 个四面体插值
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --probe=custom`
@@ -218,14 +238,14 @@ ctest --preset vs2022-local-debug
   --screenshot=build\ecs_probe_volume.png
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=5 --dynamic=10 --probe=blend`
   --screenshot=build\ecs_probe_blend_dynamic.png
-# deferred 场景下 lightmap/SH batch 自动改走 ForwardOnly pass；其余物体仍走 GBuffer/deferred。
+# D107：lightmap-only batch 走 GBuffer + Deferred Lightmap；SH batch 仍走 ForwardOnly。
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=3 --deferred --lightmap`
   --screenshot=build\ecs_lightmap_deferred.png
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=vulkan --frames=3 --deferred --probe=custom`
   --screenshot=build\ecs_probe_custom_deferred.png
-# 限制：lightmap/SH 当前只影响 forward lit；真正的 GBuffer/deferred 采样未实现。
+# 限制：lightmap 已支持 deferred color/direction；deferred direct light 的 static shadowMask 尚未接入；SH 仍 ForwardOnly。
 # shadowMask 按每盏 light 的 occlusionMaskChannel 选择；非 lightmap 实体用 ProbesOcclusion。
-# 只实现 HDRP ShadowMask 模式（动态阴影取 min），Distance ShadowMask 未实现。
+# 支持 HDRP ShadowMask（动态阴影取 min）与 Distance ShadowMask（--distance-shadow-mask）。
 
 # M10 拾取/选中轮廓/Inspector（--pick 使用归一化坐标；结果下一帧回读）
 .\build\vs2022\tools\RelWithDebInfo\ecs_render_smoke.exe --mode=ecs --backend=d3d11 --frames=16 `
@@ -293,7 +313,7 @@ ctest --preset vs2022-local-debug
 
 `vs2022`（不带 `-local`）是联网/FetchContent 路径；`CMakeUserPresets.json` 只保存本机依赖路径，已被 `.gitignore` 忽略。
 
-> Shader 构建说明：本机 shaderc 的 DXBC `-O 3` 对 `forward.fs` 很慢（单变体约 7–15 分钟），M0 使用 `renderer/shaders/build` 中已生成的二进制，并在本地预设中设置 `HBG_BUILD_SHADERS=OFF`。当前 seed 已完整（manifest 814/814）；CI 用 `shader_build.py --check` 做快速完整性校验，全量重建仍走 `docs/12-testing-benchmarks.md` 的 shader 任务，不要在每次 C++ 构建时触发。
+> Shader 构建说明：本机 shaderc 的 DXBC `-O 3` 对 `forward.fs` 很慢（单变体约 7–15 分钟），M0 使用 `renderer/shaders/build` 中已生成的二进制，并在本地预设中设置 `HBG_BUILD_SHADERS=OFF`。当前 seed 已完整（manifest 836/836）；CI 用 `shader_build.py --check` 做快速完整性校验，全量重建仍走 `docs/12-testing-benchmarks.md` 的 shader 任务，不要在每次 C++ 构建时触发。
 
 ## 测试策略
 
@@ -309,12 +329,12 @@ ctest --preset vs2022-local-debug
 
 - 不支持直接复用 Unity Shader/HDRP 资产、Unity Editor、SubScene、Baker 或 Companion 组件；T2-05 支持 ECS 实例 chunk 与 chunk-owned glTF assetPacks；无 assetPacks 时 mesh/material/texture 为场景级共享。Phase 2C/2D 已支持 bridge/MaterialSystem 运行时追加；Phase 2F 在最后 chunk 引用释放时自动归还 pack owner，触发 GPU 资源释放；Phase 2G 用稳定 asset/view ID 做增量同步，避免仍存活的 mesh/material/texture 因其他资产压缩而重传；Phase 2H 支持 chunk-owned `lodGroups`（每级实体、mask/range、group 生命周期随 chunk）；Phase 2I 支持 chunk-owned lightmap（chunk atlas 合并、卸载时压缩并重映射实例 `LightmapIndex`，bridge 以 `lightmapRevision` 触发 renderer 重传）；Phase 2E/2G 在复用时校验 asset-pack source/signature（含外部 glTF `.bin`/纹理文件），`evictAssetPack` 清除 dormant CPU cache 并按句柄退还 refcount 0 的 CPU payload/name（槽位不复用）；Phase 2J 用有界 `PriorityTaskPool` 做优先级/FIFO 调度与取消，`cancelLoad` 或最后引用释放会丢弃未提交结果，已运行任务不中断文件读取。
 - 仅支持 Windows D3D11/Vulkan；Vulkan smoke 在部分机器/并行运行时可能触发 `VK_ERROR_DEVICE_LOST`，CI 串行执行并重试，可用 `-SkipVulkan` 隔离。
-- 变形后 bounds 默认不自动扩张（与 EG 一致）；`--skin-bounds`/`setDeformedBoundsEnabled` 可选启用 CPU 精确重算，不写回 ECS `WorldRenderBounds`，无 GPU readback。compute/CPU skinning 支持 variable sparse（含 >8 influence），默认 vertex-LBS 仍只读前 4。透明大规模实例性能不保证。
+- 变形后 bounds 默认不自动扩张（与 EG 一致）；`--skin-bounds`/`setDeformedBoundsEnabled` 可选启用 CPU 精确重算，不写回 ECS `WorldRenderBounds`，无 GPU readback。compute/CPU skinning 支持 variable sparse（含 >8 influence）；默认 vertex-LBS 只读前 4，但 D96/D97 检测到 >4 influence 或 >64 bones 时自动进入 deformation compute/CPU fallback。透明大规模实例性能不保证。
 - 1M 指总实体数；同屏可见目标约 100k，1M 可见不保证 60fps。
-- Lightmap/SH 首版仅 forward lit；deferred 场景走 `ForwardOnly` fallback。ShadowMask 只支持 HDRP ShadowMask，Distance ShadowMask 未实现；alpha-clip/double-sided lightmap 变体未支持。chunk-owned lightmap 合并到单个场景 atlas，要求各 chunk 的尺寸、color format、direction/shadowMask 布局一致；卸载时压缩 atlas 并更新仍存活实例的 `LightmapIndex`，调用方需在 chunk 变更后执行 `EcsRenderSceneBridge::syncLightmaps`。当前仍使用一个全局 lightmap Texture2DArray，不实现 EG 的 per-`LightMaps` 多数组/多材质变体。LPPV 只在实体原点用 AABB 网格三线性采样（复用 per-instance SH），不是 HDRP 的逐像素 3D volume；APV/Probe Volume 未实现。
+- Lightmap 已支持 forward 与 D107 deferred color/direction；deferred direct light 的 static shadowMask 尚未接入，SH 仍走 `ForwardOnly` fallback。ShadowMask 支持 HDRP ShadowMask 与 Distance ShadowMask，但距离模式当前只重编了 lightmap forward shader；alpha-clip/double-sided lightmap 已支持；normal/mask map lightmap 已由 D104 增加 4 个 forward 变体；D105 的 `unity_LODFade` 在 forward lightmap pass 做 screen-door dither，D106 扩到 forward basecolor property texture（含 alpha）路径；尚未自动从 LODGroup/crossfade 计算，也未接入 attribute、shadow/prepass/unlit/deferred。chunk-owned lightmap 合并到单个场景 atlas，要求各 chunk 的尺寸、color format、direction/shadowMask 布局一致；卸载时压缩 atlas 并更新仍存活实例的 `LightmapIndex`，调用方需在 chunk 变更后执行 `EcsRenderSceneBridge::syncLightmaps`。当前仍使用一个全局 lightmap Texture2DArray，不实现 EG 的 per-`LightMaps` 多数组/多材质变体。LPPV 只在实体原点用 AABB 网格三线性采样（复用 per-instance SH），不是 HDRP 的逐像素 3D volume；APV/Probe Volume 未实现。
 - 多视图当前只生成 culling/可见列表与统计，不重绘 reflection probe cubemap；probe face 使用 SH probe 位置。静态反射探针已支持 sidecar `importance`、`weight`、`fadeDistance`、`multiplier`、`roughReflections` 与 HDRP volume/importance/线性淡出，DebugUI 可查看 active slot/priority/volume/visibility/effective intensity 参数；Phase 4A 已补 HDRP `mode`/`realtimeMode`/`timeSlicing`/`cubeResolution` 与 render-step 调度，Phase 4B 已接 GPU 六面捕获/异步 readback 和六面 cubemap→equirect CPU 转换，Phase 4C 已按 face 重建 DrawList/light-data，Phase 4D 已复用主相机已绑定的 shadow index/cookie tile，并为仅 probe 可见的 cookie light 追加 cookie tile；Phase 4E 已为每个 capture face 建独立 shadow atlas 并用 capture light 重绘，因此 probe-only shadow 也不再依赖主相机；Phase 5A 增加 realtime octahedral probe atlas（active array 的 2/3 层；0/1 层保留 equirect fallback），Phase 5B 按 HDRP `GetReflectionAtlasCoordsCube` 补齐 oct map 的 texel/mip padding（方形 map 仍占 2:1 layer 左半，`u_probe_global.w` 改为 content width）；Phase 5C 用 `probe_convolve.cs.sc` 从六个捕获面直接做 GGX convolve，并把 padded oct mip 写入 active array 的 2/3 层（默认开启，`--no-probe-gpu-atlas` 回退 CPU），Phase 5D 为 GPU convolve 增加 capture face source mip chain（7 级上限、`probe_downsample.fs.sc`），sourceLod 从该链采样；Phase 5E 在 GPU atlas 且 probe 已有 active slot 时直接 GPU 捕获/卷积，不再分配 capture readback、不 blit/read、不做 CPU equirect prefilter；`--no-probe-gpu-atlas` 与 GPU prepare/convolve 失败 fallback 仍走 CPU readback/prefilter。Phase 6A 把 active probe 扩到 4 个并改用 6 层 array（4 层 equirect fallback + 2 层 oct atlas；每层 2 个 512x256 region，slot 1/3 写右半区），shader 按 4 个 probe 混合并读取每 slot 的 atlas layer/x offset；capture 使用 round-robin cursor，避免 EveryFrame probe 饥饿，CPU fallback 也按 region 打包。cookie atlas 本身与视角无关，仍复用全局 cookie tile。单面上限 256、全局选 4 个、完整 HDRP dynamic atlas allocator/per-pixel hierarchy/streaming、planar/atlas overlay debug view 未做；GPU direct 路径已省掉 capture readback/CPU equirect prefilter，`--no-probe-gpu-atlas`/失败 fallback 仍保留；GPU direct 只对已有 active slot 的 probe 捕获，非 active probe 等下次选中；`weight` 折入探针强度，不复刻 HDRP 的每探针归一化细节。
 - Hi-Z 可选且需要 `--hi-z`/`--hi-z-scene`；显式 occluder/occludee 组件未提供。
-- 拾取支持单点与框选，轮廓为 wireframe 高亮；逐 submesh 通过独立 mesh view/index range 与 wireframe range 生效；alpha-clip 点选/框选使用 base map alpha + 有效 `_BaseColor.a`/`_AlphaCutoff`（含实例属性覆盖），但轮廓仍不做 alpha 裁剪，且未实现 `_AlphaRemapMin/Max`/tessellation/CullMode；compute/CPU deformation 使用 deformed vertices，默认 vertex-LBS 仍按 bind pose；include/exclude 支持 RenderWorld slot 与 ECS entity index，框选同样适用；EG 的 filter 只匹配精确 entity index，层级展开由调用方负责（本项目无通用 parent/child 组件）；空 entity include 在 picking 下不过滤，在 SelectionOutline 下全部拒绝；`--pick-instancing` 可合并静态/非 deformed ID draw，deformed 实例回退逐实例。Inspector 可编辑 Position/Filter/Rendering/材质属性，材质覆盖不克隆 base material、不自动生成 shader 变体；未注册/不可写属性有可见错误，清除覆盖保留 lightmap/SH。
+- 拾取支持单点与框选，轮廓为 wireframe 高亮；逐 submesh 通过独立 mesh view/index range 与 wireframe range 生效；alpha-clip 点选/框选使用 base map alpha + 有效 `_BaseColor.a`/`_AlphaCutoff`（含实例属性覆盖），并已支持 `_AlphaRemapMin/Max`（picking/outline 及 forward/unlit/prepass/GBuffer/shadow material 路径，含 ECS `_BaseColor`/`_AlphaCutoff` 实例覆盖）与每材质 CullMode（负缩放同步翻转 winding）；选中轮廓已按 alpha-clip/remap 取样裁剪，且未实现 tessellation；compute/CPU deformation（含 >4 influence / >64 bones 自动路径）使用 deformed vertices，普通 <=4 influence 的 vertex-LBS 仍按 bind pose；include/exclude 支持 RenderWorld slot 与 ECS entity index，框选同样适用；EG 的 filter 只匹配精确 entity index，层级展开由调用方负责（本项目无通用 parent/child 组件）；空 entity include 在 picking 下不过滤，在 SelectionOutline 下全部拒绝；`--pick-instancing` 可合并静态/非 deformed ID draw，deformed 实例回退逐实例。Inspector 可编辑 Position/Filter/Rendering/材质属性，材质覆盖不克隆 base material、不自动生成 shader 变体；未注册/不可写属性有可见错误，清除覆盖保留 lightmap/SH。
 - D3D11 bgfx per-instance compute-deformed batching 不可用；全量 shader build 不在常规 C++ 构建中触发。
 - 详细决策与取舍见 `docs/14-risks-decisions.md`；第二年 T2 范围见 `docs/16-t2-backlog.md`。
 

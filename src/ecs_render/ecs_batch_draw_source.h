@@ -26,13 +26,16 @@ namespace hbg::ecs_render {
 class EcsBatchBuilder;
 class RenderWorld;
 
+void installMaterialAlphaRemapLookup(EcsBatchBuilder& builder,
+                                     const render::RenderScene& scene);
+
 class EcsBatchDrawSource final : public render::EcsDrawSource {
 public:
     EcsBatchDrawSource(const BatchTable& table, const InstanceStore& store,
                        const RenderWorld& renderWorld,
                        const ecs_asset::EcsRenderSceneBridge& bridge,
                        const render::RenderScene& scene,
-                       const EcsBatchBuilder* builder = nullptr,
+                       EcsBatchBuilder* builder = nullptr,
                        const ecs_asset::AssetRegistry* assets = nullptr);
     ~EcsBatchDrawSource() override;
 
@@ -52,6 +55,7 @@ public:
                             std::vector<std::uint32_t>& casterIndices,
                             std::vector<render::EcsShadowBatch>& batches) const override;
     bool commandPathActive() const override { return m_commandPathActive; }
+    bool hasWideSkin() const override { return m_hasWideSkin; }
     void updateDeformation() const override;
     bool deformationFrame(render::DeformationFrameView& frame) const override;
     void resetDeformationHistory() const override;
@@ -127,9 +131,10 @@ private:
     const RenderWorld* m_renderWorld = nullptr;
     const ecs_asset::EcsRenderSceneBridge* m_bridge = nullptr;
     const render::RenderScene* m_scene = nullptr;
-    const EcsBatchBuilder* m_builder = nullptr;
+    EcsBatchBuilder* m_builder = nullptr;
     const ecs_asset::AssetRegistry* m_assets = nullptr;
     mutable std::vector<render::DrawItem> m_items;
+    bool m_hasWideSkin = false;
     mutable std::vector<PreviousDeformation> m_previousDeformations;
     mutable ecs_deform::DeformationFrame m_deformation;
     mutable std::vector<render::EcsDrawCommand> m_renderCommands;

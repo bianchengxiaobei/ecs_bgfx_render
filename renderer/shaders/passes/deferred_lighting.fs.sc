@@ -11,6 +11,11 @@ void main()
 {
     const vec2 gbufferUV = vec2(v_texcoord0.x, 1.0 - v_texcoord0.y);
     SurfaceData surfaceData = hbgDecodeGBufferSurface(gbufferUV);
+    if (u_pass_lightmapParams.z > 1.5) {
+        // Stage 12 carries the deferred lightmap shadow mask when the renderer
+        // overrides lightmapParams.z to 2; stage 6 still holds dynamic shadows.
+        surfaceData.shadowMask = texture2DLod(s_shadowMapPoint, v_texcoord0, 0.0);
+    }
     const float depth = texture2D(s_depthPyramid, v_texcoord0).r;
     const vec2 ndc = v_texcoord0 * vec2(2.0, 2.0) - vec2(1.0, 1.0);
     vec4 worldPosition = mul(u_global_invViewProj, vec4(ndc, depth, 1.0));

@@ -38,6 +38,19 @@ void main()
     const InstancePropertyValues properties =
         hbgLoadInstanceProperties(v_propertyWords);
     hbgApplyInstanceProperties(surfaceData, v_texcoord0, properties);
+    if (gl_FrontFacing)
+    {
+        surfaceData.normalWS = -surfaceData.normalWS;
+    }
+    if (u_object_lightLayerMask.y > 0.5 &&
+        surfaceData.alpha < hbgInstanceAlphaCutoff(properties))
+    {
+        discard;
+    }
+    if (hbgLODFadeDiscard(properties.lodFade, gl_FragCoord.xy))
+    {
+        discard;
+    }
     surfaceData.lightLayerMask = u_object_lightLayerMask.x;
 
     const vec2 contactShadowData =

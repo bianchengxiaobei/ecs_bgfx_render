@@ -17,6 +17,17 @@ namespace hbg::render {
 
 class EcsDrawSource;
 
+inline constexpr uint64_t kWindingStateKeyBit = 0x9e3779b97f4a7c15ull;
+
+inline bool hasNegativeDeterminant(const Mat4& matrix) {
+    const float* m = matrix.values.data();
+    const float determinant =
+        m[0] * (m[5] * m[10] - m[9] * m[6]) -
+        m[4] * (m[1] * m[10] - m[9] * m[2]) +
+        m[8] * (m[1] * m[6] - m[5] * m[2]);
+    return determinant < 0.0f;
+}
+
 struct DrawItem {
     uint32_t objectIndex = UINT32_MAX;
     uint32_t meshIndex = UINT32_MAX;
@@ -63,6 +74,9 @@ struct DrawItem {
     DrawSortKey sortKey;
     uint64_t batchKey = 0;
     uint64_t filterKey = 0;
+    uint64_t batchStateKey = 0;
+    bool flipWinding = false;
+    bool forceNoCull = false;
 
     bool hasMorph() const { return morphTargetCount != 0; }
 };

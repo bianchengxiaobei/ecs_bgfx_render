@@ -208,6 +208,9 @@ std::uint32_t EcsRenderSceneBridge::ensureMeshView(const AssetRegistry& assets,
     }
 
     asset::Mesh view = source;
+    if (!view.hasUv1) {
+        view.generateLightmapUVs();
+    }
     view.name = source.name + ".ecs";
     view.submeshes.clear();
     if (source.submeshes.empty()) {

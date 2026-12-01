@@ -18,7 +18,7 @@ class InstancePropertyTexture {
 public:
     static constexpr std::uint16_t kDefaultWidth = 2048;
     static constexpr std::uint16_t kMaxHeight = 16384;
-    static constexpr std::uint32_t kMaxTexelsPerInstance = 1'048'591u;
+    static constexpr std::uint32_t kMaxTexelsPerInstance = 1'048'592u;
     static_assert(kDefaultWidth == 2048, "shader texture width uses a fixed 2048 texel stride");
 
     static constexpr std::uint32_t maxCapacityFor(const std::uint32_t texelsPerInstance) noexcept {

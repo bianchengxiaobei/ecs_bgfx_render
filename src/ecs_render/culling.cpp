@@ -215,9 +215,17 @@ void CullingPipeline::cullBatch(const RenderWorld& renderWorld, const BatchTable
     bool anyBatchPartial = false;
     bool allBatchOut = true;
 
+    const bool sphereCulling = splits.hasReceiverSpheres();
+    const std::uint8_t batchSphereMask =
+        sphereCulling ? splits.receiverSphereMask(batch->bounds) : 0xffu;
+
     for (std::size_t splitIndex = 0; splitIndex < splits.splitCount(); ++splitIndex) {
         ++stats.splitTests;
         const CullingSplitData& split = splits.split(splitIndex);
+        const std::uint8_t splitBit = static_cast<std::uint8_t>(1u << (splitIndex & 7u));
+        if (sphereCulling && (batchSphereMask & splitBit) == 0) {
+            continue;
+        }
         const IntersectResult receiverResult =
             splits.intersectReceiver(splitIndex, batch->bounds);
         if (receiverResult == IntersectResult::Out) {
@@ -228,8 +236,12 @@ void CullingPipeline::cullBatch(const RenderWorld& renderWorld, const BatchTable
             batchResult == IntersectResult::In) {
             batchResult = IntersectResult::Partial;
         }
+        if (sphereCulling && batchResult != IntersectResult::Out) {
+            batchResult = IntersectResult::Partial;
+        }
         const IntersectResult effectiveBatchResult =
-            !options.perInstanceCulling && batchResult == IntersectResult::Partial
+            !sphereCulling && !options.perInstanceCulling &&
+                    batchResult == IntersectResult::Partial
                 ? IntersectResult::In
                 : batchResult;
 
@@ -266,9 +278,13 @@ void CullingPipeline::cullBatch(const RenderWorld& renderWorld, const BatchTable
                                                   : RenderWorld::kInvalidSlot;
                     if (renderSlot != RenderWorld::kInvalidSlot) {
                         ++stats.instancesTested;
-                        if (splits.intersectInstance(splitIndex,
-                                                     renderWorld.worldBounds()[renderSlot]) !=
-                            IntersectResult::Out) {
+                        const Bounds& instanceBounds = renderWorld.worldBounds()[renderSlot];
+                        const bool sphereVisible =
+                            !sphereCulling ||
+                            (splits.receiverSphereMask(instanceBounds) & splitBit) != 0;
+                        if (sphereVisible &&
+                            splits.intersectInstance(splitIndex, instanceBounds) !=
+                                IntersectResult::Out) {
                             visibleWords[word] |= 1ull << (instance & 63u);
                             if (instance < splitMasks.size()) {
                                 splitMasks[instance] |= split.mask;

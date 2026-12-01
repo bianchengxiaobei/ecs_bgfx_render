@@ -30,6 +30,9 @@ struct ProbeDebugInfo {
     uint8_t arrayMipCount = 0;
     uint8_t arrayLayers = 0;
     std::uint32_t realtimeAtlasSlots = 0;
+    std::uint32_t atlasResidentCount = 0;
+    std::uint32_t atlasReadyCount = 0;
+    std::uint32_t atlasCapacity = static_cast<std::uint32_t>(kProbeAtlasCapacity);
     bool gpuAtlasEnabled = false;
     std::uint16_t atlasPadding = 0;
     uint8_t atlasMipPadding = 0;
@@ -84,6 +87,7 @@ class ProbeManager {
     std::uint16_t arrayHeight() const { return m_arrayHeight; }
     std::uint8_t arrayMipCount() const { return m_arrayMipCount; }
     std::uint32_t atlasPaddingForMip(std::uint32_t mip) const;
+    bool atlasRegionForProbe(std::size_t probeIndex, std::uint8_t* layer, std::uint32_t* offsetIndex) const;
     bool markGpuAtlasReady(std::size_t slot, std::size_t probeIndex);
     bool fallbackProbeAtlasSlot(gfx::ResourceManager& resources, std::size_t slot);
     const gfx::generated::ProbeUniforms& uniforms() const { return m_uniforms; }
@@ -103,7 +107,7 @@ class ProbeManager {
 
     bool uploadProbeLayer(gfx::ResourceManager& resources, std::size_t layer, int probeIndex);
     bool uploadEmptyLayer(gfx::ResourceManager& resources, std::size_t layer);
-    bool uploadEmptyAtlasRegion(gfx::ResourceManager& resources, std::size_t layer, std::size_t slot);
+    bool uploadEmptyAtlasRegion(gfx::ResourceManager& resources, int atlasCell);
     bool rebuildTextureArray(gfx::ResourceManager& resources, std::string* error = nullptr,
                              bool reuseCompatible = false);
     bool uploadProbeAtlasSlot(gfx::ResourceManager& resources, std::size_t slot, int probeIndex);
@@ -111,9 +115,8 @@ class ProbeManager {
     std::vector<GpuProbe> m_probes;
     std::array<int, kMaxActiveReflectionProbes> m_selected{-1, -1, -1, -1};
     std::array<int, kMaxActiveReflectionProbes> m_uploaded{-1, -1, -1, -1};
-    std::array<bool, kMaxActiveReflectionProbes> m_atlasUploaded{false, false, false, false};
-    std::array<bool, kMaxActiveReflectionProbes> m_atlasReady{false, false, false, false};
-    std::array<int, kMaxActiveReflectionProbes> m_atlasReadyProbe{-1, -1, -1, -1};
+    ProbeAtlasAllocator m_atlasAllocator;
+    std::uint32_t m_atlasFrame = 0;
     gfx::TextureHandle m_textureArray;
     std::uint16_t m_arrayWidth = 0;
     std::uint16_t m_arrayHeight = 0;

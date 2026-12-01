@@ -18,11 +18,17 @@ void main()
     const InstancePropertyValues properties = hbgLoadInstanceProperties(v_propertyWords);
     hbgApplyInstanceProperties(surfaceData, v_texcoord0, properties);
 
-    if (surfaceData.alpha < hbgInstanceAlphaCutoff(properties))
+if (surfaceData.alpha < hbgInstanceAlphaCutoff(properties))
     {
         discard;
     }
 
+#ifdef HBG_INSTANCE_PROPERTY_TEXTURE
+    if (hbgLODFadeDiscard(properties.lodFade, gl_FragCoord.xy))
+    {
+        discard;
+    }
+#endif
     surfaceData.lightLayerMask = u_object_lightLayerMask.x;
 
     const vec2 contactShadowData = hbgSampleContactShadow(gl_FragCoord.xy * u_global_screenSize.zw);

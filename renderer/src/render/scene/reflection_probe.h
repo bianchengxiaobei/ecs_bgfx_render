@@ -12,16 +12,19 @@ namespace hbg::render {
 constexpr std::size_t kMaxReflectionProbes = 8;
 constexpr std::size_t kMaxActiveReflectionProbes = 4;
 constexpr std::size_t kProbeAtlasProbesPerLayer = 2;
-constexpr std::size_t kProbeAtlasLayerCount =
-    (kMaxActiveReflectionProbes + kProbeAtlasProbesPerLayer - 1) / kProbeAtlasProbesPerLayer;
+constexpr std::size_t kProbeAtlasLayerCount = 4;
+constexpr std::size_t kProbeAtlasCapacity = kProbeAtlasLayerCount * kProbeAtlasProbesPerLayer;
 constexpr std::size_t kProbeArrayLayerCount = kMaxActiveReflectionProbes + kProbeAtlasLayerCount;
+static_assert(kProbeAtlasCapacity >= kMaxReflectionProbes,
+              "probe atlas residency must cover every loaded reflection probe");
 
-constexpr std::size_t probeAtlasLayer(std::size_t slot) {
-    return kMaxActiveReflectionProbes + slot / kProbeAtlasProbesPerLayer;
+constexpr std::size_t probeAtlasLayerForCell(std::size_t cell) {
+    return kMaxActiveReflectionProbes + cell / kProbeAtlasProbesPerLayer;
 }
 
-constexpr float probeAtlasOffsetX(std::size_t slot) {
-    return static_cast<float>(slot % kProbeAtlasProbesPerLayer) / static_cast<float>(kProbeAtlasProbesPerLayer);
+constexpr float probeAtlasOffsetXForCell(std::size_t cell) {
+    return static_cast<float>(cell % kProbeAtlasProbesPerLayer) /
+           static_cast<float>(kProbeAtlasProbesPerLayer);
 }
 
 enum class ReflectionProbeMode : std::uint8_t {
@@ -94,6 +97,31 @@ struct ReflectionProbeDebugInfo {
     float influence = 0.0f;
     float effectiveIntensity = 0.0f;
     float maxMip = 0.0f;
+};
+
+struct ProbeAtlasResidency {
+    int probe = -1;
+    bool ready = false;
+    std::uint32_t lastUsedFrame = 0;
+};
+
+class ProbeAtlasAllocator {
+  public:
+    const ProbeAtlasResidency* find(int probe) const;
+    int findCell(int probe) const;
+    ProbeAtlasResidency* find(int probe);
+    int ensure(int probe, std::uint32_t frame,
+               const std::array<int, kMaxActiveReflectionProbes>& pinned);
+    bool setReady(int probe, bool ready);
+    bool invalidate(int probe);
+    void release(int probe);
+    void clear();
+    std::size_t residentCount() const;
+    std::size_t readyCount() const;
+    const std::array<ProbeAtlasResidency, kProbeAtlasCapacity>& cells() const { return m_cells; }
+
+  private:
+    std::array<ProbeAtlasResidency, kProbeAtlasCapacity> m_cells{};
 };
 
 Mat4 probeRotation(const Vec3& rotationDegrees);

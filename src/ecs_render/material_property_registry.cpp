@@ -129,6 +129,8 @@ std::uint32_t instancePropertyMask(const GraphicsArchetype& archetype) noexcept 
         materialPropertyNameId(generated::kUnityLightmapIndexName);
     const std::uint32_t shCoefficientsNameId =
         materialPropertyNameId(generated::kUnitySHCoefficientsName);
+    const std::uint32_t lodFadeNameId =
+        materialPropertyNameId(generated::kUnityLODFadeName);
     std::uint32_t mask = 0;
     for (const InstanceProperty& property : archetype.properties()) {
         if (property.nameId == baseColorNameId) {
@@ -146,6 +148,8 @@ std::uint32_t instancePropertyMask(const GraphicsArchetype& archetype) noexcept 
             mask |= kInstanceLightmapPropertyMask;
         } else if (property.nameId == shCoefficientsNameId) {
             mask |= kInstanceSHPropertyMask;
+        } else if (property.nameId == lodFadeNameId) {
+            mask |= kInstanceLODFadePropertyMask;
         }
     }
     return mask;
@@ -230,6 +234,8 @@ void MaterialPropertyRegistry::registerBuiltins() {
         generated::kUnityLightmapIndexName, -1, false);
     registerProperty<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(
         generated::kUnitySHCoefficientsName, -1, false);
+    registerProperty<ecs::BuiltinMaterialPropertyUnity_LODFade>(
+        generated::kUnityLODFadeName, -1, false);
 }
 
 GraphicsArchetype buildGraphicsArchetype(const entt::registry& registry,

@@ -696,6 +696,36 @@ float hbgSamplePunctualShadow(int requestBase, int lightType, vec3 lightPosition
     return hbgSamplePunctualRequest(request, worldPosition, normalWS);
 }
 
+bool hbgDirectionalShadowAvailable(vec3 worldPosition)
+{
+    if (u_pass_shadowParams.z < 0.5)
+    {
+        return false;
+    }
+    const int cascadeCount = int(u_pass_shadowParams.w + 0.5);
+    if (cascadeCount <= 0)
+    {
+        return false;
+    }
+    const float viewDepth = -mul(u_global_view, vec4(worldPosition, 1.0)).z;
+    const vec4 splits = u_pass_shadowCascadeSplits;
+    int cascade = 0;
+    if (viewDepth > splits.x)
+    {
+        cascade = 1;
+    }
+    if (viewDepth > splits.y)
+    {
+        cascade = 2;
+    }
+    if (viewDepth > splits.z)
+    {
+        cascade = 3;
+    }
+    const float lastSplit = cascadeCount == 1 ? splits.x : (cascadeCount == 2 ? splits.y : (cascadeCount == 3 ? splits.z : splits.w));
+    return cascade < cascadeCount && viewDepth <= lastSplit;
+}
+
 float hbgSampleDirectionalShadow(vec3 worldPosition, vec3 normalWS)
 {
     if (u_pass_shadowParams.z < 0.5)

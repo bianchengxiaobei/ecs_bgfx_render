@@ -254,10 +254,16 @@
       "forwardLightmapTextureInstanced": {
         "vertex": "build/dxbc/forward_lightmap_instanced.vs.bin",
         "fragments": [
-          "build/dxbc/forward_lightmap_instanced.fs.bin"
+          "build/dxbc/forward_lightmap_texture.fs.0.bin",
+          "build/dxbc/forward_lightmap_texture.fs.1.bin",
+          "build/dxbc/forward_lightmap_texture.fs.2.bin",
+          "build/dxbc/forward_lightmap_texture.fs.3.bin"
         ],
         "bufferFragments": [
-          "build/dxbc/forward_lightmap_instanced_buffer.fs.bin"
+          "build/dxbc/forward_lightmap_texture_buffer.fs.0.bin",
+          "build/dxbc/forward_lightmap_texture_buffer.fs.1.bin",
+          "build/dxbc/forward_lightmap_texture_buffer.fs.2.bin",
+          "build/dxbc/forward_lightmap_texture_buffer.fs.3.bin"
         ]
       },
       "forwardUnlitPropertyAlphaClipTextureInstanced": {
@@ -713,6 +719,14 @@
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
         "fragment": "build/dxbc/gbuffer_clear.fs.bin"
       },
+      "gbufferLightmap": {
+        "vertex": "build/dxbc/gbuffer_lightmap_instanced.vs.bin",
+        "fragment": "build/dxbc/gbuffer_lightmap.fs.bin"
+      },
+      "gbufferShadowMask": {
+        "vertex": "build/dxbc/depth_pyramid.vs.bin",
+        "fragment": "build/dxbc/gbuffer_shadow_mask.fs.bin"
+      },
       "gbufferDecals": {
         "vertex": "build/dxbc/forward.vs.bin",
         "fragments": [
@@ -762,6 +776,10 @@
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
         "fragment": "build/dxbc/deferred_lighting.fs.bin",
         "bufferFragment": "build/dxbc/deferred_lighting_buffer.fs.bin"
+      },
+      "deferredLightmap": {
+        "vertex": "build/dxbc/depth_pyramid.vs.bin",
+        "fragment": "build/dxbc/deferred_lightmap.fs.bin"
       },
       "ssao": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
@@ -994,6 +1012,10 @@
         "vertex": "build/dxbc/wireframe.vs.bin",
         "fragment": "build/dxbc/wireframe.fs.bin"
       },
+      "sprite": {
+        "vertex": "build/dxbc/sprite.vs.bin",
+        "fragment": "build/dxbc/sprite.fs.bin"
+      },
       "picking": {
         "vertex": "build/dxbc/picking.vs.bin",
         "fragment": "build/dxbc/picking.fs.bin"
@@ -1011,7 +1033,7 @@
         "fragment": "build/dxbc/picking_alpha_instanced.fs.bin"
       },
       "selectionOutline": {
-        "vertex": "build/dxbc/picking.vs.bin",
+        "vertex": "build/dxbc/picking_alpha.vs.bin",
         "fragment": "build/dxbc/selection_outline.fs.bin"
       },
       "probeDownsample": {
@@ -1277,10 +1299,16 @@
       "forwardLightmapTextureInstanced": {
         "vertex": "build/spirv/forward_lightmap_instanced.vs.bin",
         "fragments": [
-          "build/spirv/forward_lightmap_instanced.fs.bin"
+          "build/spirv/forward_lightmap_texture.fs.0.bin",
+          "build/spirv/forward_lightmap_texture.fs.1.bin",
+          "build/spirv/forward_lightmap_texture.fs.2.bin",
+          "build/spirv/forward_lightmap_texture.fs.3.bin"
         ],
         "bufferFragments": [
-          "build/spirv/forward_lightmap_instanced_buffer.fs.bin"
+          "build/spirv/forward_lightmap_texture_buffer.fs.0.bin",
+          "build/spirv/forward_lightmap_texture_buffer.fs.1.bin",
+          "build/spirv/forward_lightmap_texture_buffer.fs.2.bin",
+          "build/spirv/forward_lightmap_texture_buffer.fs.3.bin"
         ]
       },
       "forwardUnlitPropertyAlphaClipTextureInstanced": {
@@ -1736,6 +1764,14 @@
         "vertex": "build/spirv/depth_pyramid.vs.bin",
         "fragment": "build/spirv/gbuffer_clear.fs.bin"
       },
+      "gbufferLightmap": {
+        "vertex": "build/spirv/gbuffer_lightmap_instanced.vs.bin",
+        "fragment": "build/spirv/gbuffer_lightmap.fs.bin"
+      },
+      "gbufferShadowMask": {
+        "vertex": "build/spirv/depth_pyramid.vs.bin",
+        "fragment": "build/spirv/gbuffer_shadow_mask.fs.bin"
+      },
       "gbufferDecals": {
         "vertex": "build/spirv/forward.vs.bin",
         "fragments": [
@@ -1785,6 +1821,10 @@
         "vertex": "build/spirv/depth_pyramid.vs.bin",
         "fragment": "build/spirv/deferred_lighting.fs.bin",
         "bufferFragment": "build/spirv/deferred_lighting_buffer.fs.bin"
+      },
+      "deferredLightmap": {
+        "vertex": "build/spirv/depth_pyramid.vs.bin",
+        "fragment": "build/spirv/deferred_lightmap.fs.bin"
       },
       "ssao": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
@@ -2017,6 +2057,10 @@
         "vertex": "build/spirv/wireframe.vs.bin",
         "fragment": "build/spirv/wireframe.fs.bin"
       },
+      "sprite": {
+        "vertex": "build/spirv/sprite.vs.bin",
+        "fragment": "build/spirv/sprite.fs.bin"
+      },
       "picking": {
         "vertex": "build/spirv/picking.vs.bin",
         "fragment": "build/spirv/picking.fs.bin"
@@ -2034,7 +2078,7 @@
         "fragment": "build/spirv/picking_alpha_instanced.fs.bin"
       },
       "selectionOutline": {
-        "vertex": "build/spirv/picking.vs.bin",
+        "vertex": "build/spirv/picking_alpha.vs.bin",
         "fragment": "build/spirv/selection_outline.fs.bin"
       },
       "probeDownsample": {

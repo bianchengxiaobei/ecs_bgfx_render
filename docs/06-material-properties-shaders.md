@@ -73,7 +73,7 @@ public:
 | `unity_LightmapST` | `lightmapST` | per-instance（M9 color 已接入） |
 | `unity_DynamicLightmapST` | `dynamicLightmapST` | per-instance（后续） |
 | `unity_LightmapIndex` | `lightmapIndex` | per-instance（M9 color 已接入） |
-| `unity_LODFade` | `lodFade` | per-instance（后续） |
+| `unity_LODFade` | `lodFade` | per-instance（D105 forward lightmap；D106 basecolor property texture） |
 | `unity_SpecCube0_HDR` | 全局/材质 | 环境反射 |
 | `unity_ProbeVolumeParams/Min/SizeInv/WorldToObject` | 全局/材质 | 探针体积（T2） |
 | `unity_ProbesOcclusion` | `sh[7]` | 探针遮蔽（与 SH 同组件） |
@@ -142,7 +142,7 @@ class InstancePropertyTexture {
 ```
 
 - `EcsBatchBuilder` 在 `vec4Count > 8` 时创建 per-batch `RGBA32F` 纹理，并把 `i_data4.x` 写成 batch 内 slot 索引；`i_data4.yzw` 不再承载 packed 属性。
-- 纹理 texel 0–4 固定为 `BaseColor` / `Emissive` / `AlphaCutoff` / `Metallic` / `Smoothness` 的完整 float 值，texel 5/6 固定为 `unity_LightmapST` / `unity_LightmapIndex`，texel 7–14 固定为 `unity_SHCoefficients`（`SHAr..SHC` + `ProbesOcclusion`）；自定义属性按 archetype 顺序从 texel 15 开始，每个属性按 `ceil(gpuSize/16)` 个 vec4 连续存放。实际 `texelsPerInstance` 按 archetype 使用的最大 texel 计算（lightmap-only 为 7，SH 为 15），上限 1,048,591；单页 `2048x16384` RGBA32F 为 512MiB，batch capacity 按 `2048*16384/texels` 收紧，最大 layout 为 31。
+- 纹理 texel 0–4 固定为 `BaseColor` / `Emissive` / `AlphaCutoff` / `Metallic` / `Smoothness` 的完整 float 值，texel 5/6 固定为 `unity_LightmapST` / `unity_LightmapIndex`，texel 7–14 固定为 `unity_SHCoefficients`（`SHAr..SHC` + `ProbesOcclusion`），texel 15 固定为 `unity_LODFade`；自定义属性按 archetype 顺序从 texel 16 开始，每个属性按 `ceil(gpuSize/16)` 个 vec4 连续存放。实际 `texelsPerInstance` 按 archetype 使用的最大 texel 计算（lightmap-only 为 7，SH 为 15，带 LODFade 为 16），上限 1,048,592；单页 `2048x16384` RGBA32F 为 512MiB，batch capacity 按 `2048*16384/texels` 收紧，最大 layout 为 31。
 - C++ offset 表：`InstancePropertyLayout::textureTexelIndex(nameId)` 返回 0–4 内建属性或 5+ 自定义 texel；`EcsBatchBuilder::instancePropertyTexel(batchId, nameId)` 走 batch 的 archetype layout。自定义属性顺序来自已按 `nameId` 排序的 archetype properties，测试覆盖 9 vec4 布局的 5–10 slot。
 - 内建 texel offset 由 `renderer/config/instance_properties.idl` 单一来源生成：`renderer/tools/idl_gen.py` 同时输出 `src/ecs_render/generated/instance_properties.h` 和 `renderer/shaders/include/generated/instance_properties.sc`；C++ 打包/查询与 `instance_properties.sc` 的 texelFetch 全部使用生成常量。`py -3.9 renderer/tools/idl_gen.py --root renderer --check` 校验生成文件。
 - shader 用 `texelFetch(s_instancePropertyTexture, ivec2(flat & 2047, flat >> 11), 0)` 读取，`HBG_INSTANCE_PROPERTY_TEXTURE_WIDTH=2048` 与 C++ 的 `kDefaultWidth` 同步；`flat = instanceIndex * texelsPerInstance + propertyIndex`。
@@ -150,9 +150,9 @@ class InstancePropertyTexture {
 - 更新：初始化上传整张纹理；之后 `setSlot`/`setTexel` 记录 dirty min/max 行并跳过未变化数据，flush 只调用 `updateTexture2D(x=0,y=firstRow,height=rows)` 更新脏行区间。该策略参考 EG `EntitiesGraphicsChunkUpdate` 只上传变化 chunk/property 的 `GpuUploadOperation` 语义。
 - 生命周期：`EcsBatchBuilder::update` 在批次迁移后释放 `liveCount == 0` 批次的纹理，避免属性布局变化导致纹理累积；`rebuild` 仍整体释放。
 - lightmap 属性（`unity_LightmapST/Index`）和 SH 属性（`unity_SHCoefficients`）都会强制 batch 使用纹理 fallback；color lightmap array 绑定 stage 12，与 instance property stage 15 分离。`forward_lightmap_instanced.fs.sc` 使用同一 `hbgFetchInstanceProperty` 读取 ST/index，并可用 texel 7–14 的 SH 替换 ambient diffuse。
-- SH mask bit 为 `HBG_INSTANCE_PROPERTY_SH`（64）；forward property texture FS 在 mask 命中时用 `hbgSampleInstanceSH9` 采样 7 个 vec4，替代全局 `hbgSampleSH9` 的 ambient diffuse，同时保留环境 specular。SH 仅支持 forward lit；deferred 场景下带 SH 的 batch 由 `EcsBatchDrawSource` 改走 `ForwardOnly`，其余 deferred 物体仍使用全局 ambient。
+- SH mask bit 为 `HBG_INSTANCE_PROPERTY_SH`（64）；forward property texture FS 在 mask 命中时用 `hbgSampleInstanceSH9` 采样 7 个 vec4，替代全局 `hbgSampleSH9` 的 ambient diffuse，同时保留环境 specular。SH 仅支持 forward lit；deferred 场景下带 SH 的 batch 由 `EcsBatchDrawSource` 改走 `ForwardOnly`，其余 deferred 物体仍使用全局 ambient。lightmap 已由 D107 支持 deferred：GBuffer 只写 lightmap UV/index 到独立附件，`DeferredLightmap` pass 在 deferred lighting 后应用 baked color/direction。
 - 纹理绑定到 stage 15；该 stage 原本是 cookie atlas。fallback shader 在 `HBG_INSTANCE_PROPERTY_TEXTURE` 下关闭 cookie 采样（返回 1），因此 fallback batch 暂不支持 light cookie。GBuffer/prepass/shadow fallback 不绑定 cookie，无冲突。
-- 当前 forward texture fallback 只编译 variant 0（不含 NormalMap/MaskMap/DoubleSided）；GBuffer/prepass/shadow 已编译完整 0..7 / alpha 变体。后续补 forward 全变体。
+- 当前 forward texture fallback 只编译 variant 0（不含 NormalMap/MaskMap/DoubleSided）；GBuffer/prepass/shadow 已编译完整 0..7 / alpha 变体。lightmap FS 已由 D104 编译 normal/mask 4 个变体；alpha-clip/double-sided 已在 FS 内用 `u_object_lightLayerMask.y` 与 `gl_FrontFacing` 处理（D87）。
 - GPU shadow 的 compact instance buffer 改为 **5 vec4**（world + property/index），`EcsShadowCull` 用 `u_shadowCullParams.y = sourceStrideVec4` 读取源 store stride；无属性 batch 仍拷贝 prevWorld 占位但 shader 不使用。
 - 当前仍不自动按材质变体裁剪属性集；MaterialOverride 仍只映射 HDRP 五属性。
 
@@ -195,6 +195,7 @@ InstancePropertyValues properties = hbgUnpackInstanceProperties(v_propertyWords)
 - `forward_basecolor.fs.sc` / `forward_basecolor_alpha.fs.sc`：属性 lit/alpha 路径；alpha 路径无条件执行 property cutoff。
 - `forward_unlit_basecolor*.fs.sc`：unlit 属性路径，忽略 normal/mask，仅使用 BaseColor/Emissive/AlphaCutoff/Metallic/Smoothness 中适用的字段。
 - `gbuffer_property.fs.sc`：GBuffer/deferred property，含 `ALPHA_CLIP` 与 `HAS_LIGHT_LAYERS` 组合。
+- `gbuffer_lightmap.fs.sc`：只写 `unity_LightmapST/Index` 派生的 `(lmUV, index, valid)` 到独立 `gbufferLightmap`；`gbuffer_lightmap_instanced.vs.sc` 额外输出 UV1。
 - `prepass_property.fs.sc`：prepass property alpha。
 - `shadowcaster_property.vs/fs.sc`：shadow property alpha，VS 单独声明 `i_data0..4`。
 - `surface_data.sc`：normal/mask/double-sided 与材质属性合并；Metallic/Smoothness 作为 glTF factor 乘 mask B/G。
@@ -257,6 +258,7 @@ InstancePropertyValues properties = hbgUnpackInstanceProperties(v_propertyWords)
 - `GraphicsArchetype` 仍维护 SoA `propertyStreams` offset 作为容量/元数据；实际 shader 读取固定 16B attribute。
 - 属性 batch 的 `instancePropertyMask` 选择 `ForwardBaseColorInstanced` / `ForwardUnlitBaseColorInstanced`；AlphaClip 材质选择 `Forward(Unlit)PropertyAlphaClipInstanced`。
 - GBuffer/deferred 已新增 `GBufferPropertyInstanced` / `GBufferPropertyAlphaClipInstanced`，包括 light-layer fragment 变体；属性 shader 在写入 GBuffer 前应用五属性，alpha pass 使用 property cutoff（缺失时回退材质 cutoff）。
+- D107 的 GBuffer lightmap 使用单独的 depth-EQUAL pass，避免修改所有 GBuffer property 变体；deferred 的 lightmap 采样在独立 additive pass 完成，因此不占用 deferred lighting 的 16 个 sampler stage。
 - Prepass 已新增 `PrepassPropertyInstanced`，shadow 已新增 `ShadowPropertyInstanced`；两者只在属性 alpha-clip caster 上选择，使用 `i_data4` 的 BaseColor alpha 与 AlphaCutoff，shadow 的 alpha 计算还包括 base-color texture/factor。
 - 非属性 GBuffer 的 `ALPHA_CLIP` 变体现在也会在写入 GBuffer 前按材质 cutoff discard；属性路径不依赖该分支。
 - 属性-only 更新写 `instanceOffset + 64` 的 16B raw 区间，`InstanceStore::writeBytes` 按 stride RMW；属性集变化仍通过 `propertyLayoutId` 迁移 batch。

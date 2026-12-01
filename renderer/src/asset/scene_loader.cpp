@@ -43,6 +43,40 @@ void applyFeature(Material& material, uint32_t feature, const nlohmann::json& fe
     }
 }
 
+bool applyCullMode(Material& material, const nlohmann::json& value, std::string* error) {
+    if (value.is_number()) {
+        const double raw = value.get<double>();
+        if (raw < 0.0 || raw > 2.0 || std::floor(raw) != raw) {
+            if (error != nullptr) {
+                *error = "cullMode must be 0 (off), 1 (front), or 2 (back)";
+            }
+            return false;
+        }
+        material.cullMode = static_cast<CullMode>(static_cast<int>(raw));
+        return true;
+    }
+    if (value.is_string()) {
+        const std::string mode = lower(value.get<std::string>());
+        if (mode == "off" || mode == "none" || mode == "disabled") {
+            material.cullMode = CullMode::Off;
+        } else if (mode == "front") {
+            material.cullMode = CullMode::Front;
+        } else if (mode == "back") {
+            material.cullMode = CullMode::Back;
+        } else {
+            if (error != nullptr) {
+                *error = "cullMode must be off, front, or back";
+            }
+            return false;
+        }
+        return true;
+    }
+    if (error != nullptr) {
+        *error = "cullMode must be a string or integer";
+    }
+    return false;
+}
+
 bool applyMaterialOverride(Material& material, const nlohmann::json& override, std::string* error) {
     if (!override.is_object()) {
         if (error != nullptr) {
@@ -61,9 +95,36 @@ bool applyMaterialOverride(Material& material, const nlohmann::json& override, s
         }
     }
 
+    const auto cullMode = override.find("cullMode");
+    if (cullMode != override.end() && !applyCullMode(material, *cullMode, error)) {
+        return false;
+    }
+
     const auto renderQueue = override.find("renderQueue");
     if (renderQueue != override.end() && renderQueue->is_number_integer()) {
         material.renderQueue = renderQueue->get<int>();
+    }
+
+    const auto alphaRemapMin = override.find("alphaRemapMin");
+    if (alphaRemapMin != override.end()) {
+        if (!alphaRemapMin->is_number()) {
+            if (error != nullptr) {
+                *error = "alphaRemapMin must be a number";
+            }
+            return false;
+        }
+        material.alphaRemapMin = alphaRemapMin->get<float>();
+    }
+
+    const auto alphaRemapMax = override.find("alphaRemapMax");
+    if (alphaRemapMax != override.end()) {
+        if (!alphaRemapMax->is_number()) {
+            if (error != nullptr) {
+                *error = "alphaRemapMax must be a number";
+            }
+            return false;
+        }
+        material.alphaRemapMax = alphaRemapMax->get<float>();
     }
 
     const auto maskMap = override.find("maskMap");
@@ -608,6 +669,27 @@ bool applyLightLayer(render::RenderScene& scene, const nlohmann::json& object, s
             return false;
         }
         target->occlusionMaskChannel = occlusionMaskChannel->get<int>();
+    }
+
+    const auto shadowMaskMode = object.find("shadowMaskMode");
+    if (shadowMaskMode != object.end()) {
+        if (!shadowMaskMode->is_string()) {
+            if (error != nullptr) {
+                *error = "shadowMaskMode must be a string";
+            }
+            return false;
+        }
+        const std::string mode = shadowMaskMode->get<std::string>();
+        if (mode == "shadowMask") {
+            target->useShadowMask = true;
+        } else if (mode == "distanceShadowMask") {
+            target->useShadowMask = false;
+        } else {
+            if (error != nullptr) {
+                *error = "shadowMaskMode must be shadowMask or distanceShadowMask";
+            }
+            return false;
+        }
     }
     return true;
 }

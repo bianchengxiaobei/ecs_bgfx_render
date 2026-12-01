@@ -40,6 +40,7 @@ inline constexpr std::uint32_t kInstanceMetallicPropertyMask = 1u << 3;
 inline constexpr std::uint32_t kInstanceSmoothnessPropertyMask = 1u << 4;
 inline constexpr std::uint32_t kInstanceLightmapPropertyMask = 1u << 5;
 inline constexpr std::uint32_t kInstanceSHPropertyMask = 1u << 6;
+inline constexpr std::uint32_t kInstanceLODFadePropertyMask = 1u << 7;
 inline constexpr std::uint32_t kInstancePropertyMaskAll =
     kInstanceBaseColorPropertyMask | kInstanceEmissiveColorPropertyMask |
     kInstanceAlphaCutoffPropertyMask | kInstanceMetallicPropertyMask |

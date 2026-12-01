@@ -71,7 +71,7 @@
 | 同上 | 236-248 | `ChunkVisibility`、`ChunkVisibilityItem` | `ecs_render/visibility.*` |
 | 同上 | 267-514 | `CullingSplits`：split/receiver 平面、SOA 包、sphere culler | `ecs_render/culling_splits.*` |
 | 同上 | 621-925 | `FrustumCullingJob`：chunk 级/实例级剔除、receiver/splits | `ecs_render/culling.*` |
-| 同上 | 927-1293 | `ReceiverSphereCuller`（方向光/聚光阴影接收者球测试） | T1 可选 |
+| 同上 | 927-1293 | `ReceiverSphereCuller`（方向光/聚光阴影接收者球测试） | `ecs_render/culling_splits.*`（已接 split 球测试与 cascade core 提前终止） |
 | 同上 | 1394-1500 | 每个 `BatchCullingContext` 独立剔除，LOD 状态跨 view 复用 | `ecs_render/culling_views.*` |
 | `$EG/Unity.Entities.Graphics/FrustumPlanes.cs` | 12-238 | `Intersect2`、`Intersect2NoPartial`、`PlanePacket4` SOA 平面包 | `ecs_render/frustum_planes.*`（AVX2） |
 | `$EG/Unity.Entities.Graphics/LODGroupExtensions.cs` | 17-246 | `LODParams`、`CalculateLODParams`、世界空间尺寸、切换距离 | `ecs_render/lod.*` |

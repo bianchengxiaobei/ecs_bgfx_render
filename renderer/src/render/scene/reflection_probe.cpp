@@ -17,6 +17,115 @@ constexpr int kMaxProbeImportance = 32767;
 
 } // namespace
 
+const ProbeAtlasResidency* ProbeAtlasAllocator::find(int probe) const {
+    if (probe < 0) {
+        return nullptr;
+    }
+    for (const ProbeAtlasResidency& cell : m_cells) {
+        if (cell.probe == probe) {
+            return &cell;
+        }
+    }
+    return nullptr;
+}
+
+ProbeAtlasResidency* ProbeAtlasAllocator::find(int probe) {
+    return const_cast<ProbeAtlasResidency*>(static_cast<const ProbeAtlasAllocator*>(this)->find(probe));
+}
+
+int ProbeAtlasAllocator::findCell(int probe) const {
+    if (probe < 0) {
+        return -1;
+    }
+    for (std::size_t cell = 0; cell < m_cells.size(); ++cell) {
+        if (m_cells[cell].probe == probe) {
+            return static_cast<int>(cell);
+        }
+    }
+    return -1;
+}
+
+int ProbeAtlasAllocator::ensure(int probe, std::uint32_t frame,
+                                const std::array<int, kMaxActiveReflectionProbes>& pinned) {
+    if (probe < 0) {
+        return -1;
+    }
+    if (ProbeAtlasResidency* existing = find(probe)) {
+        existing->lastUsedFrame = frame;
+        return findCell(probe);
+    }
+
+    const auto isPinned = [&pinned](int candidate) {
+        return std::find(pinned.begin(), pinned.end(), candidate) != pinned.end();
+    };
+
+    int freeCell = -1;
+    for (std::size_t cell = 0; cell < m_cells.size(); ++cell) {
+        if (m_cells[cell].probe < 0) {
+            freeCell = static_cast<int>(cell);
+            break;
+        }
+    }
+    if (freeCell < 0) {
+        std::uint32_t oldestFrame = UINT32_MAX;
+        for (std::size_t cell = 0; cell < m_cells.size(); ++cell) {
+            const ProbeAtlasResidency& entry = m_cells[cell];
+            if (isPinned(entry.probe)) {
+                continue;
+            }
+            if (freeCell < 0 || entry.lastUsedFrame < oldestFrame) {
+                freeCell = static_cast<int>(cell);
+                oldestFrame = entry.lastUsedFrame;
+            }
+        }
+    }
+    if (freeCell < 0) {
+        return -1;
+    }
+
+    m_cells[static_cast<std::size_t>(freeCell)] = ProbeAtlasResidency{probe, false, frame};
+    return freeCell;
+}
+
+bool ProbeAtlasAllocator::setReady(int probe, bool ready) {
+    ProbeAtlasResidency* cell = find(probe);
+    if (cell == nullptr) {
+        return false;
+    }
+    cell->ready = ready;
+    return true;
+}
+
+bool ProbeAtlasAllocator::invalidate(int probe) {
+    return setReady(probe, false);
+}
+
+void ProbeAtlasAllocator::release(int probe) {
+    if (ProbeAtlasResidency* cell = find(probe)) {
+        *cell = {};
+    }
+}
+
+void ProbeAtlasAllocator::clear() {
+    m_cells = {};
+}
+
+std::size_t ProbeAtlasAllocator::residentCount() const {
+    std::size_t count = 0;
+    for (const ProbeAtlasResidency& cell : m_cells) {
+        count += cell.probe >= 0 ? 1u : 0u;
+    }
+    return count;
+}
+
+std::size_t ProbeAtlasAllocator::readyCount() const {
+    std::size_t count = 0;
+    for (const ProbeAtlasResidency& cell : m_cells) {
+        count += cell.probe >= 0 && cell.ready ? 1u : 0u;
+    }
+    return count;
+}
+
 Mat4 reflectionProbeFaceView(const Vec3& position, std::size_t face) {
     static const std::array<Vec3, 6> forwards = {
         Vec3(1.0f, 0.0f, 0.0f),  Vec3(-1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f),

@@ -13,6 +13,7 @@
 #define HBG_INSTANCE_PROPERTY_SMOOTHNESS 16
 #define HBG_INSTANCE_PROPERTY_LIGHTMAP 32
 #define HBG_INSTANCE_PROPERTY_SH 64
+#define HBG_INSTANCE_PROPERTY_LOD_FADE 128
 
 #ifdef HBG_INSTANCE_PROPERTY_TEXTURE
 SAMPLER2D(s_instancePropertyTexture, 15);
@@ -22,6 +23,7 @@ uniform vec4 u_instance_propertyTextureParams;
 struct InstancePropertyValues
 {
     vec4 baseColor;
+    vec4 lodFade;
     vec3 emissive;
     float alphaCutoff;
     float metallic;
@@ -59,6 +61,7 @@ InstancePropertyValues hbgUnpackInstanceProperties(vec4 propertyWords)
     values.metallic = float(bits.w & 0xffu) / 255.0;
     values.smoothness = float((bits.w >> 8u) & 0xffu) / 255.0;
     values.alphaCutoff = float((bits.w >> 16u) & 0xffu) / 255.0;
+    values.lodFade = vec4(1.0, 1.0, 0.0, 0.0);
     values.mask = int((bits.w >> 24u) & 0xffu);
     return values;
 }
@@ -106,7 +109,13 @@ InstancePropertyValues hbgLoadInstanceProperties(vec4 propertyWords)
         hbgFetchInstanceProperty(base, HBG_INSTANCE_PROPERTY_METALLIC_TEXEL).x;
     values.smoothness =
         hbgFetchInstanceProperty(base, HBG_INSTANCE_PROPERTY_SMOOTHNESS_TEXEL).x;
+    values.lodFade = vec4(1.0, 1.0, 0.0, 0.0);
     values.mask = int(u_instance_propertyTextureParams.w + 0.5);
+    if ((values.mask & HBG_INSTANCE_PROPERTY_LOD_FADE) != 0)
+    {
+        values.lodFade =
+            hbgFetchInstanceProperty(base, HBG_INSTANCE_PROPERTY_UNITY_LODFADE_TEXEL);
+    }
     return values;
 }
 #else
@@ -121,6 +130,25 @@ float hbgInstanceAlphaCutoff(InstancePropertyValues values)
     return (values.mask & HBG_INSTANCE_PROPERTY_ALPHA_CUTOFF) != 0
         ? values.alphaCutoff
         : u_material_metallicRoughness.w;
+}
+
+bool hbgLODFadeDiscard(vec4 lodFade, vec2 screenPos)
+{
+    const float fade = hbgSaturate(lodFade.x);
+    if (fade >= 1.0)
+    {
+        return false;
+    }
+    if (fade <= 0.0)
+    {
+        return true;
+    }
+    const uvec2 pixel = uvec2(screenPos);
+    uint hash = pixel.x * 0x8da6b343u ^ pixel.y * 0xd8163841u;
+    hash ^= hash >> 15u;
+    hash *= 0x2c1b3c6du;
+    hash ^= hash >> 12u;
+    return float(hash & 0xffffu) / 65535.0 >= fade;
 }
 
 void hbgApplyInstanceProperties(inout SurfaceData surfaceData, vec2 uv,

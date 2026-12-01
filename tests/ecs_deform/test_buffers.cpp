@@ -417,6 +417,22 @@ TEST_CASE("buildMorphData packs sparse targets and vertex ranges") {
     CHECK(buildMorphData(limited).targetCount == asset::kMaxMorphTargets);
 }
 
+TEST_CASE("buildMorphData keeps targets beyond the old eight-target limit") {
+    asset::Mesh mesh = makeMesh(1);
+    mesh.morphTargets.resize(9);
+    mesh.morphTargets[8].positionDeltas.resize(1);
+    mesh.morphTargets[8].positionDeltas[0] = Vec3(9.0f, 0.0f, 0.0f);
+
+    const MorphMeshData data = buildMorphData(mesh);
+    CHECK(data.targetCount == 9);
+    REQUIRE(data.ranges.size() == 1);
+    CHECK(data.ranges[0].first == 0.0f);
+    CHECK(data.ranges[0].last == 10.0f);
+    REQUIRE(data.deltas.size() == 10);
+    CHECK(data.deltas[0] == 8.0f);
+    CHECK(data.deltas[1] == doctest::Approx(9.0f));
+}
+
 TEST_CASE("DeformationFrame shares morph data and stores per-instance weights") {
     asset::Mesh mesh = makeMesh(2);
     mesh.morphTargets.resize(1);
@@ -439,11 +455,11 @@ TEST_CASE("DeformationFrame shares morph data and stores per-instance weights") 
     CHECK(first.morphTargetCount == 1);
     CHECK(first.morphRangeOffset == second.morphRangeOffset);
     CHECK(first.morphDeltaOffset == second.morphDeltaOffset);
-    CHECK(first.morphWeightOffset + 8 == second.morphWeightOffset);
+    CHECK(first.morphWeightOffset + kMorphWeightsPerInstance == second.morphWeightOffset);
     CHECK(frame.activeLayout().morphRangeCount() == 4);
     CHECK(frame.activeLayout().morphDeltaCount() == 10);
-    CHECK(frame.activeLayout().morphWeightCount() == 16);
-    REQUIRE(frame.morphWeights().size() == 16);
+    CHECK(frame.activeLayout().morphWeightCount() == kMorphWeightsPerInstance * 2);
+    REQUIRE(frame.morphWeights().size() == kMorphWeightsPerInstance * 2);
     CHECK(frame.morphWeights()[first.morphWeightOffset] == doctest::Approx(0.25f));
     CHECK(frame.morphWeights()[second.morphWeightOffset] == doctest::Approx(0.75f));
     CHECK(frame.morphWeights()[first.morphWeightOffset + 1] == doctest::Approx(0.0f));

@@ -109,6 +109,10 @@ TEST_CASE("shadow manager builds four directional cascades") {
     CHECK(manager.requests()[0].viewportWidth == 1024);
     CHECK(manager.requests()[1].viewportWidth == 1024);
     CHECK(manager.requests()[2].viewportY == 1024);
+    CHECK(manager.requests()[0].cullingSphereRadius > 0.0f);
+    CHECK(manager.requests()[3].cullingSphereRadius >
+          manager.requests()[0].cullingSphereRadius);
+    CHECK(manager.requests()[0].cascadeBlendCullingFactor == doctest::Approx(0.6f));
     CHECK(builder.data().texels[3].x == doctest::Approx(0.0f));
     CHECK(manager.contextData().requestCount == kDirectionalCascadeCount);
     CHECK(manager.contextData().texels[4].x == doctest::Approx(0.5f));

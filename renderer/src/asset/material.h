@@ -15,6 +15,7 @@ constexpr int kRenderQueueTransparent = 3000;
 
 enum class AlphaMode : uint8_t { Opaque, Mask, Blend };
 enum class MaterialType : uint8_t { Lit, Unlit };
+enum class CullMode : uint8_t { Off = 0, Front = 1, Back = 2 };
 
 enum MaterialFeature : uint32_t {
     MaterialFeatureNone = 0,
@@ -37,6 +38,7 @@ struct Material {
     std::string name;
     MaterialType type = MaterialType::Lit;
     AlphaMode alphaMode = AlphaMode::Opaque;
+    CullMode cullMode = CullMode::Back;
     bool doubleSided = false;
     uint32_t features = MaterialFeatureNone;
     int renderQueue = kRenderQueueOpaque;
@@ -49,6 +51,8 @@ struct Material {
     float normalScale = 1.0f;
     float occlusionStrength = 1.0f;
     float alphaCutoff = 0.5f;
+    float alphaRemapMin = 0.0f;
+    float alphaRemapMax = 1.0f;
 
     TextureRef baseColorTexture;
     TextureRef metallicRoughnessTexture;
@@ -63,6 +67,7 @@ struct Material {
 struct MaterialKey {
     uint32_t type = 0;
     uint32_t alphaMode = 0;
+    uint32_t cullMode = 0;
     uint32_t features = 0;
     bool doubleSided = false;
     int renderQueue = 0;
@@ -74,6 +79,8 @@ struct MaterialKey {
     float normalScale = 0.0f;
     float occlusionStrength = 0.0f;
     float alphaCutoff = 0.0f;
+    float alphaRemapMin = 0.0f;
+    float alphaRemapMax = 0.0f;
     int baseColorImage = -1;
     int baseColorUv = 0;
     int metallicRoughnessImage = -1;

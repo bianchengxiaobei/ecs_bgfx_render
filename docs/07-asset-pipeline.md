@@ -207,7 +207,7 @@ struct AssetRegistry {
 
 ### 4.4 Lightmap/Probe 导入
 
-- sidecar `lightmaps[]`：支持 `name/file` 以及可选 `direction`/`shadowMask` 文件；同一 sidecar 内所有条目必须同时提供或同时省略 aux 文件。`LightmapSet` 保存 color/direction/shadowMask 三组 slice，渲染器按 color、direction、shadowMask 顺序打包为单个 Texture2DArray（stride 1/2/3，`u_pass_lightmapParams` 记录 stride 与存在位）。color/direction/shadowMask 参与 forward lit；shadowMask 通过每盏 mixed light 的 `occlusionMaskChannel` 在 shader 中选择，支持 HDRP ShadowMask 模式（动态阴影取 `min`），Distance ShadowMask 未实现。
+- sidecar `lightmaps[]`：支持 `name/file` 以及可选 `direction`/`shadowMask` 文件；同一 sidecar 内所有条目必须同时提供或同时省略 aux 文件。`LightmapSet` 保存 color/direction/shadowMask 三组 slice，渲染器按 color、direction、shadowMask 顺序打包为单个 Texture2DArray（stride 1/2/3，`u_pass_lightmapParams` 记录 stride 与存在位）。color/direction/shadowMask 参与 forward lit；shadowMask 通过每盏 mixed light 的 `occlusionMaskChannel` 在 shader 中选择，`shadowMaskMode` 支持 `shadowMask`（动态阴影取 `min`）与 `distanceShadowMask`（动态阴影按 shadowDimmer 与静态 mask 混合）。当前距离模式只重编了 lightmap forward 的 shader 二进制，其他消费者待全量 shader build。
 - sidecar `probes`：当前支持自定义探针位置 + packed/raw SH + 可选 `tetrahedra`；导入时 `blend` 用四面体或最近探针，运行时 `updateBlendProbeEntities` 可在实体移动后重算。
 - sidecar `probeVolumes`（T2-02 LPPV Phase 1）：每个 volume 是 AABB + 非均匀 SH 网格；`probe.mode="proxyVolume"` 的 group 在导入时按实例原点三线性采样，写入 `unity_SHCoefficients` 和 `ProxyVolumeProbeTag`。动态实体可由 `updateProxyVolumeProbeEntities` 重新采样；当前不是 HDRP 的 per-pixel `unity_ProbeVolumeSH` 3D texture 路径。
 - `custom`/`blend`/`proxyVolume` 写入 `BuiltinMaterialPropertyUnity_SHCoefficients`，由 `instanceGroups[].probe` 生成 `CustomProbeTag`/`BlendProbeTag`/`ProxyVolumeProbeTag`；`ambient` 只加 `AmbientProbeTag`，使用全局 ambient。调用 `importInstanceGroup` 时需把 `sidecar.probes` 与 `sidecar.probeVolumes` 指针传入，否则 `blend` 只加 tag、`proxyVolume` 直接报错。

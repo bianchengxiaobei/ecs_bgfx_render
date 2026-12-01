@@ -49,6 +49,7 @@ VARIANT_BITS = (
 INSTANCE_PROPERTY_VARIANT_MASKS = tuple(
     mask for mask in range(1 << len(VARIANT_BITS)) if not (mask & (1 << 2))
 )
+LIGHTMAP_VARIANT_MASKS = INSTANCE_PROPERTY_VARIANT_MASKS[:4]
 INSTANCE_PROPERTY_ALPHA_VARIANT_MASKS = tuple(
     mask for mask in range(1 << len(VARIANT_BITS)) if mask & (1 << 2)
 )
@@ -381,24 +382,34 @@ def main() -> int:
             forward_texture_buffer_fragment.relative_to(root / "shaders").as_posix())
         lightmap_varying_def = root / "shaders/include/varying_lightmap_instanced.def.sc"
         forward_lightmap_vertex = backend_root / "forward_lightmap_instanced.vs.bin"
-        forward_lightmap_fragment = backend_root / "forward_lightmap_instanced.fs.bin"
-        forward_lightmap_buffer_fragment = (
-            backend_root / "forward_lightmap_instanced_buffer.fs.bin")
+        forward_lightmap_fragments = []
+        forward_lightmap_buffer_fragments = []
         compile_shader(shaderc, root, bgfx_src,
                        root / "shaders/passes/forward_lightmap_instanced.vs.sc",
                        forward_lightmap_vertex, "vertex", backend, [], args.force,
                        newest_input, lightmap_varying_def)
-        compile_shader(shaderc, root, bgfx_src,
-                       root / "shaders/passes/forward_lightmap_instanced.fs.sc",
-                       forward_lightmap_fragment, "fragment", backend,
-                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1", "HBG_CONTACT_SHADOW_TEXTURE=1"],
-                       args.force, newest_input, lightmap_varying_def)
-        compile_shader(shaderc, root, bgfx_src,
-                       root / "shaders/passes/forward_lightmap_instanced.fs.sc",
-                       forward_lightmap_buffer_fragment, "fragment", backend,
-                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1", "HBG_CONTACT_SHADOW_TEXTURE=1",
-                        "HBG_LIGHT_LIST_BUFFER=1"],
-                       args.force, newest_input, lightmap_varying_def)
+        for index, mask in enumerate(LIGHTMAP_VARIANT_MASKS):
+            forward_lightmap_fragment = (
+                backend_root / f"forward_lightmap_texture.fs.{index}.bin")
+            forward_lightmap_buffer_fragment = (
+                backend_root / f"forward_lightmap_texture_buffer.fs.{index}.bin")
+            compile_shader(shaderc, root, bgfx_src,
+                           root / "shaders/passes/forward_lightmap_instanced.fs.sc",
+                           forward_lightmap_fragment, "fragment", backend,
+                           variant_defines(mask) + ["HBG_INSTANCE_PROPERTY_TEXTURE=1",
+                                                    "HBG_CONTACT_SHADOW_TEXTURE=1"],
+                           args.force, newest_input, lightmap_varying_def)
+            forward_lightmap_fragments.append(
+                forward_lightmap_fragment.relative_to(root / "shaders").as_posix())
+            compile_shader(shaderc, root, bgfx_src,
+                           root / "shaders/passes/forward_lightmap_instanced.fs.sc",
+                           forward_lightmap_buffer_fragment, "fragment", backend,
+                           variant_defines(mask) + ["HBG_INSTANCE_PROPERTY_TEXTURE=1",
+                                                    "HBG_CONTACT_SHADOW_TEXTURE=1",
+                                                    "HBG_LIGHT_LIST_BUFFER=1"],
+                           args.force, newest_input, lightmap_varying_def)
+            forward_lightmap_buffer_fragments.append(
+                forward_lightmap_buffer_fragment.relative_to(root / "shaders").as_posix())
         forward_unlit_property_texture_fragment = backend_root / "forward_unlit_basecolor_texture.fs.bin"
         compile_shader(shaderc, root, bgfx_src,
                        root / "shaders/passes/forward_unlit_basecolor.fs.sc",
@@ -560,6 +571,20 @@ def main() -> int:
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer_clear.fs.sc",
                        gbuffer_clear_fragment, "fragment", backend, [], args.force,
                        newest_input)
+        gbuffer_lightmap_varying_def = root / "shaders/include/varying_gbuffer_lightmap.def.sc"
+        gbuffer_lightmap_instanced_vertex = backend_root / "gbuffer_lightmap_instanced.vs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer_lightmap_instanced.vs.sc",
+                       gbuffer_lightmap_instanced_vertex, "vertex", backend, [], args.force,
+                       newest_input, gbuffer_lightmap_varying_def)
+        gbuffer_lightmap_fragment = backend_root / "gbuffer_lightmap.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer_lightmap.fs.sc",
+                       gbuffer_lightmap_fragment, "fragment", backend,
+                       ["HBG_INSTANCE_PROPERTY_TEXTURE=1"], args.force, newest_input,
+                       gbuffer_lightmap_varying_def)
+        gbuffer_shadow_mask_fragment = backend_root / "gbuffer_shadow_mask.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer_shadow_mask.fs.sc",
+                       gbuffer_shadow_mask_fragment, "fragment", backend, [], args.force,
+                       newest_input)
 
         gbuffer_decals_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
@@ -591,6 +616,9 @@ def main() -> int:
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/deferred_lighting.fs.sc",
                        deferred_lighting_buffer_fragment, "fragment", backend,
                        ["HBG_SHADOW_POINT_SAMPLER=1", "HBG_LIGHT_LIST_BUFFER=1"], args.force, newest_input)
+        deferred_lightmap_fragment = backend_root / "deferred_lightmap.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/deferred_lightmap.fs.sc",
+                       deferred_lightmap_fragment, "fragment", backend, [], args.force, newest_input)
 
         ssao_fragment = backend_root / "ssao.fs.bin"
         ssao_blur_fragment = backend_root / "ssao_blur.fs.bin"
@@ -981,6 +1009,16 @@ def main() -> int:
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/wireframe.fs.sc",
                        wireframe_fragment, "fragment", backend, [], args.force, newest_input)
 
+        sprite_varying_def = root / "shaders/include/sprite_varying.def.sc"
+        sprite_vertex = backend_root / "sprite.vs.bin"
+        sprite_fragment = backend_root / "sprite.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite.vs.sc",
+                       sprite_vertex, "vertex", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite.fs.sc",
+                       sprite_fragment, "fragment", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+
         picking_vertex = backend_root / "picking.vs.bin"
         picking_fragment = backend_root / "picking.fs.bin"
         picking_alpha_vertex = backend_root / "picking_alpha.vs.bin"
@@ -1081,10 +1119,8 @@ def main() -> int:
             },
             "forwardLightmapTextureInstanced": {
                 "vertex": forward_lightmap_vertex.relative_to(root / "shaders").as_posix(),
-                "fragments": [forward_lightmap_fragment.relative_to(root / "shaders").as_posix()],
-                "bufferFragments": [
-                    forward_lightmap_buffer_fragment.relative_to(root / "shaders").as_posix()
-                ],
+                "fragments": forward_lightmap_fragments,
+                "bufferFragments": forward_lightmap_buffer_fragments,
             },
             "forwardUnlitPropertyAlphaClipTextureInstanced": {
                 "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
@@ -1292,6 +1328,14 @@ def main() -> int:
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": gbuffer_clear_fragment.relative_to(root / "shaders").as_posix(),
             },
+            "gbufferLightmap": {
+                "vertex": gbuffer_lightmap_instanced_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": gbuffer_lightmap_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "gbufferShadowMask": {
+                "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": gbuffer_shadow_mask_fragment.relative_to(root / "shaders").as_posix(),
+            },
             "gbufferDecals": {
                 "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": gbuffer_decals_fragments,
@@ -1308,6 +1352,10 @@ def main() -> int:
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": deferred_lighting_fragment.relative_to(root / "shaders").as_posix(),
                 "bufferFragment": deferred_lighting_buffer_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "deferredLightmap": {
+                "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": deferred_lightmap_fragment.relative_to(root / "shaders").as_posix(),
             },
             "ssao": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
@@ -1523,7 +1571,7 @@ def main() -> int:
                 "fragment": picking_alpha_instanced_fragment.relative_to(root / "shaders").as_posix(),
             },
             "selectionOutline": {
-                "vertex": picking_vertex.relative_to(root / "shaders").as_posix(),
+                "vertex": picking_alpha_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": selection_outline_fragment.relative_to(root / "shaders").as_posix(),
             },
             "probeDownsample": {

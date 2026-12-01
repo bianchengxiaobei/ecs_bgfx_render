@@ -11,9 +11,19 @@
 namespace hbg::render {
 namespace {
 
-uint64_t makeDrawStateKey(uint32_t materialIndex, uint32_t meshIndex, uint32_t subMeshIndex) {
-    return (static_cast<uint64_t>(materialIndex) << 40) | ((static_cast<uint64_t>(meshIndex) & 0xffffffu) << 16) |
-           (static_cast<uint64_t>(subMeshIndex) & 0xffffu);
+uint64_t makeDrawStateKey(uint32_t materialIndex, uint32_t meshIndex, uint32_t subMeshIndex,
+                          bool flipWinding) {
+    uint64_t key = (static_cast<uint64_t>(materialIndex) << 40) |
+                   ((static_cast<uint64_t>(meshIndex) & 0xffffffu) << 16) |
+                   (static_cast<uint64_t>(subMeshIndex) & 0xffffu);
+    if (flipWinding) {
+        key ^= kWindingStateKeyBit;
+    }
+    return key;
+}
+
+uint64_t effectiveDrawStateKey(const DrawItem& item) {
+    return item.batchStateKey != 0 ? item.batchStateKey : item.batchKey;
 }
 
 uint64_t makeFilterStateKey(const RenderObject& object) {
@@ -58,7 +68,8 @@ void DrawList::buildBatches() {
         const DrawItem* previous =
             m_batches.empty() ? nullptr : m_itemPointers[m_batches.back().firstItem];
         const DrawItem* last = index == 0 ? nullptr : m_itemPointers[index - 1];
-        bool newBatch = m_batches.empty() || m_batches.back().stateKey != item.batchKey ||
+        bool newBatch = m_batches.empty() ||
+                        m_batches.back().stateKey != effectiveDrawStateKey(item) ||
                         m_batches.back().filterKey != item.filterKey ||
                         item.forceSeparateBatch ||
                         (previous != nullptr && previous->forceSeparateBatch);
@@ -76,7 +87,7 @@ void DrawList::buildBatches() {
             DrawBatch batch;
             batch.firstItem = static_cast<uint32_t>(index);
             batch.itemCount = 1;
-            batch.stateKey = item.batchKey;
+            batch.stateKey = effectiveDrawStateKey(item);
             batch.filterKey = item.filterKey;
             batch.meshIndex = item.meshIndex;
             batch.materialIndex = item.materialIndex;
@@ -132,7 +143,7 @@ void DrawList::buildFromSource(const EcsDrawSource& source, const ViewState& vie
         sortItem.key = sourceItem.sortKey;
         sortItem.key.distance = distance;
         sortItem.key.quantizedDistance = quantizeDrawDistance(distance);
-        sortItem.key.stateKey = sourceItem.batchKey;
+        sortItem.key.stateKey = effectiveDrawStateKey(sourceItem);
         sortItem.key.sequence = sequence;
         sortItems.push_back(sortItem);
     }
@@ -184,7 +195,7 @@ void DrawList::buildFromCommands(const EcsDrawSource& source, const ViewState& v
         item.distance = itemDistance(cameraPosition, item.world, item.worldBounds);
         item.sortKey.distance = item.distance;
         item.sortKey.quantizedDistance = quantizeDrawDistance(item.distance);
-        item.sortKey.stateKey = item.batchKey;
+        item.sortKey.stateKey = effectiveDrawStateKey(item);
         item.sortKey.sequence = static_cast<uint32_t>(m_ownedItems.size());
         m_ownedItems.push_back(item);
     }
@@ -249,7 +260,9 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
             }
 
             const RenderQueueType queueType = renderQueueType(renderQueue);
-            const uint64_t stateKey = makeDrawStateKey(subMesh.materialIndex, object.meshIndex, subMeshIndex);
+            const bool flipWinding = hasNegativeDeterminant(object.world);
+            const uint64_t stateKey =
+                makeDrawStateKey(subMesh.materialIndex, object.meshIndex, subMeshIndex, flipWinding);
             const uint64_t filterKey = makeFilterStateKey(object);
 
             DrawItem item;
@@ -277,6 +290,8 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
                 item.forceSeparateBatch = true;
             }
             item.batchKey = stateKey;
+            item.batchStateKey = stateKey;
+            item.flipWinding = flipWinding;
             item.filterKey = filterKey;
             item.sortKey.sortingLayer = object.sortingLayer;
             item.sortKey.renderQueue = renderQueue;

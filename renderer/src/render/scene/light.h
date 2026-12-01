@@ -54,6 +54,7 @@ struct Light {
     // into a shadow mask. Matches Unity's visibleLightBakingOutput
     // occlusionMaskChannel.
     int32_t occlusionMaskChannel = -1;
+    bool useShadowMask = true;
     LightCookieMode cookieMode = LightCookieMode::None;
     LightCookieType cookieType = LightCookieType::None;
     Vec2 cookieScale{1.0f, 1.0f};

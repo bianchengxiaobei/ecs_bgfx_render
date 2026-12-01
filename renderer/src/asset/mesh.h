@@ -10,7 +10,7 @@
 
 namespace hbg::asset {
 
-inline constexpr std::uint32_t kMaxMorphTargets = 8;
+inline constexpr std::uint32_t kMaxMorphTargets = 32;
 inline constexpr std::uint32_t kMaxSkinInfluences = 8;
 
 struct BoneWeight {
@@ -89,6 +89,7 @@ struct Mesh {
     void recomputeBounds();
     void generateNormals();
     void generateTangents();
+    void generateLightmapUVs();
 };
 
 } // namespace hbg::asset

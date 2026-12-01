@@ -267,16 +267,51 @@ TEST_CASE("reflection probe selection rejects faded probes") {
     CHECK(weightRejected[1] == -1);
 }
 
-TEST_CASE("reflection probe atlas packs two active slots per layer") {
-    CHECK(kProbeArrayLayerCount == 6);
-    CHECK(probeAtlasLayer(0) == 4);
-    CHECK(probeAtlasLayer(1) == 4);
-    CHECK(probeAtlasLayer(2) == 5);
-    CHECK(probeAtlasLayer(3) == 5);
-    CHECK(probeAtlasOffsetX(0) == doctest::Approx(0.0f));
-    CHECK(probeAtlasOffsetX(1) == doctest::Approx(0.5f));
-    CHECK(probeAtlasOffsetX(2) == doctest::Approx(0.0f));
-    CHECK(probeAtlasOffsetX(3) == doctest::Approx(0.5f));
+TEST_CASE("reflection probe atlas exposes eight resident cells across four layers") {
+    CHECK(kProbeArrayLayerCount == 8);
+    CHECK(kProbeAtlasCapacity == 8);
+    CHECK(probeAtlasLayerForCell(0) == 4);
+    CHECK(probeAtlasLayerForCell(1) == 4);
+    CHECK(probeAtlasLayerForCell(2) == 5);
+    CHECK(probeAtlasLayerForCell(3) == 5);
+    CHECK(probeAtlasLayerForCell(4) == 6);
+    CHECK(probeAtlasLayerForCell(5) == 6);
+    CHECK(probeAtlasLayerForCell(6) == 7);
+    CHECK(probeAtlasLayerForCell(7) == 7);
+    CHECK(probeAtlasOffsetXForCell(0) == doctest::Approx(0.0f));
+    CHECK(probeAtlasOffsetXForCell(1) == doctest::Approx(0.5f));
+    CHECK(probeAtlasOffsetXForCell(2) == doctest::Approx(0.0f));
+    CHECK(probeAtlasOffsetXForCell(3) == doctest::Approx(0.5f));
+  }
+
+TEST_CASE("reflection probe atlas residency evicts the least recently used unpinned cell") {
+    ProbeAtlasAllocator allocator;
+    const std::array<int, kMaxActiveReflectionProbes> pinned = {0, 1, 2, 3};
+    for (int probe = 0; probe < static_cast<int>(kProbeAtlasCapacity); ++probe) {
+        CHECK(allocator.ensure(probe, 1u, pinned) >= 0);
+    }
+    CHECK(allocator.residentCount() == kProbeAtlasCapacity);
+    CHECK(allocator.setReady(0, true));
+    CHECK(allocator.setReady(4, true));
+    CHECK(allocator.readyCount() == 2);
+
+    const int cell = allocator.ensure(8, 2u, pinned);
+    CHECK(cell >= 0);
+    CHECK(allocator.find(4) == nullptr);
+    CHECK(allocator.find(0) != nullptr);
+    CHECK(allocator.find(8) != nullptr);
+    CHECK(allocator.residentCount() == kProbeAtlasCapacity);
+
+    CHECK(allocator.ensure(0, 3u, pinned) == allocator.findCell(0));
+    const int replacement = allocator.ensure(9, 4u, pinned);
+    CHECK(replacement >= 0);
+    CHECK(allocator.find(5) == nullptr);
+    CHECK(allocator.find(9) != nullptr);
+    CHECK(allocator.invalidate(9));
+    CHECK_FALSE(allocator.find(9)->ready);
+    allocator.release(9);
+    CHECK(allocator.find(9) == nullptr);
+    CHECK(allocator.residentCount() == kProbeAtlasCapacity - 1u);
 }
 
 TEST_CASE("reflection probe selection picks the nearest four equal-priority probes") {

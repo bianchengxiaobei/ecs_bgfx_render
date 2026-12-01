@@ -483,6 +483,49 @@ TEST_CASE("draw list rebuilds batches after per-request culling") {
     CHECK(culled.batches()[0].itemCount == 1);
 }
 
+TEST_CASE("draw list separates negative-scale winding") {
+    Mat4 reflected = Mat4::identity();
+    reflected.values[0] = -1.0f;
+    CHECK_FALSE(hasNegativeDeterminant(Mat4::identity()));
+    CHECK(hasNegativeDeterminant(reflected));
+
+    RenderScene scene;
+    const uint32_t material =
+        addMaterial(scene, asset::MaterialType::Lit, asset::AlphaMode::Opaque, 2000);
+    const uint32_t mesh = addMesh(scene, material);
+    const uint32_t normalObject = addObject(scene, mesh, Vec3(-2.0f, 0.0f, 0.0f));
+    const uint32_t reflectedObject = addObject(scene, mesh, Vec3(2.0f, 0.0f, 0.0f));
+    scene.objects[reflectedObject].world = reflected;
+    scene.objects[reflectedObject].world.values[12] = 2.0f;
+    scene.objects[reflectedObject].worldBounds =
+        transformBounds(scene.objects[reflectedObject].world, scene.meshes[mesh].bounds);
+
+    ViewState viewState;
+    buildViewState(viewState, makeCamera());
+    DrawListDesc desc;
+    desc.passTags = shaderPassMask(ShaderPass::Forward);
+    desc.queueRange = kRenderQueueRangeAllOpaque;
+
+    DrawList list;
+    list.build(scene, viewState, desc);
+    REQUIRE(list.size() == 2);
+    const DrawItem* normalItem = nullptr;
+    const DrawItem* reflectedItem = nullptr;
+    for (const DrawItem& item : list.items()) {
+        if (item.objectIndex == normalObject) {
+            normalItem = &item;
+        } else if (item.objectIndex == reflectedObject) {
+            reflectedItem = &item;
+        }
+    }
+    REQUIRE(normalItem != nullptr);
+    REQUIRE(reflectedItem != nullptr);
+    CHECK_FALSE(normalItem->flipWinding);
+    CHECK(reflectedItem->flipWinding);
+    CHECK(normalItem->batchStateKey != reflectedItem->batchStateKey);
+    CHECK(list.batches().size() == 2);
+}
+
 TEST_CASE("draw list expands source commands into persistent ranges") {
     CommandSource source;
     DrawItem first;

@@ -58,6 +58,9 @@ struct EcsPickInstance {
     Mat4 world = Mat4::identity();
     Vec4 baseColorFactor{1.0f, 1.0f, 1.0f, 1.0f};
     float alphaCutoff = 0.5f;
+    float alphaRemapMin = 0.0f;
+    float alphaRemapMax = 1.0f;
+    asset::CullMode cullMode = asset::CullMode::Back;
     bool skinned = false;
     bool transparent = false;
     bool alphaClip = false;
@@ -87,6 +90,7 @@ public:
     virtual bool commandPathActive() const { return false; }
     virtual bool gpuCompactionActive() const { return false; }
     virtual uint32_t compactedInstanceCount() const { return 0; }
+    virtual bool hasWideSkin() const { return false; }
     virtual void updateDeformation() const {}
     virtual bool deformationFrame(DeformationFrameView&) const { return false; }
     virtual void resetDeformationHistory() const {}

@@ -71,6 +71,9 @@ struct ShadowRequest {
     bool isStaticArea = false;
     uint32_t cascadeIndex = 0;
     std::array<Vec4, 6> frustumPlanes{};
+    Vec3 cullingSphereCenter{};
+    float cullingSphereRadius = 0.0f;
+    float cascadeBlendCullingFactor = 0.6f;
 };
 
 struct GpuShadowContextData {

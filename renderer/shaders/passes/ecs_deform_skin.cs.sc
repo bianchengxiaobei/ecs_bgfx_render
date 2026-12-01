@@ -35,6 +35,7 @@ uniform vec4 u_morphParams;    // x morphRangeOffset, y morphWeightOffset, z use
 #define MESH_TANGENT 6u
 #define MESH_JOINTS 18u
 #define MESH_WEIGHTS 22u
+#define MORPH_TARGETS 32u
 
 vec4 loadColumn(uint matrixIndex, uint column)
 {
@@ -71,7 +72,7 @@ void applyMorph(inout vec3 position, inout vec3 normal, inout vec3 tangent,
     for (uint cursor = first; cursor + 9u <= last; cursor += 10u)
     {
         const uint target = uint(rawLoadFloat(s_morphDeltas, cursor + 0u) + 0.5);
-        if (target >= 8u)
+        if (target >= MORPH_TARGETS)
         {
             continue;
         }
@@ -227,7 +228,7 @@ void main()
     {
         const uint rangeOffset = uint(u_morphParams.x + 0.5);
         const uint weightOffset = uint(u_morphParams.y + 0.5);
-        const uint weightBase = weightOffset + instance * 8u;
+        const uint weightBase = weightOffset + instance * MORPH_TARGETS;
         applyMorph(resultPosition, resultNormal, resultTangent, sharedVertex, weightBase,
                    rangeOffset);
     }

@@ -59,6 +59,12 @@ TEST_CASE("MaterialPropertyRegistry registers HDRP built-in properties") {
           nullptr);
     CHECK(registry.findByType(materialPropertyTypeId<hbg::ecs::HDRPMaterialPropertySmoothness>()) !=
           nullptr);
+
+    const auto* lodFade = registry.findByName("unity_LODFade");
+    REQUIRE(lodFade != nullptr);
+    CHECK(lodFade->typeId ==
+          materialPropertyTypeId<hbg::ecs::BuiltinMaterialPropertyUnity_LODFade>());
+    CHECK_FALSE(lodFade->overrideable);
 }
 
 TEST_CASE("MaterialPropertyRegistry registers custom properties and GPU size overrides") {

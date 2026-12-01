@@ -133,7 +133,7 @@ TEST_CASE("glTF loader reads mesh material camera and light") {
     writeFile(gltfPath, json.data(), json.size());
 
     const std::string sidecar = R"({
-        "hdrp":{"renderQueue":2451,"features":{"clearCoat":true}},
+        "hdrp":{"renderQueue":2451,"features":{"clearCoat":true},"alphaRemapMin":0.2,"alphaRemapMax":0.9,"cullMode":"front"},
         "lights":[{
             "name":"LightNode",
             "shadow":{
@@ -183,6 +183,9 @@ TEST_CASE("glTF loader reads mesh material camera and light") {
     CHECK(material.name == "MatA");
     CHECK(material.alphaMode == AlphaMode::Mask);
     CHECK(material.renderQueue == 2451);
+    CHECK(material.alphaRemapMin == doctest::Approx(0.2f));
+    CHECK(material.alphaRemapMax == doctest::Approx(0.9f));
+    CHECK(material.cullMode == CullMode::Front);
     CHECK((material.features & MaterialFeatureClearCoat) != 0);
     CHECK(material.baseColorFactor == Vec4(0.8f, 0.2f, 0.1f, 1.0f));
     CHECK(material.metallic == doctest::Approx(0.1f));
@@ -245,7 +248,8 @@ TEST_CASE("scene sidecar converts a punctual light to an area light") {
             "range":8.0,
             "areaShadowCone":0.6,
             "cookieScale":[2.0,3.0],
-            "cookieOffset":[0.25,0.5]
+            "cookieOffset":[0.25,0.5],
+            "shadowMaskMode":"distanceShadowMask"
         }]
     })";
     writeFile(sidecarPath, sidecar.data(), sidecar.size());
@@ -263,6 +267,7 @@ TEST_CASE("scene sidecar converts a punctual light to an area light") {
     CHECK_FALSE(light.castShadows);
     CHECK(light.cookieScale == Vec2(2.0f, 3.0f));
     CHECK(light.cookieOffset == Vec2(0.25f, 0.5f));
+    CHECK_FALSE(light.useShadowMask);
 }
 
 TEST_CASE("scene sidecar enables rectangle area shadows only when shadow is authored") {

@@ -2,6 +2,7 @@
 
 #include "ecs_asset/asset_registry.h"
 #include "ecs_asset/ecs_render_scene.h"
+#include "ecs_deform/buffers.h"
 #include "ecs_render/batch_builder.h"
 #include "ecs_render/culling_splits.h"
 #include "ecs_render/draw_command.h"
@@ -36,13 +37,34 @@ const asset::Skin& morphOnlySkin() {
 
 void routeLightingPropertiesToForwardOnly(render::DrawItem& item) {
     if (item.transparent || !item.persistentInstances ||
-        (item.instancePropertyMask &
-         (kInstanceLightmapPropertyMask | kInstanceSHPropertyMask)) == 0) {
+        (item.instancePropertyMask & kInstanceSHPropertyMask) == 0) {
         return;
     }
     item.passMask &= ~(render::shaderPassMask(render::ShaderPass::Forward) |
                        render::shaderPassMask(render::ShaderPass::GBuffer));
     item.passMask |= render::shaderPassMask(render::ShaderPass::ForwardOnly);
+}
+
+void classifyBatchWinding(const RenderWorld& renderWorld, const BatchId batchId,
+                          render::DrawItem& item) {
+    bool negative = false;
+    bool positive = false;
+    const auto worldMatrices = renderWorld.localToWorld();
+    for (const std::uint32_t slot : renderWorld.slotsForBatch(batchId)) {
+        if (!renderWorld.validSlot(slot)) {
+            continue;
+        }
+        if (render::hasNegativeDeterminant(worldMatrices[slot])) {
+            negative = true;
+        } else {
+            positive = true;
+        }
+        if (negative && positive) {
+            break;
+        }
+    }
+    item.flipWinding = negative && !positive;
+    item.forceNoCull = negative && positive;
 }
 
 void applyFrozenMotion(render::DrawItem& item, const std::uint32_t flags) {
@@ -74,11 +96,29 @@ void applyFilter(render::DrawItem& item, const BatchFilterSettings* filter) {
 
 } // namespace
 
+void installMaterialAlphaRemapLookup(EcsBatchBuilder& builder,
+                                     const render::RenderScene& scene) {
+    builder.setMaterialAlphaRemapLookup(
+        [&scene](const std::uint32_t materialId) {
+            EcsBatchBuilder::MaterialAlphaRemap remap;
+            if (materialId >= scene.materials.size()) {
+                return remap;
+            }
+            const asset::Material& material = scene.materials[materialId];
+            remap.alphaClip = material.alphaMode == asset::AlphaMode::Mask;
+            remap.baseAlpha = material.baseColorFactor.w;
+            remap.alphaCutoff = material.alphaCutoff;
+            remap.remapMin = std::min(material.alphaRemapMin, material.alphaRemapMax);
+            remap.remapMax = std::max(material.alphaRemapMin, material.alphaRemapMax);
+            return remap;
+        });
+}
+
 EcsBatchDrawSource::EcsBatchDrawSource(const BatchTable& table, const InstanceStore& store,
                                        const RenderWorld& renderWorld,
                                        const ecs_asset::EcsRenderSceneBridge& bridge,
                                        const render::RenderScene& scene,
-                                       const EcsBatchBuilder* builder,
+                                       EcsBatchBuilder* builder,
                                        const ecs_asset::AssetRegistry* assets)
     : m_table(&table),
       m_store(&store),
@@ -86,7 +126,11 @@ EcsBatchDrawSource::EcsBatchDrawSource(const BatchTable& table, const InstanceSt
       m_bridge(&bridge),
       m_scene(&scene),
       m_builder(builder),
-      m_assets(assets) {}
+      m_assets(assets) {
+    if (m_builder != nullptr && m_scene != nullptr) {
+        installMaterialAlphaRemapLookup(*m_builder, *m_scene);
+    }
+}
 
 void EcsBatchDrawSource::rebuild() {
     m_items.clear();
@@ -160,8 +204,16 @@ void EcsBatchDrawSource::rebuild() {
         item.firstInstance = static_cast<std::uint32_t>(batch->gpuAllocation.begin / batch->gpuStride);
         item.instanceCount = batch->highWater;
         item.batchKey = static_cast<std::uint64_t>(id) + 1;
+        classifyBatchWinding(*m_renderWorld, id, item);
+        item.batchStateKey =
+            item.batchKey | (item.flipWinding ? render::kWindingStateKeyBit : 0);
         item.sortKey.renderQueue = material.renderQueue;
-        item.sortKey.stateKey = item.batchKey;
+        if (filter != nullptr) {
+            item.sortKey.sortingLayer = filter->sortingLayer;
+            item.sortKey.sortingOrder = filter->sortingOrder;
+            item.sortKey.rendererPriority = filter->rendererPriority;
+        }
+        item.sortKey.stateKey = item.batchStateKey;
         routeLightingPropertiesToForwardOnly(item);
         applyFilter(item, filter);
         m_items.push_back(item);
@@ -247,8 +299,16 @@ void EcsBatchDrawSource::rebuild() {
         item.firstInstance = static_cast<std::uint32_t>(firstInstance);
         item.instanceCount = 1;
         item.batchKey = static_cast<std::uint64_t>(batchId) + 1;
+        item.flipWinding = render::hasNegativeDeterminant(item.world);
+        item.batchStateKey =
+            item.batchKey | (item.flipWinding ? render::kWindingStateKeyBit : 0);
         item.sortKey.renderQueue = material.renderQueue;
-        item.sortKey.stateKey = item.batchKey;
+        if (filter != nullptr) {
+            item.sortKey.sortingLayer = filter->sortingLayer;
+            item.sortKey.sortingOrder = filter->sortingOrder;
+            item.sortKey.rendererPriority = filter->rendererPriority;
+        }
+        item.sortKey.stateKey = item.batchStateKey;
         applyFilter(item, filter);
         applyFrozenMotion(item, m_renderWorld->flags()[slot]);
         m_items.push_back(item);
@@ -337,12 +397,39 @@ void EcsBatchDrawSource::rebuild() {
             item.firstInstance = 0;
             item.instanceCount = 1;
             item.batchKey = static_cast<std::uint64_t>(batchId) + 1;
+            item.flipWinding = render::hasNegativeDeterminant(item.world);
+            item.batchStateKey =
+                item.batchKey | (item.flipWinding ? render::kWindingStateKeyBit : 0);
             item.sortKey.renderQueue = material.renderQueue;
-            item.sortKey.stateKey = item.batchKey;
+            if (filter != nullptr) {
+                item.sortKey.sortingLayer = filter->sortingLayer;
+                item.sortKey.sortingOrder = filter->sortingOrder;
+                item.sortKey.rendererPriority = filter->rendererPriority;
+            }
+            item.sortKey.stateKey = item.batchStateKey;
             routeLightingPropertiesToForwardOnly(item);
             applyFilter(item, filter);
             applyFrozenMotion(item, m_renderWorld->flags()[slot]);
             m_items.push_back(item);
+        }
+    }
+    m_hasWideSkin = false;
+    std::vector<std::uint8_t> wideMesh(m_scene->meshes.size(), 0);
+    for (const render::DrawItem& item : m_items) {
+        if (item.skin == nullptr || item.meshIndex >= m_scene->meshes.size()) {
+            continue;
+        }
+        if (item.skin->boneCount > 64) {
+            m_hasWideSkin = true;
+            break;
+        }
+        std::uint8_t& cached = wideMesh[item.meshIndex];
+        if (cached == 0) {
+            cached = ecs_deform::maxSkinInfluences(m_scene->meshes[item.meshIndex]) > 4 ? 2 : 1;
+        }
+        if (cached == 2) {
+            m_hasWideSkin = true;
+            break;
         }
     }
 }
@@ -521,6 +608,9 @@ bool EcsBatchDrawSource::buildPickInstance(const std::uint32_t slot,
     out.world = m_renderWorld->localToWorld()[slot];
     out.baseColorFactor = material.baseColorFactor;
     out.alphaCutoff = material.alphaCutoff;
+    out.alphaRemapMin = material.alphaRemapMin;
+    out.alphaRemapMax = material.alphaRemapMax;
+    out.cullMode = material.cullMode;
     out.alphaClip = material.alphaMode == asset::AlphaMode::Mask;
     out.skinned = mesh.hasSkin || mesh.hasMorphTargets();
     if (m_builder != nullptr && batch->instancePropertyMask != 0) {
@@ -883,7 +973,8 @@ void EcsBatchDrawSource::prepare(const render::ViewState& viewState) const {
         item.distance = length(cameraPosition - center);
         item.sortKey.distance = item.distance;
         item.sortKey.quantizedDistance = render::quantizeDrawDistance(item.distance);
-        item.sortKey.stateKey = item.batchKey;
+        item.sortKey.stateKey =
+            item.batchStateKey != 0 ? item.batchStateKey : item.batchKey;
     }
 
     m_renderCommands.clear();

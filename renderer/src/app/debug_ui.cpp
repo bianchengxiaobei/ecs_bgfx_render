@@ -243,10 +243,13 @@ void DebugUI::drawPanel() {
             ImGui::Text("Reflection probes: %s loaded=%zu selected=%zu", m_probeDebug.enabled ? "on" : "off",
                         m_probeDebug.loadedCount, m_probeDebug.selectedCount);
             ImGui::Text(
-                "  array=%ux%u mips=%u layers=%u atlas_slots=%u atlas_pad=%u/%u gpu_atlas=%s sky_fallback=%s",
+                "  array=%ux%u mips=%u layers=%u atlas_slots=%u resident=%u/%u atlas_pad=%u/%u gpu_atlas=%s "
+                "sky_fallback=%s",
                 static_cast<unsigned>(m_probeDebug.arrayWidth), static_cast<unsigned>(m_probeDebug.arrayHeight),
                 static_cast<unsigned>(m_probeDebug.arrayMipCount), static_cast<unsigned>(m_probeDebug.arrayLayers),
                 static_cast<unsigned>(m_probeDebug.realtimeAtlasSlots),
+                static_cast<unsigned>(m_probeDebug.atlasResidentCount),
+                static_cast<unsigned>(m_probeDebug.atlasCapacity),
                 static_cast<unsigned>(m_probeDebug.atlasPadding), static_cast<unsigned>(m_probeDebug.atlasMipPadding),
                 m_probeDebug.gpuAtlasEnabled ? "on" : "off", m_probeDebug.skyFallback ? "true" : "false");
             if (m_probeDebug.realtimeCaptureActive) {

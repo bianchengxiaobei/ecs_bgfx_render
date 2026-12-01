@@ -125,7 +125,7 @@ struct ChunkOcclusionTest { ... }; // 可选
 - 选中轮廓使用独立 `SelectionOutline` PassId：复用 mesh wireframe index buffer 与 `u_pickViewProj`/`u_pickModel`，以 `BGFX_STATE_PT_LINES` 和 alpha blend 直接写入场景 color；深度测试防止被前物体遮挡。`GpuMesh` 按 submesh 生成 wireframe index range，轮廓只画 `EcsPickInstance.subMeshIndex` 对应的索引，不再对所有 submesh 重复画整网格线。第一版仍是 wireframe 高亮，不是 stencil 扩张/法线外扩描边；compute/CPU deformation 激活时绑定 deformed vertex buffer，默认 vertex-LBS 仍按 bind pose。
 - smoke 提供 `--pick=x,y`（归一化坐标）、`--select=slot` 与鼠标左键点击；`describeEntity` 生成 DebugUI “Entity Inspector” 独立窗口，显示 slot/entity、LocalToWorld position、WorldRenderBounds、MaterialMeshInfo、RenderFilterSettings、LOD、skin 和 static/per-instance-culling/depth-sorted/disabled tag。当前 Inspector 只读，不做属性编辑。
 - 参考：EG `EntitiesGraphicsSystem.cs:878-884/1009-1013/1343-1392`、`DrawCommandGeneration.cs` 的 picking view；HDRP `Lit.shader:354-390`/`LitData.hlsl:238-247`/`ShaderPassDepthOnly.hlsl:113-114` 的 ScenePickingPass + alpha test；`BRGPicking.shader`（无 ScenePickingPass shader 的 fallback，`unity_SelectionID` 输出）与 `PickingSpaceTransforms.hlsl`（picking 使用自定义 VP/非 jitter 矩阵）。
-- 限制：alpha-clip 路径覆盖 `_BaseColorMap.a * _BaseColor.a` 与 `_AlphaCutoff`，未实现 HDRP 的 `_AlphaRemapMin/Max`、shadow cutoff、tessellation/displacement 和每材质 CullMode；选中轮廓仍是 wireframe，不按 alpha 裁剪。GPU ID instancing 合并已接但默认关闭，deformed 实例和缺失 alpha texture/program 的实例回退逐实例；include/exclude 只匹配传入的精确 entity index，层级展开由调用方负责（EG 的 `HandleUtility.GetPickingIncludeExcludeList` 在 Editor 内完成层级展开，不在 filter 内；本项目无通用 parent/child 组件）；ID 上限 24-bit；默认 vertex-LBS 的拾取/轮廓仍按 bind pose，compute/CPU 路径已使用 deformed 顶点。smoke 支持 `--pick=x,y`、`--pick-box=x0,y0,x1,y1`、`--pick-instancing`、`--pick-include=slot`、`--pick-exclude=slot`、`--pick-include-entity=ID`、`--pick-exclude-entity=ID`、`--alpha-clip-alpha=N`、`--alpha-clip-transparent-texture`；`--alpha-clip` 与 `--material-properties` 组合覆盖实例 `_BaseColor`/`_AlphaCutoff`，`--skin-bounds-test --skin-bounds --pick`/`--select` 覆盖蒙皮拾取/轮廓。后续若需要 HDRP 完整语义，再增加 selection outline view type 与 stencil/描边 pass。
+- 限制：alpha-clip 路径覆盖 `_BaseColorMap.a * _BaseColor.a` 与 `_AlphaCutoff`，并支持 HDRP `_AlphaRemapMin/Max`（picking/outline CPU 预映射阈值；forward/unlit/prepass/GBuffer/shadow 通过 MaterialSystem 编码进现有 uniform，ECS 实例 `_BaseColor`/`_AlphaCutoff` 覆盖由 `EcsBatchBuilder` remap lookup 同步调整（D99 起 `EcsBatchDrawSource` 构造时自动安装），不新增 shader uniform）与每材质 CullMode（sidecar `cullMode`，负缩放时同步翻转 winding）；shadow cutoff、tessellation/displacement 仍未实现；选中轮廓仍是 wireframe，但 alpha-clip 材质已按 base map alpha 与 remap 阈值 discard。GPU ID instancing 合并已接但默认关闭，deformed 实例和缺失 alpha texture/program 的实例回退逐实例；include/exclude 只匹配传入的精确 entity index，层级展开由调用方负责（EG 的 `HandleUtility.GetPickingIncludeExcludeList` 在 Editor 内完成层级展开，不在 filter 内；本项目无通用 parent/child 组件）；ID 上限 24-bit；默认 <=4 influence 且 <=64 bones 的 vertex-LBS 拾取/轮廓仍按 bind pose，>4 influence 或 >64 bones 由 D96/D97 自动进入 compute/CPU 并使用 deformed 顶点。smoke 支持 `--pick=x,y`、`--pick-box=x0,y0,x1,y1`、`--pick-instancing`、`--pick-include=slot`、`--pick-exclude=slot`、`--pick-include-entity=ID`、`--pick-exclude-entity=ID`、`--alpha-clip-alpha=N`、`--alpha-clip-transparent-texture`；`--alpha-clip` 与 `--material-properties` 组合覆盖实例 `_BaseColor`/`_AlphaCutoff`，`--skin-bounds-test --skin-bounds --pick`/`--select` 覆盖蒙皮拾取/轮廓。后续若需要 HDRP 完整语义，再增加 selection outline view type 与 stencil/描边 pass。
 
 ## 3. Lightmap
 
@@ -155,7 +155,7 @@ struct LightmapST { float4 value; };
   - 有 direction 时 layer 1 为 `RGB=direction.xyz`、`A=directionality`，按 HDRP `SampleDirectionalLightmap` 的 `halfLambert / direction.w` 解码；
   - shadowMask 可选，packed layer 位于 direction 之后（`base + layerStride - 1`），用同一 `lmUV` 采样；在 light loop 前写入 `SurfaceData.shadowMask`。
   - 每盏 mixed light 的 `occlusionMaskChannel` 写入 light-data texel 6.w（`channel + 1`，0 表示无）；shader 构造 one-hot selector 并做 `dot(shadowMask, selector)`。方向光/点光/聚光要求 `NdotL > 0`，area light 与 HDRP 一样不检查 `NdotL`。
-  - 动态阴影同时存在时按 HDRP ShadowMask 模式合并：`visibility = mix(staticMask, min(staticMask, dynamicShadow), shadowDimmer)`；Distance ShadowMask 模式未实现。
+  - 动态阴影同时存在时支持两种 HDRP 模式：ShadowMask `mix(staticMask, min(staticMask, dynamicShadow), shadowDimmer)`；Distance ShadowMask `mix(staticMask, dynamicShadow, shadowDimmer)`，由 `Light.useShadowMask`/sidecar `shadowMaskMode` 选择。
 - 非 lightmap 实体的静态遮蔽来自 `unity_SHCoefficients` texel 14 的 `ProbesOcclusion`，按同一 per-light selector 应用；lightmap 实体始终优先使用 `unity_ShadowMasks` 数据，不用 `ProbesOcclusion`。
 - 与 hdrp-bgfx 的 `surface_data.sc`/`lighting/*.sc` 集成。
 - 参考：EG `RenderMeshBakingContext.cs`（`unity_Lightmaps`/`unity_ShadowMasks`）、HDRP `BuiltinGIUtilities.hlsl:218-252`、`LightEvaluation.hlsl:295-322/520-594`、`HDGpuLightsBuilder.Jobs.cs:292-312`。
@@ -191,9 +191,9 @@ struct LightmapST { float4 value; };
 
 - `BuiltinMaterialPropertyUnity_LightmapST`/`Index` 是普通 ECS 材质属性；因为 ST/index 超出 16B packed attribute，lightmap 属性 batch 强制使用 `InstancePropertyTexture`，texel 5/6 固定为 ST/index。
 - `ForwardRenderer` 将 color/direction/shadowMask 按每 lightmap 的固定顺序打包进同一个 `s_lightmapColor` Texture2DArray（stage 12），`u_pass_lightmapParams = (stride, hasDirection, hasShadowMask, colorLayers)`；RGBA8 aux 与 RGBA32F color 混合时统一转换到 float 或 RGBA8。
-- `forward_lightmap_instanced.fs.sc`：`lmUV = uv1 * st.xy + st.zw`，`layerStride` 来自 `u_pass_lightmapParams.x`；先从 ambient 中减去 diffuse（保留环境 specular），再加 `lightmap * baseColor * (1-metallic)`；direction 存在时再乘 `halfLambert / directionality`。shadowMask 在 light loop 前采样，`occlusionMaskChannel` 通过 light-data texel 6.w 接入；`ProbesOcclusion` 在非 lightmap 的 `forward_basecolor[_alpha]_texture` 中写入 `SurfaceData.shadowMask`。
+- `forward_lightmap_instanced.fs.sc`：`lmUV = uv1 * st.xy + st.zw`，`layerStride` 来自 `u_pass_lightmapParams.x`；先从 ambient 中减去 diffuse（保留环境 specular），再加 `lightmap * baseColor * (1-metallic)`；direction 存在时再乘 `halfLambert / directionality`。shadowMask 在 light loop 前采样，`occlusionMaskChannel` 通过 light-data texel 6.w 接入；正值表示 ShadowMask 模式，负值表示 Distance ShadowMask 模式；`ProbesOcclusion` 在非 lightmap 的 `forward_basecolor[_alpha]_texture` 中写入 `SurfaceData.shadowMask`。
 - T2-05 Phase 2I 起，`SceneChunk.lightmaps` 可在 worker 内加载；`SceneStreamer` 把各 chunk 的 color/direction/shadowMask 层按兼容布局合并到单个 atlas，实例索引按 chunk base 偏移；卸载时压缩 atlas 并对存活实例 patch `BuiltinMaterialPropertyUnity_LightmapIndex`。bridge 通过 `lightmapRevision` 让 `ForwardRenderer` 重建 packed array。
-- 限制：只支持 forward lit；deferred 场景下 lightmap/SH batch 改走 `ForwardOnly` pass（GBuffer 不采样 lightmap），混合场景的其余物体仍走 deferred；shadowMask 只支持 HDRP ShadowMask 模式，Distance ShadowMask 未实现；lightmap 属性 batch 的 forward texture shader 目前只覆盖非 alpha-clip、非 double-sided variant；UV1 由 mesh 提供，不自动生成第二套 UV。chunk lightmap 使用单全局 atlas，所有 chunk 必须同尺寸/同 color format/同 aux 布局；不实现 EG 的多 `LightMaps` 数组或 per-array 材质变体。
+- 限制：D107 起 lightmap-only batch 走 GBuffer + `DeferredLightmap` pass；SH batch 仍走 `ForwardOnly`；deferred direct light 的 static shadowMask 尚未接入，混合场景的其余物体仍走 deferred；shadowMask 支持 HDRP ShadowMask 与 Distance ShadowMask 两种模式，但当前只重编了 lightmap forward 的 shader 二进制，其他 forward/basecolor/deferred 消费者需下一次全量 shader build 才启用距离模式；lightmap 属性 batch 的 forward texture shader 已覆盖 alpha-clip 与 double-sided（D87），normal/mask map 已由 D104 提供 4 个 forward lightmap 变体（deferred 由 D107 支持）；UV1 优先使用 mesh 自带数据；D100 起缺失 UV1 的 mesh view 由 `Mesh::generateLightmapUVs()` 生成：D101 对多面 mesh 逐 face 网格 unwrap，D102 扩到 skinned/morph 并统一 texel density，D103 改为 shelf packing；其余按 bounds 两个最大轴投影，均非完整 lightmap unwrap。chunk lightmap 使用单全局 atlas，所有 chunk 必须同尺寸/同 color format/同 aux 布局；不实现 EG 的多 `LightMaps` 数组或 per-array 材质变体。
 
 ## 4. SH 探针
 
@@ -232,7 +232,7 @@ struct ProxyVolumeProbeTag { uint32_t volumeIndex; };
 
 - 不做 Probe Volume/APV（T2-02 APV 仍 blocked）；LPPV Phase 1 已接，但只在实体原点采样，不是逐像素 3D texture 采样。
 - 不做 Unity 探针网格资产格式；sidecar 自定义 AABB/SH 网格或四面体探针。
-- 当前 SH 只影响 forward lit；deferred 场景下 SH batch 改走 `ForwardOnly` pass，其余 deferred 物体仍使用全局 ambient；`ProbesOcclusion` 已保存/插值，并在非 lightmap 的 forward texture shader 中通过 per-light selector 应用。
+- 当前 SH 只影响 forward lit；deferred 场景下 SH batch 改走 `ForwardOnly` pass，其余 deferred 物体仍使用全局 ambient；lightmap 已由 D107 支持 deferred color/direction，但 static shadowMask 尚未进入 deferred direct light。`ProbesOcclusion` 已保存/插值，并在非 lightmap 的 forward texture shader 中通过 per-light selector 应用。
 
 ### 4.5 当前实现（M9 + T2-02 LPPV）
 
@@ -240,7 +240,7 @@ struct ProxyVolumeProbeTag { uint32_t volumeIndex; };
 - `sidecar` 支持 `ecs.probes { positions, sh, tetrahedra }`、`ecs.probeVolumes[]` 与 `instanceGroups[].probe`；`custom` 写 `BuiltinMaterialPropertyUnity_SHCoefficients`，`blend` 写插值结果，`proxyVolume` 写三线性采样结果 + `ProxyVolumeProbeTag`，`ambient` 仅标记。
 - `unity_SHCoefficients` 注册为 instance property，texel 7–14；`kInstanceSHPropertyMask = 1 << 6`；SH batch 强制 `InstancePropertyTexture`。
 - `--probe=ambient|custom|blend|volume` smoke：custom 使用固定 `(0.55,0.80,0.65)` ambient SH；blend 使用 8 个立方体角探针 + 6 个四面体；volume 使用 2×2×2 LPPV 网格。D3D11/Vulkan 截图一致。
-- deferred fallback：`EcsBatchDrawSource` 对带 lightmap/SH 属性的 opaque batch 去掉 `Forward`/`GBuffer` pass、加上 `ForwardOnly` pass，因此 `--deferred --lightmap`/`--deferred --probe=custom` 与对应 forward 截图一致；混合场景只有这些 batch 走 forward，普通 batch 继续 GBuffer/deferred。该决策避免在 GBuffer 中增加 per-instance SH/lightmap 附件。
+- deferred 路由：`EcsBatchDrawSource` 只对带 SH 属性的 opaque batch 去掉 `Forward`/`GBuffer` pass、加上 `ForwardOnly`；lightmap-only batch 已由 D107 保留在 GBuffer，并在 deferred lighting 后由 `DeferredLightmap` 叠加 baked color/direction。SH batch 仍不走 GBuffer，避免增加 per-instance SH 附件。
 
 ## 5. 与剔除/绘制的集成
 

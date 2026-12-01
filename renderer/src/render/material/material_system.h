@@ -89,6 +89,8 @@ class MaterialSystem {
     const std::vector<GpuMaterial>& materials() const { return m_materials; }
     const std::vector<GpuDecalTextures>& decals() const { return m_decals; }
     const MaterialSamplers& samplers() const { return m_samplers; }
+    gfx::TextureHandle imageTexture(const RenderScene& scene, int imageIndex, bool srgb = true,
+                                    bool normalMap = false);
     const MaterialSystemStats& stats() const { return m_stats; }
 
   private:

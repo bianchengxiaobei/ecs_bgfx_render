@@ -6,6 +6,7 @@
 #include "gfx/texture.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -33,6 +34,17 @@ public:
                                    const MaterialPropertyRegistry& properties,
                                    GraphicsArchetypeRegistry& archetypes);
 
+    struct MaterialAlphaRemap {
+        float baseAlpha = 1.0f;
+        float alphaCutoff = 0.5f;
+        float remapMin = 0.0f;
+        float remapMax = 1.0f;
+        bool alphaClip = false;
+    };
+    using MaterialAlphaRemapLookup =
+        std::function<MaterialAlphaRemap(std::uint32_t materialId)>;
+    void setMaterialAlphaRemapLookup(MaterialAlphaRemapLookup lookup);
+
     bool rebuild(RenderWorld& renderWorld, std::string* error = nullptr);
     bool update(RenderWorld& renderWorld, DirtyTracker& dirty,
                 std::string* error = nullptr);
@@ -56,6 +68,7 @@ public:
 private:
     struct InstancePropertyValues {
         Vec4 baseColor = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+        Vec4 lodFade = Vec4(1.0f, 1.0f, 0.0f, 0.0f);
         Vec3 emissive;
         float alphaCutoff = 0.0f;
         float metallic = 0.0f;
@@ -68,9 +81,11 @@ private:
     bool readInstancePropertyValues(const RenderWorld& renderWorld, std::uint32_t slot,
                                     const GraphicsArchetype& archetype,
                                     InstancePropertyValues& values, std::string* error) const;
-    bool packInstanceProperties(const RenderWorld& renderWorld, std::uint32_t slot,
-                                const GraphicsArchetype& archetype, void* destination,
-                                std::size_t destinationSize, std::string* error);
+    bool packInstanceProperties(const RenderWorld& renderWorld, BatchId batchId,
+                                std::uint32_t slot, const GraphicsArchetype& archetype,
+                                void* destination, std::size_t destinationSize,
+                                std::string* error);
+    void applyMaterialAlphaRemap(InstancePropertyValues& values, BatchId batchId);
     bool ensureInstancePropertyTexture(BatchId batchId, const GraphicsArchetype& archetype,
                                        std::uint32_t capacity, std::string* error);
     bool writeInstancePropertyTexture(const RenderWorld& renderWorld, std::uint32_t slot,
@@ -104,6 +119,7 @@ private:
         m_instancePropertyTextures;
     const entt::registry* m_ecsRegistry = nullptr;
     const MaterialPropertyRegistry* m_materialProperties = nullptr;
+    MaterialAlphaRemapLookup m_materialAlphaRemapLookup;
     GraphicsArchetypeRegistry* m_archetypes = nullptr;
     std::uint32_t m_graphicsArchetypeId = kInvalidBatch;
     std::uint32_t m_fixedBytesPerInstance = 0;

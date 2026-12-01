@@ -23,7 +23,9 @@ inline constexpr std::string_view kUnityLightmapIndexName = "unity_LightmapIndex
 inline constexpr std::uint16_t kUnitySHCoefficientsTexel = 7;
 inline constexpr std::uint16_t kUnitySHCoefficientsTexelCount = 8;
 inline constexpr std::string_view kUnitySHCoefficientsName = "unity_SHCoefficients";
+inline constexpr std::uint16_t kUnityLODFadeTexel = 15;
+inline constexpr std::string_view kUnityLODFadeName = "unity_LODFade";
 
-inline constexpr std::uint16_t kBuiltinTexelCount = 15;
+inline constexpr std::uint16_t kBuiltinTexelCount = 16;
 
 } // namespace hbg::ecs_render::generated

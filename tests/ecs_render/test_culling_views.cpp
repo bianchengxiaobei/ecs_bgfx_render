@@ -115,6 +115,75 @@ TEST_CASE("culling view copies request planes and view metadata") {
     CHECK(view.splits.front().mask == 4);
 }
 
+TEST_CASE("receiver sphere culling rejects casters outside a cascade sphere") {
+    CullingView view = planeView(CullingViewType::Light, Vec3(-100.0f, -100.0f, -100.0f),
+                                 Vec3(100.0f, 100.0f, 100.0f), 1);
+    CullingSplit& split = view.splits.front();
+    split.sphereCenter = Vec3(0.0f, 0.0f, 0.0f);
+    split.sphereRadius = 10.0f;
+    split.shadowCascadeBlendCullingFactor = 0.6f;
+
+    const CullingSplits splits(view);
+    REQUIRE(splits.hasReceiverSpheres());
+    CHECK(splits.receiverSphereMask(boxBounds(Vec3(0.0f, 0.0f, 0.0f))) == 1);
+    CHECK(splits.receiverSphereMask(boxBounds(Vec3(100.0f, 0.0f, 0.0f))) == 0);
+    CHECK(splits.receiverSphereMask(boxBounds(Vec3(0.0f, 0.0f, 100.0f))) == 0);
+}
+
+TEST_CASE("cascade blend factor stops sphere testing after a containing split") {
+    CullingView view;
+    view.type = CullingViewType::Light;
+    view.lightForward = Vec3(0.0f, 0.0f, 1.0f);
+
+    const std::vector<Vec4> planes =
+        boxPlanes(Vec3(-100.0f, -100.0f, -100.0f), Vec3(100.0f, 100.0f, 2.0f));
+    for (std::uint32_t index = 0; index < 2; ++index) {
+        CullingSplit split;
+        split.cullingPlanes = planes;
+        split.sphereCenter = Vec3(0.0f, 0.0f, 0.0f);
+        split.sphereRadius = index == 0 ? 5.0f : 10.0f;
+        split.shadowCascadeBlendCullingFactor = 0.6f;
+        split.mask = static_cast<std::uint8_t>(1u << index);
+        view.splits.push_back(std::move(split));
+    }
+
+    const CullingSplits splits(view);
+    REQUIRE(splits.hasReceiverSpheres());
+    CHECK(splits.receiverSphereMask(boxBounds(Vec3(0.0f, 0.0f, 0.0f), 0.1f)) == 1);
+}
+
+TEST_CASE("receiver sphere culling filters light-view instances") {
+    ecs::World world;
+    makeEntity(world, 0.0f);
+    makeEntity(world, 20.0f);
+
+    RenderWorld renderWorld;
+    extractAll(world.registry(), renderWorld);
+
+    BatchTable table(BatchTableConfig{8, 2});
+    BatchKey key;
+    key.meshId = 0;
+    key.materialId = 0;
+    REQUIRE(assignBatch(renderWorld, table, key, 8) != kInvalidBatch);
+
+    CullingView view = planeView(CullingViewType::Light, Vec3(-100.0f, -100.0f, -100.0f),
+                                 Vec3(100.0f, 100.0f, 100.0f), 1);
+    CullingSplit& split = view.splits.front();
+    split.sphereCenter = Vec3(0.0f, 0.0f, 0.0f);
+    split.sphereRadius = 5.0f;
+
+    const CullingSplits splits(view);
+    REQUIRE(splits.hasReceiverSpheres());
+    const LODParams params =
+        calculateLODParams(60.0f, 1.0f, false, 1.0f, Vec3(0.0f, 0.0f, 10.0f));
+    CullingPipeline pipeline;
+    ViewVisibility visibility;
+    CullingStats stats;
+    pipeline.cull(renderWorld, table, splits, view, params, visibility, &stats);
+    CHECK(visibility.visibleCount() == 1);
+    CHECK(stats.instancesTested == 2);
+}
+
 TEST_CASE("multi-view culling reuses LOD state across views") {
     ecs::World world;
     makeEntity(world, 5.0f);

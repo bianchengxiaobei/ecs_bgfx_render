@@ -291,6 +291,7 @@ DirtyObserver::DirtyObserver(entt::registry& registry, const RenderWorld& render
     connectMaterialProperty<ecs::BuiltinMaterialPropertyUnity_LightmapST>();
     connectMaterialProperty<ecs::BuiltinMaterialPropertyUnity_LightmapIndex>();
     connectMaterialProperty<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>();
+    connectMaterialProperty<ecs::BuiltinMaterialPropertyUnity_LODFade>();
 }
 
 void DirtyObserver::onRenderableConstructed(entt::registry& registry, const entt::entity entity) {

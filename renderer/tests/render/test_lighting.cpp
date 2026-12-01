@@ -183,6 +183,10 @@ TEST_CASE("light builder encodes baked shadow mask channel") {
     builder.build(scene, Vec3(0.0f, 1.0f, 5.0f), Vec3(0.0f, 0.0f, -1.0f), 100.0f);
     CHECK(builder.data().texels[6].w == doctest::Approx(3.0f));
 
+    scene.lights[0].useShadowMask = false;
+    builder.build(scene, Vec3(0.0f, 1.0f, 5.0f), Vec3(0.0f, 0.0f, -1.0f), 100.0f);
+    CHECK(builder.data().texels[6].w == doctest::Approx(-3.0f));
+
     scene.lights[0].occlusionMaskChannel = 7;
     builder.build(scene, Vec3(0.0f, 1.0f, 5.0f), Vec3(0.0f, 0.0f, -1.0f), 100.0f);
     CHECK(builder.data().texels[6].w == doctest::Approx(0.0f));

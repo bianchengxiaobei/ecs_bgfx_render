@@ -84,7 +84,7 @@ struct SmokeCustomMaterialProperty {
     hbg::Vec4 value;
 };
 
-hbg::asset::Mesh makeCubeMesh() {
+hbg::asset::Mesh makeCubeMesh(const bool withUv1 = true) {
     hbg::asset::Mesh mesh;
     mesh.name = "cube";
     mesh.vertices.resize(8);
@@ -101,13 +101,43 @@ hbg::asset::Mesh makeCubeMesh() {
     for (hbg::asset::MeshVertex& vertex : mesh.vertices) {
         vertex.tangent = hbg::Vec4(1.0f, 0.0f, 0.0f, 1.0f);
         vertex.texcoord0 = hbg::Vec2(0.5f, 0.5f);
-        vertex.texcoord1 = hbg::Vec2(vertex.position.x + 0.5f, vertex.position.y + 0.5f);
+        if (withUv1) {
+            vertex.texcoord1 = hbg::Vec2(vertex.position.x + 0.5f, vertex.position.y + 0.5f);
+        }
     }
     mesh.hasTangents = true;
     mesh.hasUv0 = true;
-    mesh.hasUv1 = true;
+    mesh.hasUv1 = withUv1;
     mesh.bounds.min = hbg::Vec3(-0.5f, -0.5f, -0.5f);
     mesh.bounds.max = hbg::Vec3(0.5f, 0.5f, 0.5f);
+
+    hbg::asset::SubMesh submesh;
+    submesh.indexCount = static_cast<std::uint32_t>(mesh.indices.size());
+    submesh.bounds = mesh.bounds;
+    mesh.submeshes.push_back(submesh);
+    return mesh;
+}
+
+hbg::asset::Mesh makePlaneMesh() {
+    hbg::asset::Mesh mesh;
+    mesh.name = "plane";
+    mesh.vertices.resize(4);
+    mesh.vertices[0].position = hbg::Vec3(-1.0f, -1.0f, 0.0f);
+    mesh.vertices[1].position = hbg::Vec3(1.0f, -1.0f, 0.0f);
+    mesh.vertices[2].position = hbg::Vec3(1.0f, 1.0f, 0.0f);
+    mesh.vertices[3].position = hbg::Vec3(-1.0f, 1.0f, 0.0f);
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    for (hbg::asset::MeshVertex& vertex : mesh.vertices) {
+        vertex.normal = hbg::Vec3(0.0f, 0.0f, 1.0f);
+        vertex.tangent = hbg::Vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        vertex.texcoord0 = hbg::Vec2(vertex.position.x * 0.5f + 0.5f,
+                                     vertex.position.y * 0.5f + 0.5f);
+    }
+    mesh.hasNormals = true;
+    mesh.hasTangents = true;
+    mesh.hasUv0 = true;
+    mesh.bounds.min = hbg::Vec3(-1.0f, -1.0f, 0.0f);
+    mesh.bounds.max = hbg::Vec3(1.0f, 1.0f, 0.0f);
 
     hbg::asset::SubMesh submesh;
     submesh.indexCount = static_cast<std::uint32_t>(mesh.indices.size());
@@ -120,7 +150,8 @@ hbg::Mat4 translation(float x, float y, float z);
 
 hbg::asset::Mesh makeSkinBarMesh(const bool oneBone, const bool fourBone, const bool sparse,
                                    const bool morph, const bool skinned,
-                                   const bool sparse12 = false) {
+                                   const bool sparse12 = false,
+                                   const std::uint32_t morphTargetCount = 1) {
     hbg::asset::Mesh mesh;
     mesh.name = "skin_bar";
     mesh.vertices.resize(6);
@@ -182,11 +213,16 @@ hbg::asset::Mesh makeSkinBarMesh(const bool oneBone, const bool fourBone, const 
     mesh.generateNormals();
 
     if (morph) {
-        hbg::asset::MorphTarget target;
-        target.name = "Shift";
-        target.positionDeltas.resize(mesh.vertices.size(), hbg::Vec3(0.35f, 0.0f, 0.0f));
-        mesh.morphTargets.push_back(target);
-        mesh.morphWeights = {1.0f};
+        mesh.morphTargets.resize(morphTargetCount);
+        for (std::uint32_t targetIndex = 0; targetIndex < morphTargetCount; ++targetIndex) {
+            hbg::asset::MorphTarget& target = mesh.morphTargets[targetIndex];
+            target.name = "Shift" + std::to_string(targetIndex + 1u);
+            target.positionDeltas.assign(
+                mesh.vertices.size(),
+                hbg::Vec3(0.35f + 0.05f * static_cast<float>(targetIndex), 0.0f, 0.0f));
+        }
+        mesh.morphWeights.assign(morphTargetCount, 0.0f);
+        mesh.morphWeights.back() = 1.0f;
     }
 
     hbg::asset::SubMesh submesh;
@@ -199,9 +235,10 @@ hbg::asset::Mesh makeSkinBarMesh(const bool oneBone, const bool fourBone, const 
 constexpr float kSkinBoundsTestOffset = 20.0f;
 
 hbg::asset::Skin makeSkinBar(const float angle, const bool sparse = false,
-                             const float offsetX = 0.0f, const bool sparse12 = false) {
+                             const float offsetX = 0.0f, const bool sparse12 = false,
+                             const bool manyBones = false) {
     hbg::asset::Skin skin;
-    skin.boneCount = sparse12 ? 12 : (sparse ? 8 : 2);
+    skin.boneCount = manyBones ? 96u : (sparse12 ? 12u : (sparse ? 8u : 2u));
     hbg::Mat4 inverseBind0 = hbg::Mat4::identity();
     hbg::Mat4 inverseBind1 = translation(0.0f, -1.0f, 0.0f);
     hbg::Mat4 rotation = hbg::Mat4::identity();
@@ -213,7 +250,7 @@ hbg::asset::Skin makeSkinBar(const float angle, const bool sparse = false,
     skin.jointWorld = {hbg::Mat4::identity(), joint1};
     skin.inverseBindMatrices = {inverseBind0, inverseBind1};
     skin.matrices = {inverseBind0, joint1 * inverseBind1};
-    if (sparse) {
+    if (sparse || manyBones) {
         for (std::uint32_t index = 2; index < skin.boneCount; ++index) {
             const float t = static_cast<float>(index) / 7.0f;
             hbg::Mat4 bone = translation(t * 0.35f, t * 1.4f, 0.0f) * rotation;
@@ -762,6 +799,9 @@ int main(int argc, char** argv) {
     bool lightmap = false;
     bool lightmapDirection = false;
     bool lightmapShadowMask = false;
+    bool lightmapNoUv1 = false;
+    float lodFade = -1.0f;
+    bool distanceShadowMask = false;
     bool probeOcclusion = false;
     hbg::ecs_lighting::ProbeUsage probeUsage = hbg::ecs_lighting::ProbeUsage::Off;
     std::string materialOverridesPath;
@@ -772,10 +812,17 @@ int main(int argc, char** argv) {
     bool alphaClip = false;
     float alphaClipAlpha = 1.0f;
     bool alphaClipAlphaSpecified = false;
+    float alphaRemapMin = 0.0f;
+    float alphaRemapMax = 1.0f;
+    bool alphaRemapSpecified = false;
     bool alphaClipTransparentTexture = false;
     bool normalMap = false;
     bool maskMap = false;
     bool doubleSided = false;
+    bool plane = false;
+    hbg::asset::CullMode cullMode = hbg::asset::CullMode::Back;
+    bool cullModeSpecified = false;
+    bool negativeScale = false;
     bool toggleFilter = false;
     bool toggleShadows = false;
     bool ecsBench = false;
@@ -808,12 +855,15 @@ int main(int argc, char** argv) {
     bool forceInstanceDataUpload = false;
     bool skin = false;
     bool skinCompute = false;
+    bool skinVertexOverride = false;
     bool skinCpu = false;
     bool skinOneBone = false;
     bool skinFourBone = false;
     bool skinSparse = false;
     bool skinSparse12 = false;
+    bool skinManyBones = false;
     bool skinMorph = false;
+    std::uint32_t morphTargets = 1;
     bool skinBounds = false;
     bool skinBoundsTest = false;
     bool morphOnly = false;
@@ -866,6 +916,29 @@ int main(int argc, char** argv) {
         } else if (argument == "--lightmap-shadow-mask") {
             lightmap = true;
             lightmapShadowMask = true;
+        } else if (argument == "--lightmap-no-uv1") {
+            lightmapNoUv1 = true;
+        } else if (argument.rfind("--lod-fade=", 0) == 0) {
+            char* end = nullptr;
+            const float value = std::strtof(argument.c_str() + 11, &end);
+            if (end == argument.c_str() + 11 || *end != '\0' || !std::isfinite(value)) {
+                std::fprintf(stderr, "--lod-fade requires a finite value\n");
+                return 2;
+            }
+            lodFade = std::clamp(value, 0.0f, 1.0f);
+            lightmap = true;
+        } else if (argument.rfind("--lod-fade-basecolor=", 0) == 0) {
+            char* end = nullptr;
+            const float value = std::strtof(argument.c_str() + 21, &end);
+            if (end == argument.c_str() + 21 || *end != '\0' || !std::isfinite(value)) {
+                std::fprintf(stderr, "--lod-fade-basecolor requires a finite value\n");
+                return 2;
+            }
+            lodFade = std::clamp(value, 0.0f, 1.0f);
+        } else if (argument == "--distance-shadow-mask") {
+            lightmap = true;
+            lightmapShadowMask = true;
+            distanceShadowMask = true;
         } else if (argument == "--probe-occlusion") {
             probeOcclusion = true;
         } else if (argument.rfind("--probe=", 0) == 0) {
@@ -921,6 +994,24 @@ int main(int argc, char** argv) {
                 return 2;
             }
             alphaClipAlphaSpecified = true;
+        } else if (argument.rfind("--alpha-remap-min=", 0) == 0) {
+            const char* value = argument.c_str() + std::string("--alpha-remap-min=").size();
+            char* end = nullptr;
+            alphaRemapMin = std::strtof(value, &end);
+            if (end == value || *end != '\0' || !std::isfinite(alphaRemapMin)) {
+                std::fprintf(stderr, "--alpha-remap-min requires a finite value\n");
+                return 2;
+            }
+            alphaRemapSpecified = true;
+        } else if (argument.rfind("--alpha-remap-max=", 0) == 0) {
+            const char* value = argument.c_str() + std::string("--alpha-remap-max=").size();
+            char* end = nullptr;
+            alphaRemapMax = std::strtof(value, &end);
+            if (end == value || *end != '\0' || !std::isfinite(alphaRemapMax)) {
+                std::fprintf(stderr, "--alpha-remap-max requires a finite value\n");
+                return 2;
+            }
+            alphaRemapSpecified = true;
         } else if (argument == "--alpha-clip-transparent-texture") {
             alphaClipTransparentTexture = true;
         } else if (argument == "--normal-map") {
@@ -929,6 +1020,23 @@ int main(int argc, char** argv) {
             maskMap = true;
         } else if (argument == "--double-sided") {
             doubleSided = true;
+        } else if (argument.rfind("--cull-mode=", 0) == 0) {
+            const std::string value = argument.substr(std::string("--cull-mode=").size());
+            if (value == "off" || value == "none") {
+                cullMode = hbg::asset::CullMode::Off;
+            } else if (value == "front") {
+                cullMode = hbg::asset::CullMode::Front;
+            } else if (value == "back") {
+                cullMode = hbg::asset::CullMode::Back;
+            } else {
+                std::fprintf(stderr, "--cull-mode requires off, front, or back\n");
+                return 2;
+            }
+            cullModeSpecified = true;
+        } else if (argument == "--negative-scale") {
+            negativeScale = true;
+        } else if (argument == "--plane") {
+            plane = true;
         } else if (argument == "--dynamic") {
             dynamic = 10000;
         } else if (argument.rfind("--dynamic=", 0) == 0) {
@@ -965,9 +1073,15 @@ int main(int argc, char** argv) {
             skinCompute = true;
             skinSparse = true;
             skinSparse12 = true;
+        } else if (argument == "--skin-many-bones") {
+            skin = true;
+            skinManyBones = true;
         } else if (argument == "--skin-compute") {
             skin = true;
             skinCompute = true;
+        } else if (argument == "--skin-vertex") {
+            skin = true;
+            skinVertexOverride = true;
         } else if (argument == "--skin-cpu") {
             skin = true;
             skinCompute = true;
@@ -995,6 +1109,17 @@ int main(int argc, char** argv) {
             skinCompute = true;
             skinMorph = true;
             morphWeight = std::strtof(argument.c_str() + 15, nullptr);
+        } else if (argument.rfind("--morph-targets=", 0) == 0) {
+            skin = true;
+            skinCompute = true;
+            skinMorph = true;
+            morphTargets = static_cast<std::uint32_t>(
+                std::strtoul(argument.c_str() + 16, nullptr, 10));
+            if (morphTargets == 0 || morphTargets > hbg::asset::kMaxMorphTargets) {
+                std::fprintf(stderr, "--morph-targets must be in 1..%u\n",
+                             hbg::asset::kMaxMorphTargets);
+                return 2;
+            }
         } else if (argument.rfind("--skin-instances=", 0) == 0) {
             skin = true;
             skinInstances = static_cast<std::uint32_t>(
@@ -1142,16 +1267,19 @@ int main(int argc, char** argv) {
                                  "[--frames=N] [--width=N] [--height=N] [--dynamic[=N]] "
                                  "[--ecs-bench] [--cull-bench] [--no-command-path] [--hi-z] [--hi-z-scene] [--hi-z-view] [--freeze-static] [--pick=x,y] [--pick-box=x0,y0,x1,y1] [--pick-instancing] [--select=slot] [--pick-include=slot] [--pick-exclude=slot] [--pick-include-entity=ID|empty] [--pick-exclude-entity=ID] [--cull-threads=N] [--static=N] [--visible=N] [--screenshot=path] "
                                  "[--shadows] [--punctual-shadow] [--gpu-shadow] [--toggle-shadows] [--toggle-filter] [--deferred] "
-                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend|volume] "
+                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--lightmap-no-uv1] [--lod-fade=N] [--lod-fade-basecolor=N] [--distance-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend|volume] "
                                  "[--ecs-stats[=N]] [--stats-ui] [--force-instance-upload] "
-                                 "[--texture-properties] [--material-overrides=path] [--material-overrides-out=path] [--material-overrides-runtime] [--material-editor] [--alpha-clip] [--alpha-clip-alpha=N] [--alpha-clip-transparent-texture] "
-                                 "[--normal-map] [--mask-map] [--double-sided] [--multi-view] [--multi-view-bench] [--skin] [--skin-compute] "
-                                 "[--skin-instances=N] [--skin-one-bone|--skin-four-bone|--skin-sparse|--skin-sparse-12] [--skin-compute] [--skin-cpu] [--skin-bounds] [--skin-bounds-test] [--skin-morph|--morph-only] [--morph-weight=W] [--stream-test=N] [--stream-pack-test=N] [--stream-lightmap]\n",
+                                 "[--texture-properties] [--material-overrides=path] [--material-overrides-out=path] [--material-overrides-runtime] [--material-editor] [--alpha-clip] [--alpha-clip-alpha=N] [--alpha-remap-min=N] [--alpha-remap-max=N] [--alpha-clip-transparent-texture] "
+                                 "[--normal-map] [--mask-map] [--double-sided] [--cull-mode=off|front|back] [--negative-scale] [--plane] [--multi-view] [--multi-view-bench] [--skin] [--skin-compute] "
+                                 "[--skin-instances=N] [--skin-one-bone|--skin-four-bone|--skin-sparse|--skin-sparse-12|--skin-many-bones] [--skin-compute|--skin-vertex] [--skin-cpu] [--skin-bounds] [--skin-bounds-test] [--skin-morph|--morph-only] [--morph-weight=W] [--morph-targets=N] [--stream-test=N] [--stream-pack-test=N] [--stream-lightmap]\n",
                          argv[0]);
             return 2;
         }
     }
 
+    if (skinVertexOverride) {
+        skinCompute = false;
+    }
     if (ecsBench && !staticExplicit) {
         staticCount = dynamic < 1000000u ? 1000000u - dynamic : 0u;
     }
@@ -1207,6 +1335,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--material-overrides-clear requires --material-overrides or --material-editor\n");
         return 2;
     }
+    if (alphaRemapSpecified) {
+        alphaClip = true;
+    }
     if ((alphaClipAlphaSpecified || alphaClipTransparentTexture) && !alphaClip) {
         std::fprintf(stderr,
                      "--alpha-clip-alpha/--alpha-clip-transparent-texture require --alpha-clip\n");
@@ -1246,7 +1377,7 @@ int main(int argc, char** argv) {
     }
     std::vector<hbg::ecs_asset::MaterialOverride> materialOverrides;
     std::unique_ptr<hbg::ecs_render::MaterialPropertyRegistry> ecsProperties;
-    if (materialProperties || lightmap ||
+    if (materialProperties || lightmap || lodFade >= 0.0f ||
         probeUsage != hbg::ecs_lighting::ProbeUsage::Off) {
         ecsProperties = std::make_unique<hbg::ecs_render::MaterialPropertyRegistry>();
         ecsProperties->registerProperty<SmokeCustomMaterialProperty>("_SmokeCustomColor");
@@ -1325,6 +1456,8 @@ int main(int argc, char** argv) {
         material.alphaMode = hbg::asset::AlphaMode::Mask;
         material.alphaCutoff = 0.5f;
         material.baseColorFactor.w = alphaClipAlpha;
+        material.alphaRemapMin = alphaRemapMin;
+        material.alphaRemapMax = alphaRemapMax;
         materialName = "alpha_clip";
     }
     if (alphaClip && alphaClipTransparentTexture) {
@@ -1367,17 +1500,24 @@ int main(int argc, char** argv) {
     }
     if (doubleSided) {
         material.doubleSided = true;
+        material.cullMode = hbg::asset::CullMode::Off;
         materialName += "_double";
+    }
+    if (cullModeSpecified) {
+        material.cullMode = cullMode;
+        materialName += "_cull";
     }
     const hbg::ecs_asset::MeshHandle meshHandle =
         skin ? assets.addMesh("skin_bar", makeSkinBarMesh(skinOneBone, skinFourBone, skinSparse,
-                                                           skinMorph, !morphOnly, skinSparse12))
-             : assets.addMesh("cube", makeCubeMesh());
+                                                           skinMorph, !morphOnly, skinSparse12,
+                                                           morphTargets))
+             : (plane ? assets.addMesh("plane", makePlaneMesh())
+                      : assets.addMesh("cube", makeCubeMesh(!lightmapNoUv1)));
     const hbg::ecs_asset::SkinHandle skinHandle =
         skin ? assets.addSkin("skin_bar.skin",
                               makeSkinBar(0.55f, skinSparse,
                                           skinBoundsTest ? kSkinBoundsTestOffset : 0.0f,
-                                          skinSparse12))
+                                          skinSparse12, skinManyBones))
              : hbg::ecs_asset::SkinHandle{};
     const hbg::ecs_asset::MaterialHandle materialHandle =
         assets.addMaterial(materialName, material);
@@ -1564,6 +1704,16 @@ int main(int argc, char** argv) {
     }
     hbg::ecs_asset::InstanceBlob& blob =
         dynamic > 0 ? dynamicBlob : (staticCount > 0 ? staticBlob : defaultBlob);
+    if (negativeScale) {
+        hbg::Mat4 flip = hbg::Mat4::identity();
+        flip.values[0] = -1.0f;
+        for (hbg::Mat4& transform : blob.transforms) {
+            transform = transform * flip;
+        }
+        for (hbg::Mat4& transform : blob.previousTransforms) {
+            transform = transform * flip;
+        }
+    }
     std::vector<hbg::Mat4> previousTransforms = blob.previousTransforms;
     if (motion && dynamic == 0 && staticCount == 0) {
         previousTransforms.clear();
@@ -1623,13 +1773,21 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "ecs default import failed: %s\n", error.c_str());
         return 1;
     }
+    if (lodFade >= 0.0f) {
+        auto renderView =
+            world.registry().view<hbg::ecs::LocalToWorld, hbg::ecs::MaterialMeshInfo>();
+        for (const entt::entity entity : renderView) {
+            world.registry().emplace<hbg::ecs::BuiltinMaterialPropertyUnity_LODFade>(
+                entity, hbg::ecs::BuiltinMaterialPropertyUnity_LODFade{hbg::Vec4(lodFade, 1.0f, 0.0f, 0.0f)});
+        }
+    }
     if (skinMorph) {
         auto morphView =
             world.registry().view<hbg::ecs::LocalToWorld, hbg::ecs::MaterialMeshInfo>();
         for (const entt::entity entity : morphView) {
             hbg::ecs::BlendShapeWeights weights;
-            weights.count = 1;
-            weights.values[0] = morphWeight;
+            weights.count = morphTargets;
+            weights.values[weights.count - 1] = morphWeight;
             world.registry().emplace_or_replace<hbg::ecs::BlendShapeWeights>(entity, weights);
         }
     }
@@ -1818,12 +1976,14 @@ int main(int argc, char** argv) {
         }
     }
     hbg::render::Light sun = makeLight();
+    sun.useShadowMask = !distanceShadowMask;
     if (lightmapShadowMask || probeOcclusion) {
         sun.occlusionMaskChannel = 2;
     }
     templateScene.lights.push_back(sun);
     if (punctualShadow) {
         hbg::render::Light point = makePointLight();
+        point.useShadowMask = !distanceShadowMask;
         if (lightmapShadowMask || probeOcclusion) {
             point.occlusionMaskChannel = 2;
         }
@@ -2018,12 +2178,15 @@ int main(int argc, char** argv) {
             ecsBuilder->setMaterialPropertySource(world.registry(), *ecsProperties,
                                                   *ecsArchetypes);
         }
+        ecsSource = std::make_unique<hbg::ecs_render::EcsBatchDrawSource>(
+            *ecsBatches, *ecsStore, renderWorld, bridge, scene, ecsBuilder.get(), &assets);
         const auto batchBegin = std::chrono::steady_clock::now();
         const bool built = ecsBuilder->rebuild(renderWorld, &error);
         batchMs = milliseconds(batchBegin, std::chrono::steady_clock::now());
         if (!built) {
             std::fprintf(stderr, "ecs batch build failed: %s\n", error.c_str());
             renderer.setDrawSource(nullptr);
+            ecsSource.reset();
             ecsBuilder.reset();
             ecsBatches.reset();
             ecsAllocator.reset();
@@ -2034,8 +2197,6 @@ int main(int argc, char** argv) {
             return 1;
         }
 
-        ecsSource = std::make_unique<hbg::ecs_render::EcsBatchDrawSource>(
-            *ecsBatches, *ecsStore, renderWorld, bridge, scene, ecsBuilder.get(), &assets);
         const auto sourceBegin = std::chrono::steady_clock::now();
         ecsSource->rebuild();
         ecsSource->setCommandPathEnabled(commandPath);
@@ -3218,7 +3379,8 @@ int main(int argc, char** argv) {
             const float time = static_cast<float>(frame) / 60.0f;
             hbg::asset::Skin next = makeSkinBar(
                 0.55f + 0.22f * std::sin(time * 2.0f), skinSparse,
-                skinBoundsTest ? kSkinBoundsTestOffset : 0.0f, skinSparse12);
+                skinBoundsTest ? kSkinBoundsTestOffset : 0.0f, skinSparse12,
+                skinManyBones);
             next.previousMatrices = assets.skin(skinHandle).matrices;
             assets.skin(skinHandle) = std::move(next);
         }
@@ -3253,11 +3415,34 @@ int main(int argc, char** argv) {
                 } else {
                     ++punctualViews;
                 }
-                cullingViews.push_back(hbg::ecs_render::makeCullingViewFromPlanes(
-                    hbg::ecs_render::CullingViewType::Light,
-                    std::span<const hbg::Vec4>(request.frustumPlanes), request.lightPosition,
-                    request.type == hbg::render::ShadowRequestType::Directional, 0xffffffffu,
-                    static_cast<std::uint8_t>(1u << (index & 7u))));
+                hbg::ecs_render::CullingView shadowView =
+                    hbg::ecs_render::makeCullingViewFromPlanes(
+                        hbg::ecs_render::CullingViewType::Light,
+                        std::span<const hbg::Vec4>(request.frustumPlanes),
+                        request.lightPosition,
+                        request.type == hbg::render::ShadowRequestType::Directional,
+                        0xffffffffu, static_cast<std::uint8_t>(1u << (index & 7u)));
+                shadowView.lightRight =
+                    hbg::Vec3(request.view.values[0], request.view.values[4],
+                              request.view.values[8]);
+                shadowView.lightUp =
+                    hbg::Vec3(request.view.values[1], request.view.values[5],
+                              request.view.values[9]);
+                shadowView.lightForward = request.lightDirection;
+                if (!shadowView.splits.empty()) {
+                    hbg::ecs_render::CullingSplit& split = shadowView.splits.front();
+                    split.sphereCenter = request.cullingSphereCenter;
+                    split.sphereRadius = request.cullingSphereRadius;
+                    split.shadowCascadeBlendCullingFactor =
+                        request.cascadeBlendCullingFactor;
+                    split.receiverPlanes =
+                        hbg::ecs_render::filterBackfacingReceiverPlanes(
+                            request.frustumPlanes,
+                            request.type ==
+                                hbg::render::ShadowRequestType::Directional,
+                            request.lightDirection, request.lightPosition);
+                }
+                cullingViews.push_back(std::move(shadowView));
             }
 
             const hbg::Vec3 probePosition = probeSet.probes.empty()

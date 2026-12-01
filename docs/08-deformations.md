@@ -5,7 +5,7 @@
 第一年：
 
 - GPU 计算蒙皮：dense 1/2/4 bone；glTF 导入 `JOINTS_0..N`/`WEIGHTS_0..N`，超过 4 influence 走 variable sparse kernel（含 >8）；支持 glTF skin。
-- GPU 计算 BlendShape：每网格最多 8 个目标（超出报错/限制）。
+- GPU 计算 BlendShape：每网格最多 32 个目标（超出报错/限制）。
 - 变形后的网格用于 Forward/Deferred/Prepass/Shadow/MotionVectors。
 - 不要求：BakeMesh、Cloth；CPU skinning fallback 已作为强制调试路径接入。
 
@@ -19,7 +19,7 @@
 struct DeformedMeshIndex { uint32_t value; };      // 变形顶点缓冲中的起始索引
 struct SkinMatrixBufferIndex { uint32_t value; };  // 蒙皮矩阵缓冲起始
 struct BlendWeightBufferIndex { uint32_t value; }; // BlendShape 权重缓冲起始
-struct BlendShapeWeights { float values[8]; uint32_t count; }; // 每实体权重覆盖
+struct BlendShapeWeights { float values[32]; uint32_t count; }; // 每实体权重覆盖（D98）
 struct SharedMeshTracker { MeshHandle mesh; };     // 共享网格引用计数
 struct DeformedEntity { entt::entity source; };    // 可选：源实体
 ```
@@ -107,9 +107,9 @@ SkinningDeformationSystem   // compute skin
 
 > 2026-11-20：先接入 **vertex-shader dense 4-bone LBS**。glTF skin 权重和 bind-pose 矩阵已导入；ECS 通过 `SkinAssetHandle` 引用 `AssetRegistry::skin`，skinned entity 在 `EcsBatchDrawSource` 中展开为 per-instance draw，draw 前上传 `u_skinMatrices[64]`。非 instanced VS 读取 `a_texcoord2/a_texcoord3`，覆盖 forward/unlit、prepass、GBuffer/deferred、shadow 和 motion vectors；MotionVectors 使用 `Skin::previousMatrices` 计算上一帧顶点；未提供 previous palette 时回退当前 palette。由于使用 per-instance draw，当前未走 batch command path。
 >
-> EG 的 compute skinning + deformed mesh 双缓冲已接入可选路径：CPU 侧 `src/ecs_deform/buffers.*` 按 EG `MeshDeformationBatch` 预留 index 0，连续分配 deformed vertex 与 skin matrix，source 按 mesh 共享（同 mesh 实例只保留一份，`sourceOffsetFor`），提供双缓冲帧和 `DeformationFrame::push`；renderer 侧 `render/deformation/deformation_buffers.*` 使用 EG 同款 2048 chunk 滞回（不足或超过一个 chunk 时重分配为 `((required / 2048) + 1) * 2048`，否则复用），source/deformed 为 `StorageVertex`、skin matrix 为 `Storage`；只收缩当前 active 双缓冲，保留 previous position buffer 供 MotionVectors；`ecs_deform_skin.cs.sc` 按 `SKIN_INFLUENCES=1/2/4` 编译 Dense1/2/4 compute，并以 `SKIN_SPARSE=1` 编译 `EcsDeformSkinSparse`，按 `DrawItem.skinInfluenceCount` 选择 `EcsDeformSkin1`/`EcsDeformSkin2`/`EcsDeformSkin`/`EcsDeformSkinSparse` dispatch，之后 vertex shader 读取 deformed buffer 并保持 identity palette。`--skin-compute` 可选启用，默认仍走 vertex-shader LBS。compute pass 同时写 position-only 双缓冲；`MotionVectorsCompute` 从上一帧 position buffer 读取 previous object-space position，与 vertex LBS 的 `Skin::previousMatrices` 路径逐字节一致，不再回退。静态 bounds 限制与 EG 一致；骨骼矩阵上限先按 64（uniform array），超出时截断并告警。
+> EG 的 compute skinning + deformed mesh 双缓冲已接入可选路径：CPU 侧 `src/ecs_deform/buffers.*` 按 EG `MeshDeformationBatch` 预留 index 0，连续分配 deformed vertex 与 skin matrix，source 按 mesh 共享（同 mesh 实例只保留一份，`sourceOffsetFor`），提供双缓冲帧和 `DeformationFrame::push`；renderer 侧 `render/deformation/deformation_buffers.*` 使用 EG 同款 2048 chunk 滞回（不足或超过一个 chunk 时重分配为 `((required / 2048) + 1) * 2048`，否则复用），source/deformed 为 `StorageVertex`、skin matrix 为 `Storage`；只收缩当前 active 双缓冲，保留 previous position buffer 供 MotionVectors；`ecs_deform_skin.cs.sc` 按 `SKIN_INFLUENCES=1/2/4` 编译 Dense1/2/4 compute，并以 `SKIN_SPARSE=1` 编译 `EcsDeformSkinSparse`，按 `DrawItem.skinInfluenceCount` 选择 `EcsDeformSkin1`/`EcsDeformSkin2`/`EcsDeformSkin`/`EcsDeformSkinSparse` dispatch，之后 vertex shader 读取 deformed buffer 并保持 identity palette。`--skin-compute` 可选启用，默认仍走 vertex-shader LBS。compute pass 同时写 position-only 双缓冲；`MotionVectorsCompute` 从上一帧 position buffer 读取 previous object-space position，与 vertex LBS 的 `Skin::previousMatrices` 路径逐字节一致，不再回退。静态 bounds 限制与 EG 一致；vertex-shader 路径仍只上传 64 个骨骼矩阵（uniform array），但 D97 检测到 `Skin::boneCount > 64` 时自动改走 compute/CPU deformation（storage buffer 不受 64 限制），避免截断。
 >
-> M8 compute morph 已接入同一 compute：`asset::Mesh` 保存 glTF `targets`/`weights`，`BlendShapeWeights` 组件按实体覆盖默认权重；`buildMorphData` 按顶点压缩成稀疏 `(start,end)` range + 10-float delta（targetIndex、position、normal、tangent），同一 mesh 的 range/delta 只上传一次，每实例单独分配 8 个权重槽。`ecs_deform_skin.cs.sc` 在完成 LBS 后读取 range/delta/weights 并累积 position/normal/tangent，因而 morph-only 走 identity skin、skin+morph 走“先 skin 后 morph”；morph 的 position 同时写入 MotionVectors 用的 position-only 缓冲。`--skin-morph` 可选启用，`--morph-only` 覆盖无 skin 网格；目标数超过 8 时 glTF 导入告警并禁用 morph。
+> M8 compute morph 已接入同一 compute：`asset::Mesh` 保存 glTF `targets`/`weights`，`BlendShapeWeights` 组件按实体覆盖默认权重；`buildMorphData` 按顶点压缩成稀疏 `(start,end)` range + 10-float delta（targetIndex、position、normal、tangent），同一 mesh 的 range/delta 只上传一次，每实例单独分配 32 个权重槽。`ecs_deform_skin.cs.sc` 在完成 LBS 后读取 range/delta/weights 并累积 position/normal/tangent，因而 morph-only 走 identity skin、skin+morph 走“先 skin 后 morph”；morph 的 position 同时写入 MotionVectors 用的 position-only 缓冲。`--skin-morph` 可选启用，`--morph-only` 覆盖无 skin 网格；`--morph-targets=N` 生成 N 个程序化 target（1..32）；目标数超过 32 时 glTF 导入告警并禁用 morph。
 
 ## 6. Compute Shader
 
@@ -137,7 +137,7 @@ Kernel：`SkinningDense1/2/4` 与 `SkinningSparse`；本项目对 1–4 influenc
 
 当前实现用同一份 `ecs_deform_skin.cs.sc` 按 `SKIN_INFLUENCES=1/2/4` 编译三个 dense compute program，另以 `SKIN_SPARSE=1` 编译 `EcsDeformSkinSparse`；`u_deformParams` 传 vertex/bone/instance 与 deformed start index，`u_deformOffsets` 传 skin matrix/source vertex/sparse range 起点；CPU 把相邻同 mesh/顶点数/骨骼数/influence 且 deformed、matrix range 连续的 DrawItem 合并为一个 dispatch（对应 EG per-deformation-batch dispatch），64 threads/group；source 按 mesh 共享，1000 个同 mesh 实例只上传一份 mesh source 并只需 1 次 dispatch。Dense 按 `MeshVertex.skinWeights` 的最大非零影响数选择 Dense1/2/4；Dense1/2 把非零权重/关节压到前 N 槽，Dense4 保留原序。5+ influence 使用 `Mesh::skinInfluences/skinInfluenceRanges` 的完整可变集合构建 sparse range/influence 对，shader 按 range 遍历并按权重和归一化。输出同时写完整 `MeshVertex`（stage 1）和 position-only 缓冲（stage 3，3 floats/vertex）；后者用于下一帧 MotionVectors。
 
-**CPU fallback（T2-04 Phase 1/2/4）**：`EcsBatchDrawSource::setCpuSkinningEnabled(true)`（smoke `--skin-cpu`）时，`skinMeshCpu` 在 CPU 按 dense 1/2/4 或 variable sparse（含 >8）做与 `SkinningComputeShader.compute` 相同的加权、按权重和归一化，再按相同顺序应用 morph；输出完整 `MeshVertex` 与 position-only 缓冲。CPU 模式给 deformed/position buffer 使用 `BGFX_BUFFER_NONE` 以允许 `updateBuffer`，`ForwardRenderer` 跳过 compute dispatch 但仍绑定 deformed buffer 绘制。320×180 下 D3D11/Vulkan 的 skin、skin+morph 与 sparse skin 截图均与 GPU compute 路径逐字节一致；sparse 8 influence hash `628C0DBA5FE4CAA475AAD3FA4F53386F9074164848516DA01343DD6E48036FC2`，12 influence hash `681119D6EABBE277101FBB34E8EEFC2996B3D1A00EF2E23F0CA13652E80430FA`。默认 vertex-shader 路径仍只读 `MeshVertex` 的前 4 influence（导入时前 4 重新归一化），完整 5+ influence 需要 `--skin-compute` 或 CPU fallback；`--skin-sparse-12` 验证 12 influence。
+**CPU fallback（T2-04 Phase 1/2/4）**：`EcsBatchDrawSource::setCpuSkinningEnabled(true)`（smoke `--skin-cpu`）时，`skinMeshCpu` 在 CPU 按 dense 1/2/4 或 variable sparse（含 >8）做与 `SkinningComputeShader.compute` 相同的加权、按权重和归一化，再按相同顺序应用 morph；输出完整 `MeshVertex` 与 position-only 缓冲。CPU 模式给 deformed/position buffer 使用 `BGFX_BUFFER_NONE` 以允许 `updateBuffer`，`ForwardRenderer` 跳过 compute dispatch 但仍绑定 deformed buffer 绘制。320×180 下 D3D11/Vulkan 的 skin、skin+morph 与 sparse skin 截图均与 GPU compute 路径逐字节一致；sparse 8 influence hash `628C0DBA5FE4CAA475AAD3FA4F53386F9074164848516DA01343DD6E48036FC2`，12 influence hash `681119D6EABBE277101FBB34E8EEFC2996B3D1A00EF2E23F0CA13652E80430FA`。默认 vertex-shader 路径对 <=4 influence 仍只读 `MeshVertex` 前 4；`EcsBatchDrawSource::hasWideSkin()` 检测到 mesh 超过 4 influence 时，即使未显式 `--skin-compute` 也会自动进入 deformation compute/CPU fallback（D96），`--skin-vertex` + `--skin-sparse-12` 验证 12 influence 自动路径。
 
 ### 5.2 BlendShape
 
@@ -145,7 +145,7 @@ Kernel：`SkinningDense1/2/4` 与 `SkinningSparse`；本项目对 1–4 influenc
 
 - `s_morphRanges`（每 source vertex 的 absolute start/end float index）；
 - `s_morphDeltas`（每项 10 floats：targetIndex、position xyz、normal xyz、tangent xyz）；
-- `s_morphWeights`（每实例 8 floats）；
+- `s_morphWeights`（每实例 32 floats，`asset::kMaxMorphTargets`）；
 - 当前 deformed vertex（已在同一 kernel 完成 LBS，或 morph-only 的 identity skin 拷贝）。
 
 输出：
@@ -204,7 +204,7 @@ cs.dispatch(kernel, 1024, 1, 1);
 
 - 无 compute shader：禁用变形系统，实体渲染 bind pose + 警告。
 - BlendShape 目标数超过上限：报错/截断（显式开关）。
-- 骨骼数超过上限：报错；第一年 dense 4 bone。
+- vertex-shader 路径骨骼数 >64 会自动切换到 compute/CPU deformation（D97）；compute/storage 路径无 64 上限。第一年 dense 4 bone。
 - 变形缓冲分配失败：该 batch 回退 bind pose + 警告。
 
 ## 10. 验收

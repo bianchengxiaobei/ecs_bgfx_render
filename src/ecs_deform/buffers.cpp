@@ -337,9 +337,8 @@ bool DeformationLayout::allocateSparse(const std::uint64_t sourceKey,
 }
 
 std::uint32_t DeformationLayout::allocateMorphWeights() {
-    constexpr std::uint32_t kWeightsPerInstance = 8;
     const std::uint64_t end =
-        static_cast<std::uint64_t>(m_morphWeightCount) + kWeightsPerInstance;
+        static_cast<std::uint64_t>(m_morphWeightCount) + kMorphWeightsPerInstance;
     if (end > UINT32_MAX) {
         return kInvalidDeformIndex;
     }
@@ -588,17 +587,16 @@ bool DeformationBuffer::copySparse(const SparseSkinMeshData& sparse,
 
 bool DeformationBuffer::copyMorphWeights(const std::span<const float> weights,
                                          const DeformationAllocation& allocation) {
-    constexpr std::size_t kWeightsPerInstance = 8;
     if (!allocation.hasMorph() || allocation.morphWeightOffset == kInvalidDeformIndex) {
         return false;
     }
     const std::uint64_t end =
-        static_cast<std::uint64_t>(allocation.morphWeightOffset) + kWeightsPerInstance;
+        static_cast<std::uint64_t>(allocation.morphWeightOffset) + kMorphWeightsPerInstance;
     if (end > m_morphWeights.size()) {
         return false;
     }
     float* destination = m_morphWeights.data() + allocation.morphWeightOffset;
-    for (std::size_t index = 0; index < kWeightsPerInstance; ++index) {
+    for (std::size_t index = 0; index < kMorphWeightsPerInstance; ++index) {
         destination[index] = index < weights.size() ? weights[index] : 0.0f;
     }
     return true;

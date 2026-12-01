@@ -225,6 +225,7 @@ uint32_t addMaterial(Context& context, const cgltf_material* source) {
     material.occlusionStrength = source->occlusion_texture.scale;
     material.alphaCutoff = source->alpha_cutoff;
     material.doubleSided = source->double_sided != 0;
+    material.cullMode = material.doubleSided ? CullMode::Off : CullMode::Back;
 
     switch (source->alpha_mode) {
     case cgltf_alpha_mode_mask:

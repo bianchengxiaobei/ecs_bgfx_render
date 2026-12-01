@@ -2,7 +2,11 @@
 
 #include "mikktspace.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <initializer_list>
+#include <numeric>
 
 namespace hbg::asset {
 namespace {
@@ -134,6 +138,247 @@ void Mesh::generateTangents() {
     context.m_pUserData = &userData;
 
     hasTangents = genTangSpaceDefault(&context) != 0;
+}
+
+void Mesh::generateLightmapUVs() {
+    if (hasUv1 || vertices.empty()) {
+        return;
+    }
+
+    const auto component = [](const Vec3& value, const int axis) {
+        return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
+    };
+    const std::size_t oldVertexCount = vertices.size();
+    bool streamsCompatible =
+        (boneWeights.empty() || boneWeights.size() == oldVertexCount) &&
+        (skinInfluenceRanges.empty() || skinInfluenceRanges.size() == oldVertexCount);
+    for (const MorphTarget& target : morphTargets) {
+        streamsCompatible =
+            streamsCompatible &&
+            (target.positionDeltas.empty() ||
+             target.positionDeltas.size() == oldVertexCount) &&
+            (target.normalDeltas.empty() || target.normalDeltas.size() == oldVertexCount) &&
+            (target.tangentDeltas.empty() ||
+             target.tangentDeltas.size() == oldVertexCount);
+    }
+    const bool canUnwrap =
+        streamsCompatible && indices.size() >= 9 && indices.size() % 3 == 0;
+    if (canUnwrap) {
+        struct Face {
+            std::uint32_t indices[3];
+            int axisU;
+            int axisV;
+            float minU;
+            float maxU;
+            float minV;
+            float maxV;
+            float width;
+            float height;
+        };
+
+        const std::size_t faceCount = indices.size() / 3;
+        constexpr float padding = 0.01f;
+        std::vector<Face> faces;
+        faces.reserve(faceCount);
+        float maxFaceWidth = 0.0f;
+        float maxFaceHeight = 0.0f;
+        for (std::size_t face = 0; face < faceCount; ++face) {
+            Face projected{};
+            for (int index = 0; index < 3; ++index) {
+                projected.indices[index] = indices[face * 3 + static_cast<std::size_t>(index)];
+            }
+            const MeshVertex& a = vertices[projected.indices[0]];
+            const MeshVertex& b = vertices[projected.indices[1]];
+            const MeshVertex& c = vertices[projected.indices[2]];
+            const Vec3 normal = crossProduct(subtract(b.position, a.position),
+                                             subtract(c.position, a.position));
+            projected.axisU = 0;
+            projected.axisV = 1;
+            if (std::abs(normal.x) >= std::abs(normal.y) &&
+                std::abs(normal.x) >= std::abs(normal.z)) {
+                projected.axisU = 1;
+                projected.axisV = 2;
+            } else if (std::abs(normal.y) >= std::abs(normal.z)) {
+                projected.axisU = 0;
+                projected.axisV = 2;
+            }
+            projected.minU = std::min({component(a.position, projected.axisU),
+                                       component(b.position, projected.axisU),
+                                       component(c.position, projected.axisU)});
+            projected.maxU = std::max({component(a.position, projected.axisU),
+                                       component(b.position, projected.axisU),
+                                       component(c.position, projected.axisU)});
+            projected.minV = std::min({component(a.position, projected.axisV),
+                                       component(b.position, projected.axisV),
+                                       component(c.position, projected.axisV)});
+            projected.maxV = std::max({component(a.position, projected.axisV),
+                                       component(b.position, projected.axisV),
+                                       component(c.position, projected.axisV)});
+            projected.width = projected.maxU - projected.minU;
+            projected.height = projected.maxV - projected.minV;
+            maxFaceWidth = std::max(maxFaceWidth, projected.width);
+            maxFaceHeight = std::max(maxFaceHeight, projected.height);
+            faces.push_back(projected);
+        }
+
+        std::vector<std::size_t> packOrder(faces.size());
+        std::iota(packOrder.begin(), packOrder.end(), std::size_t{0});
+        std::sort(packOrder.begin(), packOrder.end(), [&](const std::size_t lhs,
+                                                          const std::size_t rhs) {
+            return faces[lhs].height > faces[rhs].height;
+        });
+        const auto tryPack = [&](const float scale, std::vector<Vec2>& origins) {
+            origins.assign(faces.size(), Vec2(padding, padding));
+            float cursorX = padding;
+            float cursorY = padding;
+            float rowHeight = 0.0f;
+            for (const std::size_t faceIndex : packOrder) {
+                const float width = faces[faceIndex].width * scale;
+                const float height = faces[faceIndex].height * scale;
+                if (width > 1.0f - padding * 2.0f || height > 1.0f - padding * 2.0f) {
+                    return false;
+                }
+                if (cursorX + width > 1.0f - padding && cursorX > padding) {
+                    cursorX = padding;
+                    cursorY += rowHeight + padding;
+                    rowHeight = 0.0f;
+                }
+                if (cursorY + height > 1.0f - padding) {
+                    return false;
+                }
+                origins[faceIndex] = Vec2(cursorX, cursorY);
+                cursorX += width + padding;
+                rowHeight = std::max(rowHeight, height);
+            }
+            return true;
+        };
+
+        float faceScale = 0.0f;
+        std::vector<Vec2> faceOrigins;
+        float high = 1.0f;
+        if (maxFaceWidth > 1.0e-8f) {
+            high = std::min(high, (1.0f - padding * 2.0f) / maxFaceWidth);
+        }
+        if (maxFaceHeight > 1.0e-8f) {
+            high = std::min(high, (1.0f - padding * 2.0f) / maxFaceHeight);
+        }
+        float low = 0.0f;
+        for (int iteration = 0; iteration < 24; ++iteration) {
+            const float mid = (low + high) * 0.5f;
+            std::vector<Vec2> candidate;
+            if (tryPack(mid, candidate)) {
+                low = mid;
+                faceOrigins = std::move(candidate);
+            } else {
+                high = mid;
+            }
+        }
+        faceScale = low;
+        if (faceOrigins.empty()) {
+            tryPack(faceScale, faceOrigins);
+        }
+        std::vector<std::uint32_t> sourceIndices;
+        std::vector<MeshVertex> unwrapped;
+        std::vector<std::uint32_t> unwrappedIndices;
+        sourceIndices.reserve(faceCount * 3);
+        unwrapped.reserve(faceCount * 3);
+        unwrappedIndices.reserve(indices.size());
+        for (std::size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+            const Face& face = faces[faceIndex];
+            const Vec2 origin = faceOrigins[faceIndex];
+            const auto mapUV = [&](const Vec3& position) {
+                return Vec2(origin.x + (component(position, face.axisU) - face.minU) * faceScale,
+                            origin.y + (component(position, face.axisV) - face.minV) * faceScale);
+            };
+
+            for (const std::uint32_t sourceIndex : face.indices) {
+                MeshVertex vertex = vertices[sourceIndex];
+                vertex.texcoord1 = mapUV(vertex.position);
+                unwrapped.push_back(vertex);
+                sourceIndices.push_back(sourceIndex);
+                unwrappedIndices.push_back(static_cast<std::uint32_t>(unwrapped.size() - 1));
+            }
+        }
+
+        if (!boneWeights.empty()) {
+            std::vector<BoneWeight> duplicated;
+            duplicated.reserve(unwrapped.size());
+            for (const std::uint32_t sourceIndex : sourceIndices) {
+                duplicated.push_back(boneWeights[sourceIndex]);
+            }
+            boneWeights = std::move(duplicated);
+        }
+        if (!skinInfluenceRanges.empty()) {
+            const std::vector<SkinInfluenceRange> sourceRanges = skinInfluenceRanges;
+            const std::vector<SkinInfluence> sourceInfluences = skinInfluences;
+            std::vector<SkinInfluenceRange> duplicatedRanges;
+            std::vector<SkinInfluence> duplicatedInfluences;
+            duplicatedRanges.reserve(unwrapped.size());
+            duplicatedInfluences.reserve(sourceInfluences.size());
+            for (const std::uint32_t sourceIndex : sourceIndices) {
+                const SkinInfluenceRange& range = sourceRanges[sourceIndex];
+                const std::uint32_t first =
+                    static_cast<std::uint32_t>(duplicatedInfluences.size());
+                const std::size_t begin =
+                    std::min<std::size_t>(range.first, sourceInfluences.size());
+                const std::size_t end =
+                    std::min<std::size_t>(begin + range.count, sourceInfluences.size());
+                duplicatedInfluences.insert(duplicatedInfluences.end(),
+                                            sourceInfluences.begin() +
+                                                static_cast<std::ptrdiff_t>(begin),
+                                            sourceInfluences.begin() +
+                                                static_cast<std::ptrdiff_t>(end));
+                duplicatedRanges.push_back(
+                    SkinInfluenceRange{first,
+                                       static_cast<std::uint32_t>(end - begin)});
+            }
+            skinInfluenceRanges = std::move(duplicatedRanges);
+            skinInfluences = std::move(duplicatedInfluences);
+        }
+        for (MorphTarget& target : morphTargets) {
+            const auto duplicate = [&](std::vector<Vec3>& values) {
+                if (values.empty()) {
+                    return;
+                }
+                std::vector<Vec3> duplicated;
+                duplicated.reserve(unwrapped.size());
+                for (const std::uint32_t sourceIndex : sourceIndices) {
+                    duplicated.push_back(values[sourceIndex]);
+                }
+                values = std::move(duplicated);
+            };
+            duplicate(target.positionDeltas);
+            duplicate(target.normalDeltas);
+            duplicate(target.tangentDeltas);
+        }
+
+        vertices = std::move(unwrapped);
+        indices = std::move(unwrappedIndices);
+        hasUv1 = true;
+        return;
+    }
+
+    const Vec3 extents(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y,
+                       bounds.max.z - bounds.min.z);
+    std::array<int, 3> axes{0, 1, 2};
+    std::sort(axes.begin(), axes.end(), [&](const int lhs, const int rhs) {
+        return component(extents, lhs) > component(extents, rhs);
+    });
+    const int axisU = axes[0];
+    const int axisV = axes[1];
+    const float minU = component(bounds.min, axisU);
+    const float minV = component(bounds.min, axisV);
+    const float rangeU = component(extents, axisU);
+    const float rangeV = component(extents, axisV);
+    const float scaleU = rangeU > 1.0e-8f ? 1.0f / rangeU : 0.0f;
+    const float scaleV = rangeV > 1.0e-8f ? 1.0f / rangeV : 0.0f;
+
+    for (MeshVertex& vertex : vertices) {
+        vertex.texcoord1 =
+            Vec2(rangeU > 1.0e-8f ? (component(vertex.position, axisU) - minU) * scaleU : 0.5f,
+                 rangeV > 1.0e-8f ? (component(vertex.position, axisV) - minV) * scaleV : 0.5f);
+    }
+    hasUv1 = true;
 }
 
 } // namespace hbg::asset

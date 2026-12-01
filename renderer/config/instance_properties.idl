@@ -10,3 +10,4 @@ texel _Smoothness = 4;
 texel unity_LightmapST = 5;
 texel unity_LightmapIndex = 6;
 texel unity_SHCoefficients = 7 count 8;
+texel unity_LODFade = 15;

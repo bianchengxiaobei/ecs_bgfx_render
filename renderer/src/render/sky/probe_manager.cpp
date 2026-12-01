@@ -75,9 +75,8 @@ void ProbeManager::setGpuAtlasEnabled(bool enabled) {
     }
     m_gpuAtlasEnabled = enabled;
     m_uploaded = {-1, -1, -1, -1};
-    m_atlasUploaded = {false, false, false, false};
-    m_atlasReady = {false, false, false, false};
-    m_atlasReadyProbe = {-1, -1, -1, -1};
+    m_atlasAllocator.clear();
+    m_atlasFrame = 0;
     for (GpuProbe& probe : m_probes) {
         if (!probe.gpuRealtime) {
             continue;
@@ -107,17 +106,23 @@ bool ProbeManager::uploadEmptyLayer(gfx::ResourceManager& resources, std::size_t
     return true;
 }
 
-bool ProbeManager::uploadEmptyAtlasRegion(gfx::ResourceManager& resources, std::size_t layer, std::size_t slot) {
+bool ProbeManager::uploadEmptyAtlasRegion(gfx::ResourceManager& resources, int atlasCell) {
+    if (atlasCell < 0 || static_cast<std::size_t>(atlasCell) >= kProbeAtlasCapacity) {
+        return false;
+    }
+    const std::size_t cell = static_cast<std::size_t>(atlasCell);
+    const std::uint16_t layer = static_cast<std::uint16_t>(probeAtlasLayerForCell(cell));
+    const std::uint32_t offsetIndex = static_cast<std::uint32_t>(cell % kProbeAtlasProbesPerLayer);
     for (uint32_t mip = 0; mip < m_arrayMipCount; ++mip) {
         const uint32_t regionSize = std::max(1u, static_cast<uint32_t>(m_arrayHeight) >> mip);
-        const uint32_t x = static_cast<uint32_t>(slot % kProbeAtlasProbesPerLayer) * regionSize;
+        const uint32_t x = offsetIndex * regionSize;
         const std::vector<float> zeros(static_cast<std::size_t>(regionSize) * regionSize * 4u, 0.0f);
         const uint32_t size = static_cast<uint32_t>(zeros.size() * sizeof(float));
         const uint16_t pitch = static_cast<uint16_t>(regionSize * sizeof(float) * 4u);
         if (!resources.updateTexture(m_textureArray, zeros.data(), size, static_cast<uint16_t>(regionSize),
-                                     static_cast<uint16_t>(regionSize), pitch, static_cast<uint16_t>(layer),
+                                     static_cast<uint16_t>(regionSize), pitch, layer,
                                      static_cast<uint8_t>(mip), static_cast<uint16_t>(x))) {
-            HBG_LOGW("probes: failed to clear atlas region {} in layer {} mip {}", slot, layer, mip);
+            HBG_LOGW("probes: failed to clear atlas cell {} in layer {} mip {}", atlasCell, layer, mip);
             return false;
         }
     }
@@ -185,8 +190,14 @@ bool ProbeManager::uploadProbeAtlasSlot(gfx::ResourceManager& resources, std::si
         return false;
     }
 
-    const std::size_t layer = probeAtlasLayer(slot);
-    if (!uploadEmptyAtlasRegion(resources, layer, slot)) {
+    const int atlasCell = m_atlasAllocator.findCell(probeIndex);
+    if (atlasCell < 0) {
+        HBG_LOGW("probes: '{}' has no atlas residency cell", probe.descriptor.name);
+        return false;
+    }
+    const std::size_t cell = static_cast<std::size_t>(atlasCell);
+    const std::size_t layer = probeAtlasLayerForCell(cell);
+    if (!uploadEmptyAtlasRegion(resources, atlasCell)) {
         return false;
     }
 
@@ -209,7 +220,8 @@ bool ProbeManager::uploadProbeAtlasSlot(gfx::ResourceManager& resources, std::si
         }
         const std::uint32_t size = static_cast<std::uint32_t>(pixels.size() * sizeof(float));
         const std::uint16_t pitch = static_cast<std::uint16_t>(slotSize * sizeof(float) * 4u);
-        const std::uint32_t x = static_cast<std::uint32_t>(slot % kProbeAtlasProbesPerLayer) * slotSize;
+        const std::uint32_t x =
+            static_cast<std::uint32_t>(cell % kProbeAtlasProbesPerLayer) * slotSize;
         if (!resources.updateTexture(m_textureArray, pixels.data(), size, static_cast<std::uint16_t>(slotSize),
                                      static_cast<std::uint16_t>(slotSize), pitch, static_cast<std::uint16_t>(layer),
                                      static_cast<std::uint8_t>(mip), static_cast<std::uint16_t>(x))) {
@@ -217,9 +229,7 @@ bool ProbeManager::uploadProbeAtlasSlot(gfx::ResourceManager& resources, std::si
             return false;
         }
     }
-    m_atlasReady[slot] = true;
-    m_atlasReadyProbe[slot] = probeIndex;
-    m_atlasUploaded[slot] = true;
+    m_atlasAllocator.setReady(probeIndex, true);
     return true;
 }
 
@@ -252,9 +262,8 @@ bool ProbeManager::rebuildTextureArray(gfx::ResourceManager& resources, std::str
     }
     m_selected = {-1, -1, -1, -1};
     m_uploaded = {-1, -1, -1, -1};
-    m_atlasUploaded = {false, false, false, false};
-    m_atlasReady = {false, false, false, false};
-    m_atlasReadyProbe = {-1, -1, -1, -1};
+    m_atlasAllocator.clear();
+    m_atlasFrame = 0;
     m_arrayWidth = 0;
     m_arrayHeight = 0;
     m_arrayMipCount = 0;
@@ -399,6 +408,7 @@ bool ProbeManager::updateRealtimeProbe(gfx::ResourceManager& resources, std::siz
     probe.gpuWidth = 0;
     probe.gpuHeight = 0;
     probe.gpuMipCount = 0;
+    m_atlasAllocator.invalidate(static_cast<int>(probeIndex));
 
     const uint32_t capturedResolution =
         faces[0].width != 0 ? faces[0].width : static_cast<uint32_t>(probe.descriptor.cubeResolution);
@@ -512,9 +522,8 @@ void ProbeManager::shutdown(gfx::ResourceManager& resources) {
     m_probes.clear();
     m_selected = {-1, -1, -1, -1};
     m_uploaded = {-1, -1, -1, -1};
-    m_atlasUploaded = {false, false, false, false};
-    m_atlasReady = {false, false, false, false};
-    m_atlasReadyProbe = {-1, -1, -1, -1};
+    m_atlasAllocator.clear();
+    m_atlasFrame = 0;
     m_arrayWidth = 0;
     m_arrayHeight = 0;
     m_arrayMipCount = 0;
@@ -540,41 +549,46 @@ void ProbeManager::select(gfx::ResourceManager& resources, const Vec3& cameraPos
         selected = selectReflectionProbes(descriptors, cameraPosition);
     }
 
+    ++m_atlasFrame;
     for (std::size_t slot = 0; slot < selected.size(); ++slot) {
         if (selected[slot] < 0) {
             m_uploaded[slot] = -1;
-            m_atlasUploaded[slot] = false;
-            m_atlasReady[slot] = false;
-            m_atlasReadyProbe[slot] = -1;
             continue;
         }
-        const bool realtime =
-            m_probes[static_cast<std::size_t>(selected[slot])].descriptor.mode == ReflectionProbeMode::Realtime;
+        const std::size_t probeIndex = static_cast<std::size_t>(selected[slot]);
+        const bool realtime = m_probes[probeIndex].descriptor.mode == ReflectionProbeMode::Realtime;
+        int atlasCell = -1;
+        if (realtime) {
+            atlasCell = m_atlasAllocator.ensure(selected[slot], m_atlasFrame, selected);
+            if (atlasCell < 0) {
+                HBG_LOGW("probes: atlas residency is full; '{}' falls back to equirect",
+                         m_probes[probeIndex].descriptor.name);
+            }
+        }
+
+        bool atlasReady = atlasCell >= 0 && m_atlasAllocator.find(selected[slot])->ready;
         if (selected[slot] == m_uploaded[slot]) {
-            if (m_gpuAtlasEnabled) {
-                m_atlasUploaded[slot] =
-                    realtime && m_atlasReady[slot] && m_atlasReadyProbe[slot] == selected[slot];
+            if (!m_gpuAtlasEnabled && realtime && atlasCell >= 0 && !atlasReady) {
+                atlasReady = uploadProbeAtlasSlot(resources, slot, selected[slot]);
+            }
+            if (atlasReady) {
+                HBG_LOGD("probes: slot {} uses octahedral atlas for '{}'", slot,
+                         m_probes[probeIndex].descriptor.name);
             }
             continue;
         }
         if (uploadProbeLayer(resources, slot, selected[slot])) {
             m_uploaded[slot] = selected[slot];
-            if (m_gpuAtlasEnabled) {
-                m_atlasUploaded[slot] =
-                    realtime && m_atlasReady[slot] && m_atlasReadyProbe[slot] == selected[slot];
-            } else {
-                m_atlasUploaded[slot] = realtime && uploadProbeAtlasSlot(resources, slot, selected[slot]);
+            if (!m_gpuAtlasEnabled && realtime && atlasCell >= 0 && !atlasReady) {
+                atlasReady = uploadProbeAtlasSlot(resources, slot, selected[slot]);
             }
-            if (m_atlasUploaded[slot]) {
+            if (atlasReady) {
                 HBG_LOGD("probes: slot {} uses octahedral atlas for '{}'", slot,
-                         m_probes[static_cast<std::size_t>(selected[slot])].descriptor.name);
+                         m_probes[probeIndex].descriptor.name);
             }
         } else {
             HBG_LOGW("probes: active probe upload failed for slot {}", slot);
             m_uploaded[slot] = -1;
-            m_atlasUploaded[slot] = false;
-            m_atlasReady[slot] = false;
-            m_atlasReadyProbe[slot] = -1;
             selected[slot] = -1;
         }
     }
@@ -586,8 +600,8 @@ void ProbeManager::select(gfx::ResourceManager& resources, const Vec3& cameraPos
     m_uniforms.worldToProbe2 = Mat4::identity();
     m_uniforms.worldToProbe3 = Mat4::identity();
 
-    const auto fillProbe = [this, &cameraPosition](int index, std::size_t slot, Mat4& worldToProbe, Vec4& extents,
-                                                   Vec4& params, Vec4& atlas) {
+    const auto fillProbe = [this, &cameraPosition](int index, Mat4& worldToProbe, Vec4& extents, Vec4& params,
+                                                   Vec4& atlas) {
         if (index < 0 || static_cast<std::size_t>(index) >= m_probes.size()) {
             return false;
         }
@@ -597,19 +611,26 @@ void ProbeManager::select(gfx::ResourceManager& resources, const Vec3& cameraPos
                        std::abs(probe.descriptor.boxExtents.z), std::max(probe.descriptor.blendDistance, 0.0f));
         const float intensity = probeEffectiveIntensity(probe.descriptor, cameraPosition);
         const float maxMip = probeMaxMip(probe.descriptor, probe.maxMip);
-        const bool useAtlas = m_atlasUploaded[slot] && probe.descriptor.mode == ReflectionProbeMode::Realtime;
+        const ProbeAtlasResidency* residency = m_atlasAllocator.find(index);
+        const int atlasCell = m_atlasAllocator.findCell(index);
+        const bool useAtlas = residency != nullptr && residency->ready && atlasCell >= 0 &&
+                              probe.descriptor.mode == ReflectionProbeMode::Realtime;
         params = Vec4(1.0f, intensity, maxMip, useAtlas ? -1.0f : 1.0f);
-        atlas = Vec4(probeAtlasOffsetX(slot), static_cast<float>(probeAtlasLayer(slot)), 0.0f, 0.0f);
+        if (useAtlas) {
+            const std::size_t cell = static_cast<std::size_t>(atlasCell);
+            atlas = Vec4(probeAtlasOffsetXForCell(cell), static_cast<float>(probeAtlasLayerForCell(cell)), 0.0f,
+                         0.0f);
+        }
         return true;
     };
 
-    fillProbe(m_selected[0], 0, m_uniforms.worldToProbe0, m_uniforms.extents0, m_uniforms.params0,
+    fillProbe(m_selected[0], m_uniforms.worldToProbe0, m_uniforms.extents0, m_uniforms.params0,
               m_uniforms.atlas0);
-    fillProbe(m_selected[1], 1, m_uniforms.worldToProbe1, m_uniforms.extents1, m_uniforms.params1,
+    fillProbe(m_selected[1], m_uniforms.worldToProbe1, m_uniforms.extents1, m_uniforms.params1,
               m_uniforms.atlas1);
-    fillProbe(m_selected[2], 2, m_uniforms.worldToProbe2, m_uniforms.extents2, m_uniforms.params2,
+    fillProbe(m_selected[2], m_uniforms.worldToProbe2, m_uniforms.extents2, m_uniforms.params2,
               m_uniforms.atlas2);
-    fillProbe(m_selected[3], 3, m_uniforms.worldToProbe3, m_uniforms.extents3, m_uniforms.params3,
+    fillProbe(m_selected[3], m_uniforms.worldToProbe3, m_uniforms.extents3, m_uniforms.params3,
               m_uniforms.atlas3);
     const float atlasContentWidth =
         m_arrayHeight > 1
@@ -657,14 +678,23 @@ std::uint32_t ProbeManager::atlasPaddingForMip(std::uint32_t mip) const {
                                                         kProbeAtlasMipPadding);
 }
 
+bool ProbeManager::atlasRegionForProbe(std::size_t probeIndex, std::uint8_t* layer,
+                                       std::uint32_t* offsetIndex) const {
+    const int atlasCell = m_atlasAllocator.findCell(static_cast<int>(probeIndex));
+    if (atlasCell < 0 || layer == nullptr || offsetIndex == nullptr) {
+        return false;
+    }
+    const std::size_t cell = static_cast<std::size_t>(atlasCell);
+    *layer = static_cast<std::uint8_t>(probeAtlasLayerForCell(cell));
+    *offsetIndex = static_cast<std::uint32_t>(cell % kProbeAtlasProbesPerLayer);
+    return true;
+}
+
 bool ProbeManager::markGpuAtlasReady(std::size_t slot, std::size_t probeIndex) {
     if (slot >= m_selected.size() || m_selected[slot] != static_cast<int>(probeIndex)) {
         return false;
     }
-    m_atlasReady[slot] = true;
-    m_atlasReadyProbe[slot] = static_cast<int>(probeIndex);
-    m_atlasUploaded[slot] = true;
-    return true;
+    return m_atlasAllocator.setReady(static_cast<int>(probeIndex), true);
 }
 
 bool ProbeManager::fallbackProbeAtlasSlot(gfx::ResourceManager& resources, std::size_t slot) {
@@ -684,8 +714,9 @@ ProbeDebugInfo ProbeManager::debugInfo() const {
     info.arrayHeight = m_arrayHeight;
     info.arrayMipCount = m_arrayMipCount;
     info.arrayLayers = static_cast<std::uint8_t>(kProbeArrayLayerCount);
-    info.realtimeAtlasSlots =
-        static_cast<std::uint32_t>(std::count(m_atlasUploaded.begin(), m_atlasUploaded.end(), true));
+    info.realtimeAtlasSlots = static_cast<std::uint32_t>(m_atlasAllocator.readyCount());
+    info.atlasResidentCount = static_cast<std::uint32_t>(m_atlasAllocator.residentCount());
+    info.atlasReadyCount = static_cast<std::uint32_t>(m_atlasAllocator.readyCount());
     info.gpuAtlasEnabled = m_gpuAtlasEnabled;
     info.atlasPadding = static_cast<std::uint16_t>(probeAtlasPadding(m_arrayHeight));
     info.atlasMipPadding = static_cast<std::uint8_t>(kProbeAtlasMipPadding);

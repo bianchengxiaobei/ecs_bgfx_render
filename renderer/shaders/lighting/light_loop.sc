@@ -11,11 +11,18 @@
 // HDRP stores one baked occlusion channel per mixed light
 // (HDGpuLightsBuilder.Jobs.cs: lightData.shadowMaskSelector[channel] = 1).
 // We upload that channel as channel + 1 so zero-initialized texels mean "no mask".
+// Negative encoded values select Distance ShadowMask for that light.
+bool hbgLightUsesShadowMask(HbgLightData light)
+{
+    return light.layerCategoryFlags.w >= 0.0;
+}
+
 float hbgSampleStaticShadowMask(HbgLightData light, SurfaceData surfaceData, vec3 lightDirectionWS,
                                 bool useNdotL)
 {
-    const int encodedChannel = int(light.layerCategoryFlags.w + 0.5);
-    const int channel = encodedChannel - 1;
+    const float encoded = light.layerCategoryFlags.w;
+    const int encodedChannel = int(encoded + (encoded < 0.0 ? -0.5 : 0.5));
+    const int channel = abs(encodedChannel) - 1;
     if (channel < 0 || channel > 3)
     {
         return 1.0;
@@ -34,16 +41,19 @@ float hbgSampleStaticShadowMask(HbgLightData light, SurfaceData surfaceData, vec
     return dot(surfaceData.shadowMask, selector);
 }
 
-// HDRP ShadowMask mode: dynamic shadow is min(staticMask, dynamicShadow), then
-// blended by shadowDimmer. Distance ShadowMask mode is not implemented yet.
+// ShadowMask: min(staticMask, dynamicShadow), then blend by shadowDimmer.
+// Distance ShadowMask: use dynamic shadow alone, then blend against staticMask.
 float hbgCombineDynamicShadowMask(float staticVisibility, float dynamicVisibility,
-                                  float shadowDimmer, bool hasDynamicShadow)
+                                  float shadowDimmer, bool hasDynamicShadow,
+                                  bool useShadowMask)
 {
     if (!hasDynamicShadow || shadowDimmer <= 0.0)
     {
         return staticVisibility;
     }
-    return mix(staticVisibility, min(staticVisibility, dynamicVisibility), shadowDimmer);
+    const float mixed = useShadowMask ? min(staticVisibility, dynamicVisibility)
+                                      : dynamicVisibility;
+    return mix(staticVisibility, mixed, shadowDimmer);
 }
 
 vec3 hbgApplyAreaShadow(HbgLightData light, vec3 diffuse, vec3 specular, vec3 worldPosition,
@@ -59,7 +69,7 @@ vec3 hbgApplyAreaShadow(HbgLightData light, vec3 diffuse, vec3 specular, vec3 wo
         const float dynamicVisibility =
             hbgSampleAreaShadow(int(light.shadowFlags.x + 0.5), worldPosition, normalWS);
         visibility = hbgCombineDynamicShadowMask(staticVisibility, dynamicVisibility, shadowDimmer,
-                                                 true);
+                                                 true, hbgLightUsesShadowMask(light));
     }
     const vec3 shadowColor = hbgComputeShadowColor(visibility, light.shadowTintDimmer.rgb,
                                                    light.shadowFadeFlags.y);
@@ -210,7 +220,7 @@ vec3 hbgEvaluateLightData(int index, SurfaceData surfaceData, vec3 viewWS, vec3 
         if (light.shadowFlags.x >= 0.0 && shadowDimmer > 0.0)
         {
             dynamicVisibility = directionalShadowVisibility;
-            hasDynamicShadow = true;
+            hasDynamicShadow = hbgDirectionalShadowAvailable(worldPosition);
         }
     }
     else
@@ -272,7 +282,8 @@ vec3 hbgEvaluateLightData(int index, SurfaceData surfaceData, vec3 viewWS, vec3 
     const float staticVisibility =
         hbgSampleStaticShadowMask(light, surfaceData, lightDirection, true);
     float visibility = hbgCombineDynamicShadowMask(staticVisibility, dynamicVisibility,
-                                                   shadowDimmer, hasDynamicShadow);
+                                                   shadowDimmer, hasDynamicShadow,
+                                                   hbgLightUsesShadowMask(light));
     if (lightType == 0 && u_pass_shadowParams.y > 0.0)
     {
         const float NdotL = dot(normalize(surfaceData.normalWS), lightDirection);

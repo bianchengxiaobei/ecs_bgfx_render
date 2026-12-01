@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('Debug', 'RelWithDebInfo')]
     [string]$Configuration = 'RelWithDebInfo',
@@ -167,10 +167,43 @@ try {
     Invoke-Smoke 'lit-transparent-d3d11' 'd3d11' @('--frames=5', '--transparent') @('ecs_transparent=3') '677667A7F8DC90F369E63AE50DEB06A4FBB38C771F30F3BE275D1AC801733B71' | Out-Null
     Invoke-Smoke 'lit-normal-mask-alpha-d3d11' 'd3d11' @('--frames=5', '--normal-map', '--mask-map', '--alpha-clip') @() 'EB1646D3CC7EB5EA7F2D1B00D873D60C0F1DD0853660EE62F7BECDC1AC39C575' | Out-Null
     Invoke-Smoke 'lit-double-sided-d3d11' 'd3d11' @('--frames=5', '--double-sided') @() '5B8474E5C122DD2F2641AE893FFF47A98D3B0E09564EA1A037D5C46EE6E1FEB5' | Out-Null
+    Invoke-Smoke 'lightmap-alpha-clip-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=5', '--lightmap', '--alpha-clip', '--alpha-clip-alpha=0.25') @() '6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93' | Out-Null
+    Invoke-Smoke 'lightmap-alpha-clip-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=5', '--lightmap', '--alpha-clip', '--alpha-clip-alpha=0.25') @() '6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93' | Out-Null
+    Invoke-Smoke 'lightmap-double-sided-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=5', '--lightmap', '--double-sided') @() 'D7F22C5FC9E1DAF9F9F17DF680BC20890383910379DD980BCD831E3E1E6BEF8B' | Out-Null
+    Invoke-Smoke 'lightmap-double-sided-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=5', '--lightmap', '--double-sided') @() 'D7F22C5FC9E1DAF9F9F17DF680BC20890383910379DD980BCD831E3E1E6BEF8B' | Out-Null
+    Invoke-Smoke 'lightmap-plane-generated-uv1-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--plane', '--lightmap') @() '0C4AEAB76BB7FCC9368C508647794E4C3D34E9851DB7D57D77E6358D24468B41' | Out-Null
+    Invoke-Smoke 'lightmap-plane-generated-uv1-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--plane', '--lightmap') @() '0C4AEAB76BB7FCC9368C508647794E4C3D34E9851DB7D57D77E6358D24468B41' | Out-Null
+    Invoke-Smoke 'lightmap-multiface-generated-uv1-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--lightmap', '--lightmap-no-uv1') @() 'EF8CD0429A379EBC206E2DA62F0AE827B37D458EC8F69ACA1BA2707494316F5B' | Out-Null
+    Invoke-Smoke 'lightmap-multiface-generated-uv1-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--lightmap', '--lightmap-no-uv1') @() 'EF8CD0429A379EBC206E2DA62F0AE827B37D458EC8F69ACA1BA2707494316F5B' | Out-Null
+    Invoke-Smoke 'lightmap-shadow-mask-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--shadows', '--lightmap-shadow-mask') @() '82A3DD0E49118414CD53D098475BA14357F45D18182772C85D8ACF310E95C24A' | Out-Null
+    Invoke-Smoke 'lightmap-shadow-mask-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--shadows', '--lightmap-shadow-mask') @() '6A22EC67B1FED2C782BB87B1F9F6A7806E2A40D949C31B62554404A253F3FEA8' | Out-Null
+    Invoke-Smoke 'lightmap-distance-shadow-mask-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--shadows', '--distance-shadow-mask') @() '6D98B4D9F46EEF50AA8B256E06E2C7814C8F3A2B397B8A7B572EB3B9FE39F3BC' | Out-Null
+    Invoke-Smoke 'lightmap-distance-shadow-mask-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--shadows', '--distance-shadow-mask') @() 'D37C4C0C04B9497E95A51F0308E5BA8691896F1555CF64CC68FE0D968818A9C1' | Out-Null
+    Invoke-Smoke 'lightmap-normal-map-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--lightmap', '--normal-map') @() '97B5B2233B2E3A8F6D623E3CB259C2160E31C22D375357A6DAE87D518D3155A5' | Out-Null
+    Invoke-Smoke 'lightmap-normal-map-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--lightmap', '--normal-map') @() '97B5B2233B2E3A8F6D623E3CB259C2160E31C22D375357A6DAE87D518D3155A5' | Out-Null
+    Invoke-Smoke 'lightmap-mask-map-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--lightmap', '--mask-map') @() '7EF542C024D2F905BD5B89623E189AB329B015C00F4846557B41B2DFDDA51702' | Out-Null
+    Invoke-Smoke 'lightmap-mask-map-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--lightmap', '--mask-map') @() '24D4C2D0B4A19A1B9DAA8C56140B35D1A9B552F2C97624031342B1815FEE18B9' | Out-Null
+    Invoke-Smoke 'lightmap-normal-mask-map-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--lightmap', '--normal-map', '--mask-map') @() 'BD1977D231B3009AC79F1557EDD65AD8DAA3D4D74D636F10CF343DC0A9161BEE' | Out-Null
+    Invoke-Smoke 'lightmap-normal-mask-map-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--lightmap', '--normal-map', '--mask-map') @() 'BD1977D231B3009AC79F1557EDD65AD8DAA3D4D74D636F10CF343DC0A9161BEE' | Out-Null
+    Invoke-Smoke 'lightmap-lod-fade-half-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--lightmap', '--lod-fade=0.5') @() '085C787E0D881352AB76110927F09C9A0A6BD64F8274103D2EE3ADC78E65D787' | Out-Null
+    Invoke-Smoke 'lightmap-lod-fade-half-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--lightmap', '--lod-fade=0.5') @() '085C787E0D881352AB76110927F09C9A0A6BD64F8274103D2EE3ADC78E65D787' | Out-Null
+    Invoke-Smoke 'basecolor-lod-fade-half-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--lod-fade-basecolor=0.5') @() '997310050AB5ED510BA101CAE18154B4DF4CB13715751E591D37399BDC9F6F59' | Out-Null
+    Invoke-Smoke 'basecolor-lod-fade-half-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--lod-fade-basecolor=0.5') @() '997310050AB5ED510BA101CAE18154B4DF4CB13715751E591D37399BDC9F6F59' | Out-Null
+    Invoke-Smoke 'deferred-lightmap-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap') @() '12B172F2B67DA3A98B2F1EE497E3D4CBBEECD6F0672696A905348658525BED71' | Out-Null
+    Invoke-Smoke 'deferred-lightmap-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap') @() '12B172F2B67DA3A98B2F1EE497E3D4CBBEECD6F0672696A905348658525BED71' | Out-Null
+    Invoke-Smoke 'deferred-lightmap-direction-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-direction') @() '3FE35276101ACACDC837E727CC997691B9B195DB09D66F28227C05E6A75954D6' | Out-Null
+    Invoke-Smoke 'deferred-lightmap-direction-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-direction') @() '3FE35276101ACACDC837E727CC997691B9B195DB09D66F28227C05E6A75954D6' | Out-Null
+    Invoke-Smoke 'deferred-lightmap-shadow-mask-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-shadow-mask') @('GBuffer Shadow Mask') '1DF40A44559AAAC550D33CF8AD68895B9034454DA3CA611BA6985A3A54365002' | Out-Null
+    Invoke-Smoke 'deferred-lightmap-shadow-mask-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-shadow-mask') @('GBuffer Shadow Mask') '8141CA94634912C4B457CE0EAFC3C3F6AEEDBE3116F1E722D11A4F07E3C6A44E' | Out-Null
+    Invoke-Smoke 'deferred-lightmap-shadow-mask-shadows-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-shadow-mask', '--shadows') @('GBuffer Shadow Mask') '6CFD7D832D5B61A549553F38E735C148C408CD5E1774AF1AB7A3B7CBEE88F448' | Out-Null
+    Invoke-Smoke 'deferred-lightmap-shadow-mask-shadows-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-shadow-mask', '--shadows') @('GBuffer Shadow Mask') '32BAE1D623B3E229B77E91CDBD831C867D6C532DA85BC40ACEBCF8739AAFD867' | Out-Null
     Invoke-Smoke 'skin-cpu-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin', '--skin-cpu') @('skin_compute=1', 'skin_dispatches=0') '8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6' | Out-Null
     Invoke-Smoke 'skin-morph-cpu-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-morph', '--skin-cpu') @('skin_compute=1', 'skin_dispatches=0') '8BF8F9F76E4DEFD8223FA28EE6C0C67D831107ADD6174243B831F45E005E23C3' | Out-Null
     Invoke-Smoke 'skin-cpu-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--skin', '--skin-cpu') @('skin_compute=1', 'skin_dispatches=0') '8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6' | Out-Null
     Invoke-Smoke 'skin-morph-cpu-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--skin-morph', '--skin-cpu') @('skin_compute=1', 'skin_dispatches=0') '8BF8F9F76E4DEFD8223FA28EE6C0C67D831107ADD6174243B831F45E005E23C3' | Out-Null
+    Invoke-Smoke 'morph-targets-9-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-morph', '--morph-targets=9') @('skin_compute=1', 'skin_dispatches=3') 'E7A0D97D22C5FF8248026D4DE3B509486F2B28BF93B955B0E21024C7A5A2C024' | Out-Null
+    Invoke-Smoke 'morph-targets-9-cpu-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-morph', '--morph-targets=9', '--skin-cpu') @('skin_compute=1', 'skin_dispatches=0') 'E7A0D97D22C5FF8248026D4DE3B509486F2B28BF93B955B0E21024C7A5A2C024' | Out-Null
+    Invoke-Smoke 'morph-targets-9-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--skin-morph', '--morph-targets=9') @('skin_compute=1', 'skin_dispatches=3') 'E7A0D97D22C5FF8248026D4DE3B509486F2B28BF93B955B0E21024C7A5A2C024' | Out-Null
     Invoke-Smoke 'skin-sparse-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-sparse') @('skin_compute=1', 'skin_dispatches=1') '628C0DBA5FE4CAA475AAD3FA4F53386F9074164848516DA01343DD6E48036FC2' | Out-Null
     Invoke-Smoke 'skin-sparse-cpu-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-sparse', '--skin-cpu') @('skin_compute=1', 'skin_dispatches=0') '628C0DBA5FE4CAA475AAD3FA4F53386F9074164848516DA01343DD6E48036FC2' | Out-Null
     Invoke-Smoke 'skin-sparse-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--skin-sparse') @('skin_compute=1', 'skin_dispatches=1') '628C0DBA5FE4CAA475AAD3FA4F53386F9074164848516DA01343DD6E48036FC2' | Out-Null
@@ -181,6 +214,11 @@ try {
     Invoke-Smoke 'skin-sparse-12-cpu-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-sparse-12', '--skin-cpu') @('skin_compute=1', 'skin_dispatches=0') '681119D6EABBE277101FBB34E8EEFC2996B3D1A00EF2E23F0CA13652E80430FA' | Out-Null
     Invoke-Smoke 'skin-sparse-12-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--skin-sparse-12') @('skin_compute=1', 'skin_dispatches=1') '681119D6EABBE277101FBB34E8EEFC2996B3D1A00EF2E23F0CA13652E80430FA' | Out-Null
     Invoke-SmokeText 'skin-sparse-1000' 'd3d11' @('--skin-sparse', '--skin-instances=1000') @('instances=1000', 'skin_dispatches=1') | Out-Null
+    Invoke-Smoke 'skin-sparse-auto-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-sparse', '--skin-vertex') @('skin_compute=1', 'skin_dispatches=1') '628C0DBA5FE4CAA475AAD3FA4F53386F9074164848516DA01343DD6E48036FC2' | Out-Null
+    Invoke-Smoke 'skin-sparse-12-auto-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-sparse-12', '--skin-vertex') @('skin_compute=1', 'skin_dispatches=1') '681119D6EABBE277101FBB34E8EEFC2996B3D1A00EF2E23F0CA13652E80430FA' | Out-Null
+    Invoke-Smoke 'skin-sparse-12-auto-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--skin-sparse-12', '--skin-vertex') @('skin_compute=1', 'skin_dispatches=1') '681119D6EABBE277101FBB34E8EEFC2996B3D1A00EF2E23F0CA13652E80430FA' | Out-Null
+    Invoke-Smoke 'skin-many-bones-auto-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-many-bones') @('skin_compute=1', 'skin_dispatches=1') '8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6' | Out-Null
+    Invoke-Smoke 'skin-many-bones-auto-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--skin-many-bones') @('skin_compute=1', 'skin_dispatches=1') '8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6' | Out-Null
     Invoke-SmokeText 'skin-bounds-static-cull' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-bounds-test') @('visible_instances=0', 'skin_bounds=0') | Out-Null
     Invoke-Smoke 'skin-bounds-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-bounds-test', '--skin-bounds') @('visible_instances=3', 'skin_dispatches=1', 'skin_bounds=3') '9B69A19D8E8E7913C7117C5CADF5970F6EC1948A07815EFF0877B1AE5F01783D' | Out-Null
     Invoke-Smoke 'skin-bounds-cpu-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-bounds-test', '--skin-bounds', '--skin-cpu') @('visible_instances=3', 'skin_dispatches=0', 'skin_bounds=3') '9B69A19D8E8E7913C7117C5CADF5970F6EC1948A07815EFF0877B1AE5F01783D' | Out-Null
@@ -199,11 +237,34 @@ try {
     Invoke-SmokeText 'box-pick-empty-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--pick-box=0,0,0.01,0.01') @('box_selection: count=0 slots=', 'selection: none') | Out-Null
     Invoke-SmokeText 'picking-empty-include-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--pick=0.5,0.5', '--pick-include-entity=empty') @('selection: slot=1') | Out-Null
     Invoke-Smoke 'outline-empty-include-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--select=1', '--pick-include-entity=empty') @('selection: slot=1') '41CB8C00C5355FD057727645101FD9B05BB8847CB802D3EF5F7671771BBAA215' | Out-Null
+    Invoke-Smoke 'alpha-outline-selected-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--select=1') @('selection: slot=1') '4034AF747EAB8A8FB4061C0B90D24AE629682ED31AAB94B5120422BE44CD9B4E' | Out-Null
+    Invoke-Smoke 'alpha-outline-transparent-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-clip-transparent-texture', '--select=1') @('selection: slot=1') '6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93' | Out-Null
+    Invoke-Smoke 'alpha-outline-transparent-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-clip-transparent-texture', '--select=1') @('selection: slot=1') '6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93' | Out-Null
     Invoke-SmokeText 'alpha-clip-pick-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--pick=0.5,0.5') @('selection: slot=1') | Out-Null
     Invoke-SmokeText 'alpha-clip-pick-cutout-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-clip-alpha=0.25', '--pick=0.5,0.5') @('selection: none') | Out-Null
     Invoke-SmokeText 'alpha-clip-texture-pick-cutout-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-clip-transparent-texture', '--pick=0.5,0.5') @('selection: none') | Out-Null
     Invoke-SmokeText 'alpha-clip-pick-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--pick=0.5,0.5') @('selection: slot=1') | Out-Null
     Invoke-SmokeText 'alpha-clip-pick-cutout-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-clip-alpha=0.25', '--pick=0.5,0.5') @('selection: none') | Out-Null
+    Invoke-SmokeText 'alpha-remap-pick-cutout-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-remap-max=0.25', '--pick=0.5,0.5') @('selection: none') | Out-Null
+    Invoke-SmokeText 'alpha-remap-pick-visible-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-remap-min=0.75', '--pick=0.5,0.5') @('selection: slot=1') | Out-Null
+    Invoke-SmokeText 'alpha-remap-texture-visible-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-min=0.75', '--pick=0.5,0.5') @('selection: slot=1') | Out-Null
+    Invoke-SmokeText 'alpha-remap-instanced-cutout-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-remap-max=0.25', '--pick=0.5,0.5', '--pick-instancing') @('pick_draws: instanced=1 instances=3 fallback=0', 'selection: none') | Out-Null
+    Invoke-Smoke 'alpha-remap-forward-visible-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-min=0.75') @() '41CB8C00C5355FD057727645101FD9B05BB8847CB802D3EF5F7671771BBAA215' | Out-Null
+    Invoke-Smoke 'alpha-remap-forward-visible-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-min=0.75') @() '41CB8C00C5355FD057727645101FD9B05BB8847CB802D3EF5F7671771BBAA215' | Out-Null
+    Invoke-Smoke 'alpha-remap-forward-cutout-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-max=0.25') @() '6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93' | Out-Null
+    Invoke-Smoke 'alpha-remap-lightmap-visible-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--lightmap', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-min=0.75') @() '83B2DA76954557B70642E52407457D5D5875798F21B784BB43406125F2E25573' | Out-Null
+    Invoke-Smoke 'alpha-remap-deferred-visible-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--deferred', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-min=0.75') @() 'ADDDCAC033497FD74D3BE9F1C791C21A063F55A4F1717823B145BBC840FF7088' | Out-Null
+    Invoke-Smoke 'alpha-remap-shadows-visible-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--shadows', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-min=0.75') @() 'E060F7601E4D2EA8CF2F60D47404216291554E78327A5F88E8F12C6B8E4F5ADA' | Out-Null
+    Invoke-Smoke 'alpha-remap-property-cutout-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--material-properties', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-max=0.25') @() '6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93' | Out-Null
+    Invoke-Smoke 'alpha-remap-property-cutout-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--material-properties', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-max=0.25') @() '6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93' | Out-Null
+    Invoke-Smoke 'alpha-remap-property-visible-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--material-properties', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-min=0.75') @() '604BC8C387F3C9601E9A1ED512636188FC90EDB301B4B5003B2F6A852D961B1D' | Out-Null
+    Invoke-Smoke 'alpha-remap-texture-property-cutout-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--texture-properties', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-max=0.25') @() '6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93' | Out-Null
+    Invoke-Smoke 'alpha-remap-property-shadow-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--shadows', '--material-properties', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-max=0.25') @() '6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93' | Out-Null
+    Invoke-Smoke 'alpha-remap-property-deferred-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--deferred', '--material-properties', '--alpha-clip', '--alpha-clip-transparent-texture', '--alpha-remap-max=0.25') @() '6F69283EED6408239CC3B0388386E93AB2E14694DDC574711BFFCEE6AED12F93' | Out-Null
+    Invoke-SmokeText 'cull-front-plane-pick-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--plane', '--cull-mode=front', '--pick=0.5,0.5') @('selection: none') | Out-Null
+    Invoke-SmokeText 'cull-off-plane-pick-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--plane', '--cull-mode=off', '--pick=0.5,0.5') @('selection: slot=1') | Out-Null
+    Invoke-SmokeText 'cull-negative-scale-winding-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--plane', '--negative-scale', '--pick=0.5,0.5') @('selection: slot=1') | Out-Null
+    Invoke-SmokeText 'cull-negative-scale-instanced-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--plane', '--negative-scale', '--pick=0.5,0.5', '--pick-instancing') @('pick_draws: instanced=1 instances=3 fallback=0', 'selection: slot=1') | Out-Null
     Invoke-SmokeText 'alpha-clip-properties-box-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--material-properties', '--pick-box=0,0,1,1') @('box_selection: count=1 slots=1', 'selection: slot=1') | Out-Null
     Invoke-SmokeText 'alpha-clip-properties-box-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--alpha-clip', '--material-properties', '--pick-box=0,0,1,1') @('box_selection: count=1 slots=1', 'selection: slot=1') | Out-Null
     Invoke-SmokeText 'pick-instanced-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--pick=0.5,0.5', '--pick-instancing') @('pick_draws: instanced=1 instances=3 fallback=0', 'selection: slot=1') | Out-Null
@@ -247,29 +308,4 @@ try {
 
     $commandArgs = @('--width=320', '--height=180', '--frames=3', '--static=1000', '--shadows')
     Invoke-Smoke 'command-path-d3d11' 'd3d11' $commandArgs @('command_path=1', 'ecs_gpu_compaction=1', 'ecs_indirect=1') 'E060F7601E4D2EA8CF2F60D47404216291554E78327A5F88E8F12C6B8E4F5ADA' | Out-Null
-    Invoke-Smoke 'fallback-path-d3d11' 'd3d11' ($commandArgs + '--no-command-path') @('command_path=0') 'E060F7601E4D2EA8CF2F60D47404216291554E78327A5F88E8F12C6B8E4F5ADA' | Out-Null
-
-    if (-not $SkipBench) {
-        $benchText = Invoke-SmokeText 'bench-multi-view-1m' 'd3d11' @('--width=320', '--height=180', '--frames=1', '--ecs-bench', '--punctual-shadow', '--probe=blend', '--multi-view-bench') @('multi-view views=17', 'uniform_split_views=17', 'visible_commands=570326', 'draw_commands=962', 'ranges=20', 'ecs_gpu_compaction=1', 'ecs_indirect=1')
-        Assert-Metric $benchText 'store_physical' 1 805306368 'bench-multi-view-1m'
-        Assert-Metric $benchText 'batch_gpu_bytes' 1 402653184 'bench-multi-view-1m'
-        Assert-Metric $benchText 'gpu_memory' 1 2147483648 'bench-multi-view-1m'
-        Assert-Metric $benchText 'rt_memory' 0 536870912 'bench-multi-view-1m'
-        Invoke-SmokeText 'bench-cull-1m' 'd3d11' @('--width=320', '--height=180', '--frames=1', '--ecs-bench', '--cull-bench') @('cull-bench instances=1000000 splits=4', 'visible=99200', 'draw_commands=100', 'ecs_gpu_compaction=1', 'ecs_indirect=1') | Out-Null
-    } else {
-        Write-Log 'SKIP 1M benchmarks'
-    }
-
-    Write-Log 'ECS graphics regression PASSED'
-    [IO.File]::WriteAllLines((Join-Path $root $ReportPath), $script:logLines)
-    exit 0
-}
-catch {
-    Write-Log "ECS graphics regression FAILED: $($_.Exception.Message)"
-    [IO.File]::WriteAllLines((Join-Path $root $ReportPath), $script:logLines)
-    exit 1
-}
-finally {
-    Pop-Location
-}
-
+    Invoke-Smoke 'fallback-path-d3d11' 'd3d11' ($commandArgs + '--no-command-path') @('command_path=0') 'E060F7601E4D2EA8CF2F60D47404216291554E78327A5F88E8F12C6B8E4F5ADA' | Ou

@@ -312,6 +312,8 @@ class ForwardRenderer {
         RenderGraphBufferHandle fullscreen;
         std::array<RenderGraphTextureHandle, 3> decal{};
         std::array<RenderGraphTextureHandle, 4> gbuffer{};
+        RenderGraphTextureHandle gbufferLightmap;
+        RenderGraphTextureHandle gbufferShadowMask;
     };
 
     bool shadowsActive() const;
@@ -402,7 +404,7 @@ class ForwardRenderer {
     void updateEnvironmentUniforms();
     void bindProbeTextures(gfx::Encoder& encoder) const;
     bool ensureLightmapTexture(gfx::ResourceManager& resources, const RenderScene& scene);
-    void bindLightmapTexture(gfx::Encoder& encoder) const;
+    void bindLightmapTexture(gfx::Encoder& encoder, uint8_t stage = 12) const;
     bool bindInstancePropertyTexture(gfx::Encoder& encoder, const DrawItem& item) const;
     void bindSkinMatrices(gfx::Encoder& encoder, const DrawItem& item, bool includePrevious = false) const;
     void bindVertexBuffer(gfx::Encoder& encoder, const DrawItem& item, const GpuMesh& mesh) const;
@@ -453,10 +455,13 @@ class ForwardRenderer {
                              RenderGraphTextureHandle depth, RenderGraphBufferHandle fullscreen);
     void addDecalPasses(RenderGraph& graph, const FramePassResources& resources, const RenderScene& scene);
     void addGBufferPass(RenderGraph& graph, const FramePassResources& resources, const RenderScene& scene);
+    void addGBufferLightmapPass(RenderGraph& graph, const FramePassResources& resources, const RenderScene& scene);
+    void addGBufferShadowMaskPass(RenderGraph& graph, const FramePassResources& resources);
     void addSSAOPasses(RenderGraph& graph, FramePassResources& resources);
     void addSSRPasses(RenderGraph& graph, FramePassResources& resources);
     void addSSGIPasses(RenderGraph& graph, FramePassResources& resources);
     void addDeferredLightingPass(RenderGraph& graph, const FramePassResources& resources);
+    void addDeferredLightmapPass(RenderGraph& graph, const FramePassResources& resources);
     void recordForwardFrame(RenderGraph& graph, FramePassResources& resources, const RenderScene& scene,
                             DebugDisplayMode debugMode, bool materialDebug);
     void recordDeferredFrame(RenderGraph& graph, FramePassResources& resources, const RenderScene& scene,
@@ -470,6 +475,10 @@ class ForwardRenderer {
                         const RenderScene& scene, bool transparent, bool forwardOnly = false);
     void addWireframePass(RenderGraph& graph, RenderGraphTextureHandle color, RenderGraphTextureHandle depth,
                           const RenderScene& scene);
+    void addSpritePass(RenderGraph& graph, const FramePassResources& resources,
+                       const RenderScene& scene);
+    void renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
+                          gfx::FrameBufferHandle frameBuffer, const RenderScene& scene);
     void addDebugMaterialPass(RenderGraph& graph, RenderGraphTextureHandle color, RenderGraphTextureHandle depth,
                               const RenderScene& scene, DebugDisplayMode debugMode);
     void addDebugGBufferPass(RenderGraph& graph, const FramePassResources& resources, DebugDisplayMode debugMode);
@@ -505,6 +514,10 @@ class ForwardRenderer {
                        gfx::TextureHandle environment);
     void renderGBufferPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                            const RenderScene& scene, bool decals);
+    void renderGBufferLightmapPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
+                                    const RenderScene& scene);
+    void renderGBufferShadowMask(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
+                                 uint16_t width, uint16_t height, gfx::TextureHandle gbufferLightmap);
     void renderGBufferClear(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                             bool useShader);
     void renderDecalClear(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer);
@@ -558,12 +571,17 @@ class ForwardRenderer {
                                  gfx::TextureHandle depth, gfx::TextureHandle lightData,
                                  gfx::TextureHandle lightList, bool gbufferTarget, bool halfResolution,
                                  uint16_t width, uint16_t height);
+    void renderDeferredLightmap(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
+                                uint16_t width, uint16_t height,
+                                const std::array<gfx::TextureHandle, 4>& gbuffer,
+                                gfx::TextureHandle gbufferLightmap, gfx::TextureHandle ssao);
     void renderDeferredLighting(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                                 gfx::TextureHandle depthPyramid, const std::array<gfx::TextureHandle, 4>& gbuffer,
                                 gfx::TextureHandle lightData,
                                 gfx::TextureHandle lightList, gfx::TextureHandle directionalShadow,
                                 gfx::TextureHandle punctualShadow, gfx::BufferHandle shadowContext,
-                                gfx::TextureHandle environment, gfx::TextureHandle ssao);
+                                gfx::TextureHandle environment, gfx::TextureHandle ssao,
+                                gfx::TextureHandle gbufferShadowMask, bool staticShadowMask);
     void renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                            const RenderScene& scene, bool transparent, bool forwardOnly,
                            gfx::TextureHandle contactShadow, const DrawList* listOverride = nullptr);
@@ -609,8 +627,12 @@ class ForwardRenderer {
     gfx::generated::ContactUniformBinder m_contactBinder;
 
     std::array<gfx::TextureHandle, 4> m_gbufferTextures{};
+    gfx::TextureHandle m_gbufferLightmapTexture;
+    gfx::TextureHandle m_gbufferShadowMaskTexture;
     bool m_deferredLightLayersActive = false;
+    bool m_deferredStaticShadowMaskActive = false;
     std::array<gfx::UniformHandle, 4> m_gbufferSamplers{};
+    gfx::UniformHandle m_gbufferLightmapSampler;
     uint16_t m_gbufferWidth = 0;
     uint16_t m_gbufferHeight = 0;
     std::array<gfx::TextureHandle, 3> m_decalTextures{};

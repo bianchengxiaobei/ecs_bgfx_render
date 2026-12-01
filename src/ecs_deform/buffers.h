@@ -14,6 +14,7 @@ namespace hbg::ecs_deform {
 
 inline constexpr std::uint32_t kInvalidDeformIndex = UINT32_MAX;
 inline constexpr std::uint32_t kDeformBufferStartIndex = 1;
+inline constexpr std::uint32_t kMorphWeightsPerInstance = asset::kMaxMorphTargets;
 
 std::uint32_t maxSkinInfluences(const asset::Mesh& mesh);
 

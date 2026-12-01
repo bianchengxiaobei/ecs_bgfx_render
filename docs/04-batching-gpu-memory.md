@@ -128,7 +128,7 @@ struct InstanceLayout {
 
 - 属性 GBuffer 使用独立 property pass；非属性 GBuffer 仍使用 `forward_instanced.vs.sc` + `i_data0..3`。每个材质变体只打包它实际使用的属性（类似 EG 的 shader 声明属性集），避免浪费。
 - `propertyLayoutId` 标识布局；shader 变体与布局一一对应。
-- 属性超过 8 vec4 时：使用 `InstancePropertyTexture`（per-batch RGBA32F，width 2048，每实例 N texel，`i_data4.x` 为 slot，fragment `texelFetch`）作为 fallback；T2-01 Phase 1/2a/2b 支持 9–1,048,576 vec4（最大 16MiB layout，纹理 1,048,591 texels/instance，单页 512MiB），并按纹理高度限制 batch capacity；超过 16MiB layout/512MiB 页拒绝；单属性仍受 uint16 `gpuSize` 限制。纹理整块上传，stage 15 与 cookie 复用，fallback shader 关闭 cookie；forward fallback 暂用 variant 0。
+- 属性超过 8 vec4 时：使用 `InstancePropertyTexture`（per-batch RGBA32F，width 2048，每实例 N texel，`i_data4.x` 为 slot，fragment `texelFetch`）作为 fallback；T2-01 Phase 1/2a/2b 支持 9–1,048,576 vec4（最大 16MiB layout，纹理 1,048,592 texels/instance，单页 512MiB），并按纹理高度限制 batch capacity；超过 16MiB layout/512MiB 页拒绝；单属性仍受 uint16 `gpuSize` 限制。纹理整块上传，stage 15 与 cookie 复用，fallback shader 关闭 cookie；forward fallback 暂用 variant 0。
 
 ### 2.3 属性布局生成
 

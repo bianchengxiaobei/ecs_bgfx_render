@@ -7,6 +7,9 @@ void RenderScene::recomputeBounds() {
     for (const RenderObject& object : objects) {
         bounds.expand(object.worldBounds);
     }
+    for (const Sprite& sprite : sprites) {
+        bounds.expand(sprite.worldBounds);
+    }
 }
 
 } // namespace hbg::render
