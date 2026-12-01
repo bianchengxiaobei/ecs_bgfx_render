@@ -197,6 +197,8 @@ try {
     Invoke-Smoke 'deferred-lightmap-shadow-mask-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-shadow-mask') @('GBuffer Shadow Mask') '8141CA94634912C4B457CE0EAFC3C3F6AEEDBE3116F1E722D11A4F07E3C6A44E' | Out-Null
     Invoke-Smoke 'deferred-lightmap-shadow-mask-shadows-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-shadow-mask', '--shadows') @('GBuffer Shadow Mask') '6CFD7D832D5B61A549553F38E735C148C408CD5E1774AF1AB7A3B7CBEE88F448' | Out-Null
     Invoke-Smoke 'deferred-lightmap-shadow-mask-shadows-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-shadow-mask', '--shadows') @('GBuffer Shadow Mask') '32BAE1D623B3E229B77E91CDBD831C867D6C532DA85BC40ACEBCF8739AAFD867' | Out-Null
+    Invoke-Smoke 'deferred-distance-shadow-mask-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--deferred', '--distance-shadow-mask', '--shadows') @('GBuffer Shadow Mask') 'CCB707812D11458E0354FCBEE47AAA670A077F6BABA91E5BF1CEC2DE95EF423A' | Out-Null
+    Invoke-Smoke 'deferred-distance-shadow-mask-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--deferred', '--distance-shadow-mask', '--shadows') @('GBuffer Shadow Mask') '9C125F56D4325351620DA715289ADCD4B2119B9F499C652DB6E3D3E09E56720F' | Out-Null
     Invoke-Smoke 'skin-cpu-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin', '--skin-cpu') @('skin_compute=1', 'skin_dispatches=0') '8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6' | Out-Null
     Invoke-Smoke 'skin-morph-cpu-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-morph', '--skin-cpu') @('skin_compute=1', 'skin_dispatches=0') '8BF8F9F76E4DEFD8223FA28EE6C0C67D831107ADD6174243B831F45E005E23C3' | Out-Null
     Invoke-Smoke 'skin-cpu-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--skin', '--skin-cpu') @('skin_compute=1', 'skin_dispatches=0') '8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6' | Out-Null
@@ -333,4 +335,3 @@ catch {
 finally {
     Pop-Location
 }
-

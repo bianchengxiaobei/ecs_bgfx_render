@@ -258,7 +258,7 @@ InstancePropertyValues properties = hbgUnpackInstanceProperties(v_propertyWords)
 - `GraphicsArchetype` 仍维护 SoA `propertyStreams` offset 作为容量/元数据；实际 shader 读取固定 16B attribute。
 - 属性 batch 的 `instancePropertyMask` 选择 `ForwardBaseColorInstanced` / `ForwardUnlitBaseColorInstanced`；AlphaClip 材质选择 `Forward(Unlit)PropertyAlphaClipInstanced`。
 - GBuffer/deferred 已新增 `GBufferPropertyInstanced` / `GBufferPropertyAlphaClipInstanced`，包括 light-layer fragment 变体；属性 shader 在写入 GBuffer 前应用五属性，alpha pass 使用 property cutoff（缺失时回退材质 cutoff）。
-- D107 的 GBuffer lightmap 使用单独的 depth-EQUAL pass，避免修改所有 GBuffer property 变体；deferred 的 lightmap 采样在独立 additive pass 完成，因此不占用 deferred lighting 的 16 个 sampler stage。
+- D107 的 GBuffer lightmap 使用单独的 depth-EQUAL pass，避免修改所有 GBuffer property 变体；deferred 的 lightmap 采样在独立 additive pass 完成，因此不占用 deferred lighting 的 16 个 sampler stage。D108 再由 `GBufferShadowMask` fullscreen pass 生成屏幕空间静态 mask，deferred lighting 在方向光非 PCSS 时复用 stage 12 `s_shadowMapPoint` 应用。
 - Prepass 已新增 `PrepassPropertyInstanced`，shadow 已新增 `ShadowPropertyInstanced`；两者只在属性 alpha-clip caster 上选择，使用 `i_data4` 的 BaseColor alpha 与 AlphaCutoff，shadow 的 alpha 计算还包括 base-color texture/factor。
 - 非属性 GBuffer 的 `ALPHA_CLIP` 变体现在也会在写入 GBuffer 前按材质 cutoff discard；属性路径不依赖该分支。
 - 属性-only 更新写 `instanceOffset + 64` 的 16B raw 区间，`InstanceStore::writeBytes` 按 stride RMW；属性集变化仍通过 `propertyLayoutId` 迁移 batch。
