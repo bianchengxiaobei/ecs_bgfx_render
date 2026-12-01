@@ -308,4 +308,29 @@ try {
 
     $commandArgs = @('--width=320', '--height=180', '--frames=3', '--static=1000', '--shadows')
     Invoke-Smoke 'command-path-d3d11' 'd3d11' $commandArgs @('command_path=1', 'ecs_gpu_compaction=1', 'ecs_indirect=1') 'E060F7601E4D2EA8CF2F60D47404216291554E78327A5F88E8F12C6B8E4F5ADA' | Out-Null
-    Invoke-Smoke 'fallback-path-d3d11' 'd3d11' ($commandArgs + '--no-command-path') @('command_path=0') 'E060F7601E4D2EA8CF2F60D47404216291554E78327A5F88E8F12C6B8E4F5ADA' | Ou
+    Invoke-Smoke 'fallback-path-d3d11' 'd3d11' ($commandArgs + '--no-command-path') @('command_path=0') 'E060F7601E4D2EA8CF2F60D47404216291554E78327A5F88E8F12C6B8E4F5ADA' | Out-Null
+
+    if (-not $SkipBench) {
+        $benchText = Invoke-SmokeText 'bench-multi-view-1m' 'd3d11' @('--width=320', '--height=180', '--frames=1', '--ecs-bench', '--punctual-shadow', '--probe=blend', '--multi-view-bench') @('multi-view views=17', 'uniform_split_views=17', 'visible_commands=570326', 'draw_commands=962', 'ranges=20', 'ecs_gpu_compaction=1', 'ecs_indirect=1')
+        Assert-Metric $benchText 'store_physical' 1 805306368 'bench-multi-view-1m'
+        Assert-Metric $benchText 'batch_gpu_bytes' 1 402653184 'bench-multi-view-1m'
+        Assert-Metric $benchText 'gpu_memory' 1 2147483648 'bench-multi-view-1m'
+        Assert-Metric $benchText 'rt_memory' 0 536870912 'bench-multi-view-1m'
+        Invoke-SmokeText 'bench-cull-1m' 'd3d11' @('--width=320', '--height=180', '--frames=1', '--ecs-bench', '--cull-bench') @('cull-bench instances=1000000 splits=4', 'visible=99200', 'draw_commands=100', 'ecs_gpu_compaction=1', 'ecs_indirect=1') | Out-Null
+    } else {
+        Write-Log 'SKIP 1M benchmarks'
+    }
+
+    Write-Log 'ECS graphics regression PASSED'
+    [IO.File]::WriteAllLines((Join-Path $root $ReportPath), $script:logLines)
+    exit 0
+}
+catch {
+    Write-Log "ECS graphics regression FAILED: $($_.Exception.Message)"
+    [IO.File]::WriteAllLines((Join-Path $root $ReportPath), $script:logLines)
+    exit 1
+}
+finally {
+    Pop-Location
+}
+
