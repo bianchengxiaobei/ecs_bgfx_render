@@ -7,6 +7,23 @@
 
 namespace hbg::gfx {
 
+namespace {
+
+void releaseUploadOwner(void*, void* userData) {
+    delete static_cast<std::shared_ptr<const void>*>(userData);
+}
+
+const bgfx::Memory* makeUploadMemory(const void* data, uint32_t size,
+                                     const std::shared_ptr<const void>& owner) {
+    if (!owner) {
+        return bgfx::copy(data, size);
+    }
+    auto* holder = new std::shared_ptr<const void>(owner);
+    return bgfx::makeRef(data, size, releaseUploadOwner, holder);
+}
+
+} // namespace
+
 bgfx::TextureFormat::Enum toBgfx(TextureFormat format) {
     switch (format) {
     case TextureFormat::RGBA8:
@@ -213,7 +230,7 @@ bool Texture::create(const TextureDesc& desc) {
 
     const bgfx::Memory* memory = nullptr;
     if (desc.data != nullptr) {
-        memory = bgfx::copy(desc.data, desc.dataSize);
+        memory = makeUploadMemory(desc.data, desc.dataSize, desc.dataOwner);
     }
 
     if (desc.cubeMap) {
@@ -234,6 +251,7 @@ bool Texture::create(const TextureDesc& desc) {
     m_desc.flags = flags;
     m_desc.data = nullptr;
     m_desc.dataSize = 0;
+    m_desc.dataOwner.reset();
     bgfx::calcTextureSize(m_info, desc.width, desc.height, desc.is3D ? desc.depth : 1, desc.cubeMap, hasMips,
                           desc.is3D ? 1 : desc.layers, format);
     if (!desc.name.empty()) {
@@ -246,7 +264,7 @@ bool Texture::create(const TextureDesc& desc) {
 }
 
 bool Texture::update(const void* data, uint32_t size, uint16_t width, uint16_t height, uint16_t pitch, uint16_t layer,
-                     uint8_t mip, uint16_t x, uint16_t y) {
+                     uint8_t mip, uint16_t x, uint16_t y, const std::shared_ptr<const void>& dataOwner) {
     if (!valid() || data == nullptr || width == 0 || height == 0 || pitch == 0) {
         HBG_LOGE("Texture::update requires a valid texture and non-zero data");
         return false;
@@ -264,7 +282,7 @@ bool Texture::update(const void* data, uint32_t size, uint16_t width, uint16_t h
         return false;
     }
 
-    const bgfx::Memory* memory = bgfx::copy(data, size);
+    const bgfx::Memory* memory = makeUploadMemory(data, size, dataOwner);
     bgfx::updateTexture2D(m_native, layer, mip, x, y, width, height, memory, pitch);
     return true;
 }

@@ -22,8 +22,10 @@ constexpr std::uint32_t kApvMaxBricks = 8192;
 constexpr std::uint32_t kApvMaxRootEntries = 4u * 1024u * 1024u;
 constexpr std::uint32_t kApvMaxPoolTexels = 4u * 1024u * 1024u;
 constexpr std::uint32_t kApvPoolStage = 5;
+constexpr std::uint32_t kApvPoolL2Stage = 7;
 constexpr std::uint32_t kApvIndexStage = 15;
 constexpr std::uint32_t kApvForwardIndexStage = 13;
+constexpr std::uint32_t kApvForwardWordsPerProbe = 9;
 constexpr std::uint32_t kApvInvalidSlot = std::numeric_limits<std::uint32_t>::max();
 
 bool setError(std::string* error, std::string message) {
@@ -75,6 +77,9 @@ bool validVolume(const ApvGpuVolume& volume, std::string* error) {
     if (volume.simplificationLevels < 1 || volume.simplificationLevels > 5) {
         return setError(error, "APV GPU simplification levels are invalid");
     }
+    if (volume.shBands != 1 && volume.shBands != 2) {
+        return setError(error, "APV GPU SH bands are invalid");
+    }
     if (volume.cellCounts[0] == 0 || volume.cellCounts[1] == 0 || volume.cellCounts[2] == 0) {
         return setError(error, "APV GPU cell counts are invalid");
     }
@@ -110,7 +115,9 @@ bool ApvGpu::init(gfx::ResourceManager& resources, std::string* error) {
     }
     m_poolSHSampler = resources.createUniform({"s_apvPoolSH", gfx::UniformType::Sampler, 1});
     m_poolAuxSampler = resources.createUniform({"s_apvPoolAux", gfx::UniformType::Sampler, 1});
-    if (!m_poolSHSampler.valid() || !m_poolAuxSampler.valid()) {
+    m_poolL2Sampler = resources.createUniform({"s_apvPoolL2", gfx::UniformType::Sampler, 1});
+    if (!m_poolSHSampler.valid() || !m_poolAuxSampler.valid() ||
+        !m_poolL2Sampler.valid()) {
         shutdown(resources);
         return setError(error, "failed to create APV GPU sampler uniforms");
     }
@@ -137,6 +144,8 @@ bool ApvGpu::createFallbacks(std::string* error) {
     m_fallbackPoolSH = m_resources->createTexture(desc);
     desc.name = "apv.fallbackPoolAux";
     m_fallbackPoolAux = m_resources->createTexture(desc);
+    desc.name = "apv.fallbackPoolL2";
+    m_fallbackPoolL2 = m_resources->createTexture(desc);
 
     const std::uint32_t zeroIndex = 0;
     gfx::BufferDesc indexDesc;
@@ -156,14 +165,16 @@ bool ApvGpu::createFallbacks(std::string* error) {
     m_fallbackForwardBuffer = m_resources->createBuffer(forwardDesc);
 
     if (!m_fallbackPoolSH.valid() || !m_fallbackPoolAux.valid() ||
-        !m_fallbackIndexBuffer.valid() || !m_fallbackForwardBuffer.valid()) {
+        !m_fallbackPoolL2.valid() || !m_fallbackIndexBuffer.valid() ||
+        !m_fallbackForwardBuffer.valid()) {
         return setError(error, "failed to create APV GPU fallback resources");
     }
     return true;
 }
 
 void ApvGpu::destroyFallbacks(gfx::ResourceManager& resources) {
-    for (gfx::TextureHandle* texture : {&m_fallbackPoolSH, &m_fallbackPoolAux}) {
+    for (gfx::TextureHandle* texture :
+         {&m_fallbackPoolSH, &m_fallbackPoolAux, &m_fallbackPoolL2}) {
         if (texture->valid()) {
             resources.destroyTexture(*texture);
             *texture = {};
@@ -180,7 +191,7 @@ void ApvGpu::destroyFallbacks(gfx::ResourceManager& resources) {
 }
 
 void ApvGpu::destroyPool(gfx::ResourceManager& resources) {
-    for (gfx::TextureHandle* texture : {&m_poolSH, &m_poolAux}) {
+    for (gfx::TextureHandle* texture : {&m_poolSH, &m_poolAux, &m_poolL2}) {
         if (texture->valid()) {
             resources.destroyTexture(*texture);
             *texture = {};
@@ -263,7 +274,8 @@ void ApvGpu::release() {
 void ApvGpu::shutdown(gfx::ResourceManager& resources) {
     release();
     destroyFallbacks(resources);
-    for (gfx::UniformHandle* sampler : {&m_poolSHSampler, &m_poolAuxSampler}) {
+    for (gfx::UniformHandle* sampler :
+         {&m_poolSHSampler, &m_poolAuxSampler, &m_poolL2Sampler}) {
         if (sampler->valid()) {
             resources.destroyUniform(*sampler);
             *sampler = {};
@@ -441,6 +453,10 @@ bool ApvGpu::uploadResidentCells(const std::vector<ApvGpuVolume>& volumes,
                 std::vector<float> shR(kApvProbesPerBrick * 4u, 0.0f);
                 std::vector<float> shG(shR.size(), 0.0f);
                 std::vector<float> shB(shR.size(), 0.0f);
+                std::vector<float> l2R(shR.size(), 0.0f);
+                std::vector<float> l2G(shR.size(), 0.0f);
+                std::vector<float> l2B(shR.size(), 0.0f);
+                std::vector<float> l2C(shR.size(), 0.0f);
                 std::vector<float> sky(shR.size(), 0.0f);
                 std::vector<float> weight(shR.size(), 0.0f);
                 for (std::uint32_t localZ = 0; localZ < kApvProbesPerBrickAxis; ++localZ) {
@@ -455,7 +471,7 @@ bool ApvGpu::uploadResidentCells(const std::vector<ApvGpuVolume>& volumes,
                                 localIndex;
                             const float probeWeight =
                                 static_cast<float>(volume.validity[probeIndex]) / 255.0f;
-                            const std::array<Vec4, 3>& source = volume.probes[probeIndex];
+                            const std::array<Vec4, 7>& source = volume.probes[probeIndex];
                             const std::size_t offset = static_cast<std::size_t>(localIndex) * 4u;
                             shR[offset + 0] = source[0].x * probeWeight;
                             shR[offset + 1] = source[0].y * probeWeight;
@@ -469,6 +485,23 @@ bool ApvGpu::uploadResidentCells(const std::vector<ApvGpuVolume>& volumes,
                             shB[offset + 1] = source[2].y * probeWeight;
                             shB[offset + 2] = source[2].z * probeWeight;
                             shB[offset + 3] = source[2].w * probeWeight;
+                            if (volume.shBands > 1) {
+                                l2R[offset + 0] = source[3].x * probeWeight;
+                                l2R[offset + 1] = source[3].y * probeWeight;
+                                l2R[offset + 2] = source[3].z * probeWeight;
+                                l2R[offset + 3] = source[3].w * probeWeight;
+                                l2G[offset + 0] = source[4].x * probeWeight;
+                                l2G[offset + 1] = source[4].y * probeWeight;
+                                l2G[offset + 2] = source[4].z * probeWeight;
+                                l2G[offset + 3] = source[4].w * probeWeight;
+                                l2B[offset + 0] = source[5].x * probeWeight;
+                                l2B[offset + 1] = source[5].y * probeWeight;
+                                l2B[offset + 2] = source[5].z * probeWeight;
+                                l2B[offset + 3] = source[5].w * probeWeight;
+                                l2C[offset + 0] = source[6].x * probeWeight;
+                                l2C[offset + 1] = source[6].y * probeWeight;
+                                l2C[offset + 2] = source[6].z * probeWeight;
+                            }
                             if (volume.skyOcclusion) {
                                 const Vec4& value = volume.skyOcclusionValues[probeIndex];
                                 sky[offset + 0] = value.x * probeWeight;
@@ -501,6 +534,21 @@ bool ApvGpu::uploadResidentCells(const std::vector<ApvGpuVolume>& volumes,
                         static_cast<std::uint32_t>(weight.size() * sizeof(float)), 4, 4, 4, 0,
                         x, y, static_cast<std::uint16_t>(z + poolDepth))) {
                     return setError(error, "failed to update APV GPU cell textures");
+                }
+                if (m_poolL2.valid() && volume.shBands > 1) {
+                    if (!m_resources->updateTexture3D(
+                            m_poolL2, l2R.data(), channelBytes, 4, 4, 4, 0, x, y, z) ||
+                        !m_resources->updateTexture3D(
+                            m_poolL2, l2G.data(), channelBytes, 4, 4, 4, 0, x, y,
+                            static_cast<std::uint16_t>(z + poolDepth)) ||
+                        !m_resources->updateTexture3D(
+                            m_poolL2, l2B.data(), channelBytes, 4, 4, 4, 0, x, y,
+                            static_cast<std::uint16_t>(z + poolDepth * 2u)) ||
+                        !m_resources->updateTexture3D(
+                            m_poolL2, l2C.data(), channelBytes, 4, 4, 4, 0, x, y,
+                            static_cast<std::uint16_t>(z + poolDepth * 3u))) {
+                        return setError(error, "failed to update APV GPU L2 textures");
+                    }
                 }
 
                 for (std::uint64_t zIndex = 0; zIndex < span; ++zIndex) {
@@ -561,7 +609,7 @@ bool ApvGpu::updateForwardBuffer(const std::vector<ApvGpuVolume>& volumes,
         (static_cast<std::uint64_t>(m_rootEntries.size()) + 3u) / 4u;
     const std::uint64_t dataWords =
         rootWords + static_cast<std::uint64_t>(m_slotCapacity) *
-                        kApvProbesPerBrick * 5ull;
+                        kApvProbesPerBrick * kApvForwardWordsPerProbe;
     if (dataWords > std::numeric_limits<std::uint32_t>::max() / 4u) {
         return setError(error, "APV GPU forward buffer exceeds the limit");
     }
@@ -599,11 +647,13 @@ bool ApvGpu::updateForwardBuffer(const std::vector<ApvGpuVolume>& volumes,
                         localProbe;
                     const float probeWeight =
                         static_cast<float>(volume.validity[probeIndex]) / 255.0f;
-                    const std::array<Vec4, 3>& source = volume.probes[probeIndex];
+                    const std::array<Vec4, 7>& source = volume.probes[probeIndex];
                     const std::uint64_t baseWord =
                         rootWords +
-                        static_cast<std::uint64_t>(slot) * kApvProbesPerBrick * 5u +
-                        static_cast<std::uint64_t>(localProbe) * 5u;
+                        static_cast<std::uint64_t>(slot) * kApvProbesPerBrick *
+                            kApvForwardWordsPerProbe +
+                        static_cast<std::uint64_t>(localProbe) *
+                            kApvForwardWordsPerProbe;
                     const std::size_t base = static_cast<std::size_t>(baseWord) * 4u;
                     data[base + 0] = source[0].x * probeWeight;
                     data[base + 1] = source[0].y * probeWeight;
@@ -617,14 +667,31 @@ bool ApvGpu::updateForwardBuffer(const std::vector<ApvGpuVolume>& volumes,
                     data[base + 9] = source[2].y * probeWeight;
                     data[base + 10] = source[2].z * probeWeight;
                     data[base + 11] = source[2].w * probeWeight;
+                    if (volume.shBands > 1) {
+                        data[base + 12] = source[3].x * probeWeight;
+                        data[base + 13] = source[3].y * probeWeight;
+                        data[base + 14] = source[3].z * probeWeight;
+                        data[base + 15] = source[3].w * probeWeight;
+                        data[base + 16] = source[4].x * probeWeight;
+                        data[base + 17] = source[4].y * probeWeight;
+                        data[base + 18] = source[4].z * probeWeight;
+                        data[base + 19] = source[4].w * probeWeight;
+                        data[base + 20] = source[5].x * probeWeight;
+                        data[base + 21] = source[5].y * probeWeight;
+                        data[base + 22] = source[5].z * probeWeight;
+                        data[base + 23] = source[5].w * probeWeight;
+                        data[base + 24] = source[6].x * probeWeight;
+                        data[base + 25] = source[6].y * probeWeight;
+                        data[base + 26] = source[6].z * probeWeight;
+                    }
                     if (volume.skyOcclusion) {
                         const Vec4& sky = volume.skyOcclusionValues[probeIndex];
-                        data[base + 12] = sky.x * probeWeight;
-                        data[base + 13] = sky.y * probeWeight;
-                        data[base + 14] = sky.z * probeWeight;
-                        data[base + 15] = sky.w * probeWeight;
+                        data[base + 28] = sky.x * probeWeight;
+                        data[base + 29] = sky.y * probeWeight;
+                        data[base + 30] = sky.z * probeWeight;
+                        data[base + 31] = sky.w * probeWeight;
                     }
-                    data[base + 16] = probeWeight;
+                    data[base + 32] = probeWeight;
                 }
             }
         }
@@ -690,10 +757,12 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
 
     std::uint32_t totalBricks = 0;
     std::uint64_t totalRootEntries = 0;
+    bool hasL2 = false;
     for (const ApvGpuVolume& volume : volumes) {
         if (!validVolume(volume, error)) {
             return false;
         }
+        hasL2 = hasL2 || volume.shBands > 1;
         const std::uint64_t rootAxis = powerOfThree(volume.simplificationLevels);
         const std::uint64_t rootX = static_cast<std::uint64_t>(volume.cellCounts[0]) * rootAxis;
         const std::uint64_t rootY = static_cast<std::uint64_t>(volume.cellCounts[1]) * rootAxis;
@@ -725,10 +794,14 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
         bgfx::getCaps() != nullptr ? bgfx::getCaps()->limits.maxTextureSize : 16384u;
     const std::uint64_t shTextureDepth = static_cast<std::uint64_t>(poolDepth) * 3u;
     const std::uint64_t auxTextureDepth = static_cast<std::uint64_t>(poolDepth) * 2u;
+    const std::uint64_t l2TextureDepth =
+        hasL2 ? static_cast<std::uint64_t>(poolDepth) * 4u : 0u;
     if (poolWidth > maxTextureSize || poolHeight > maxTextureSize ||
         poolDepth > maxTextureSize || shTextureDepth > maxTextureSize ||
-        auxTextureDepth > maxTextureSize || shTextureDepth > 0xffffu ||
-        auxTextureDepth > 0xffffu || poolTexels > kApvMaxPoolTexels) {
+        auxTextureDepth > maxTextureSize ||
+        (hasL2 && l2TextureDepth > maxTextureSize) || shTextureDepth > 0xffffu ||
+        auxTextureDepth > 0xffffu || (hasL2 && l2TextureDepth > 0xffffu) ||
+        poolTexels > kApvMaxPoolTexels) {
         return setError(error, "APV GPU brick pool exceeds texture limits");
     }
 
@@ -746,6 +819,8 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
     std::vector<std::uint32_t> indexEntries(static_cast<std::size_t>(totalRootEntries), 0);
     std::vector<float> poolSH(static_cast<std::size_t>(poolTexels) * 3u * 4u, 0.0f);
     std::vector<float> poolAux(static_cast<std::size_t>(poolTexels) * 2u * 4u, 0.0f);
+    std::vector<float> poolL2(
+        hasL2 ? static_cast<std::size_t>(poolTexels) * 4u * 4u : 0u, 0.0f);
 
     std::vector<LayoutVolume> layout;
     layout.reserve(volumes.size());
@@ -859,7 +934,7 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
                             const std::uint32_t poolX = slotX * 4u + localX;
                             const std::uint32_t poolY = slotY * 4u + localY;
                             const std::uint32_t poolZ = slotZ * 4u + localZ;
-                            const std::array<Vec4, 3>& source = volume.probes[probeIndex];
+                            const std::array<Vec4, 7>& source = volume.probes[probeIndex];
                             const Vec4 r(source[0].x * weight, source[0].y * weight,
                                          source[0].z * weight, source[0].w * weight);
                             const Vec4 g(source[1].x * weight, source[1].y * weight,
@@ -895,6 +970,31 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
                                                 auxWeightZ, Vec4(weight, 0.0f, 0.0f, 0.0f))) {
                                 release();
                                 return setError(error, "APV GPU pool write is out of range");
+                            }
+                            if (hasL2 && volume.shBands > 1) {
+                                const Vec4 l2r(source[3].x * weight, source[3].y * weight,
+                                               source[3].z * weight, source[3].w * weight);
+                                const Vec4 l2g(source[4].x * weight, source[4].y * weight,
+                                               source[4].z * weight, source[4].w * weight);
+                                const Vec4 l2b(source[5].x * weight, source[5].y * weight,
+                                               source[5].z * weight, source[5].w * weight);
+                                const Vec4 l2c(source[6].x * weight, source[6].y * weight,
+                                               source[6].z * weight, 0.0f);
+                                if (!writePoolProbe(poolL2, static_cast<std::uint32_t>(poolWidth),
+                                                    static_cast<std::uint32_t>(poolHeight), poolX,
+                                                    poolY, poolZ, l2r) ||
+                                    !writePoolProbe(poolL2, static_cast<std::uint32_t>(poolWidth),
+                                                    static_cast<std::uint32_t>(poolHeight), poolX,
+                                                    poolY, poolZ + zOffset, l2g) ||
+                                    !writePoolProbe(poolL2, static_cast<std::uint32_t>(poolWidth),
+                                                    static_cast<std::uint32_t>(poolHeight), poolX,
+                                                    poolY, poolZ + zOffset * 2u, l2b) ||
+                                    !writePoolProbe(poolL2, static_cast<std::uint32_t>(poolWidth),
+                                                    static_cast<std::uint32_t>(poolHeight), poolX,
+                                                    poolY, poolZ + zOffset * 3u, l2c)) {
+                                    release();
+                                    return setError(error, "APV GPU L2 pool write is out of range");
+                                }
                             }
                         }
                     }
@@ -934,6 +1034,12 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
                            auxTextureDepth)) {
         release();
         return setError(error, "failed to create APV GPU pool textures");
+    }
+    if (hasL2 &&
+        !createPoolTexture(poolL2, gfx::TextureFormat::RGBA32F, "apv.poolL2", m_poolL2,
+                           l2TextureDepth)) {
+        release();
+        return setError(error, "failed to create APV GPU L2 pool texture");
     }
 
     gfx::BufferDesc indexDesc;
@@ -980,7 +1086,8 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
     m_stats.poolWidth = static_cast<std::uint32_t>(poolWidth);
     m_stats.poolHeight = static_cast<std::uint32_t>(poolHeight);
     m_stats.poolDepth = static_cast<std::uint32_t>(poolDepth);
-    m_stats.poolBytes = static_cast<std::uint64_t>(poolTexels) * (5ull * 16ull);
+    m_stats.poolBytes = static_cast<std::uint64_t>(poolTexels) *
+                        ((hasL2 ? 9ull : 5ull) * 16ull);
     m_stats.rootEntries = static_cast<std::uint32_t>(totalRootEntries);
     m_stats.slotReuses = m_slotReuses;
     m_stats.slotDefrags = m_slotDefrags;
@@ -1000,11 +1107,15 @@ void ApvGpu::bind(gfx::Encoder& encoder) const {
     }
     const gfx::TextureHandle poolSH = m_active ? m_poolSH : m_fallbackPoolSH;
     const gfx::TextureHandle poolAux = m_active ? m_poolAux : m_fallbackPoolAux;
+    const gfx::TextureHandle poolL2 =
+        m_active && m_poolL2.valid() ? m_poolL2 : m_fallbackPoolL2;
     const gfx::BufferHandle indices = m_active ? m_indexBuffer : m_fallbackIndexBuffer;
     constexpr std::uint32_t flags = BGFX_SAMPLER_UVW_CLAMP;
     encoder.setTexture(static_cast<std::uint8_t>(kApvPoolStage + 0), m_poolSHSampler, poolSH,
                        flags);
     encoder.setTexture(static_cast<std::uint8_t>(kApvPoolStage + 1), m_poolAuxSampler, poolAux,
+                       flags);
+    encoder.setTexture(static_cast<std::uint8_t>(kApvPoolL2Stage), m_poolL2Sampler, poolL2,
                        flags);
     encoder.setStorageBuffer(static_cast<std::uint8_t>(kApvIndexStage), indices, bgfx::Access::Read);
 }

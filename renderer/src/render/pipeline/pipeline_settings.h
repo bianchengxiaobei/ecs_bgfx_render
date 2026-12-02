@@ -83,6 +83,9 @@ struct PipelineSettings {
     bool supportVariableRateShading = false;
     bool supportVirtualTexturing = false;
     bool supportProbeVolume = false;
+    float probeVolumeNormalBias = 0.05f;
+    float probeVolumeViewBias = 0.1f;
+    bool probeVolumeScaleBiasWithMinProbeDistance = false;
     bool supportHighQualityLineRendering = false;
     bool supportComputeThickness = false;
     bool supportAsyncCompute = false;

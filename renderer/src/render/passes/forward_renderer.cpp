@@ -8,6 +8,8 @@
 #include "render/culling/draw_source.h"
 #include "render/lighting/ltc_lut.h"
 #include "render/passes/prepass_utils.h"
+#include "render/scene/planar_light_style.h"
+#include "render/scene/sprite_sort.h"
 
 #include <algorithm>
 #include <array>
@@ -62,6 +64,30 @@ bgfx::VertexLayout spritePassLayout() {
 }
 
 const bgfx::VertexLayout kSpritePassLayout = spritePassLayout();
+
+bgfx::VertexLayout planarLightPassLayout() {
+    bgfx::VertexLayout layout;
+    layout.begin()
+        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .end();
+    return layout;
+}
+
+const bgfx::VertexLayout kPlanarLightPassLayout = planarLightPassLayout();
+
+struct PlanarLightPassVertex {
+    float x;
+    float y;
+    float z;
+    float r;
+    float g;
+    float b;
+    float a;
+    float u;
+    float v;
+};
 
 std::uint32_t packSpriteColor(const Vec4& color) {
     const auto channel = [](const float value) {
@@ -150,6 +176,43 @@ constexpr bgfx::ViewId kProbeCaptureMipViewBase = 4020;
 constexpr uint32_t kProbeCaptureMaxResolution = 256;
 constexpr uint32_t kProbeCaptureFaceCount = 6;
 
+bool makeLightmapBudgetKey(const asset::LightmapSet& set, LightmapBudgetKey& key) {
+    if (!set.contentHashValid || set.colors.empty()) {
+        return false;
+    }
+    const asset::ImageAsset& first = set.colors.front();
+    if (!first.valid()) {
+        return false;
+    }
+    key = LightmapBudgetKey(set.contentHash, first.width, first.height,
+                            set.textureLayerCount(),
+                            static_cast<std::uint32_t>(asset::lightmapSetTargetFormat(set)),
+                            set.layerStride(), set.hasDirections(), set.hasShadowMask());
+    return true;
+}
+
+std::uint64_t lightmapTextureBytes(const gfx::TextureDesc& desc) {
+    const std::uint64_t texelBytes =
+        desc.format == gfx::TextureFormat::RGBA32F ? 16ull
+                                                   : (desc.format == gfx::TextureFormat::RGBA8 ? 4ull : 0ull);
+    if (texelBytes == 0 || desc.width == 0 || desc.height == 0 || desc.layers == 0) {
+        return 0;
+    }
+    return static_cast<std::uint64_t>(desc.width) * desc.height * desc.layers * texelBytes;
+}
+
+bool makeLightmapTextureKey(const std::uint64_t hash, const Vec4& layout,
+                            const gfx::TextureDesc& desc, LightmapBudgetKey& key) {
+    if (hash == 0 || desc.width == 0 || desc.height == 0 || desc.layers == 0) {
+        return false;
+    }
+    key = LightmapBudgetKey(hash, desc.width, desc.height, desc.layers,
+                            static_cast<std::uint32_t>(desc.format),
+                            static_cast<std::uint32_t>(layout.x + 0.5f), layout.y > 0.5f,
+                            layout.z > 0.5f);
+    return true;
+}
+
 uint8_t probeCaptureMipCount(const uint32_t resolution) {
     if (resolution == 0) {
         return 1;
@@ -181,6 +244,26 @@ uint32_t packClearColor(const Vec3& color) {
         return static_cast<uint32_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
     };
     return (channel(color.x) << 24u) | (channel(color.y) << 16u) | (channel(color.z) << 8u) | 0xffu;
+}
+
+uint32_t packPlanarColor(const Vec4& color) {
+    const auto channel = [](float value) {
+        return static_cast<std::uint32_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+    };
+    return (channel(color.x) << 24u) | (channel(color.y) << 16u) | (channel(color.z) << 8u) |
+           channel(color.w);
+}
+
+Vec2 planarBlendFactors(PlanarLightBlendMode mode) {
+    switch (mode) {
+    case PlanarLightBlendMode::Additive:
+        return Vec2(0.0f, 1.0f);
+    case PlanarLightBlendMode::Multiply:
+        return Vec2(1.0f, 0.0f);
+    case PlanarLightBlendMode::Subtractive:
+        return Vec2(0.0f, -1.0f);
+    }
+    return Vec2(1.0f, 0.0f);
 }
 
 uint32_t backendMaxTextureSize() {
@@ -224,6 +307,14 @@ shader::PassId forwardProgramPass(const asset::Material& material, bool instance
                          : shader::PassId::ForwardBaseColorInstanced;
     }
     return instanced ? shader::PassId::ForwardInstanced : shader::PassId::Forward;
+}
+
+float forwardMaterialFlags(uint64_t variantKey) {
+    float flags = (variantKey & shader::MaterialVariantDoubleSided) != 0 ? 1.0f : 0.0f;
+    if ((variantKey & shader::MaterialVariantNormalMap) != 0) {
+        flags += 2.0f;
+    }
+    return flags;
 }
 
 shader::PassId shadowProgramPass(const asset::Material& material, uint32_t propertyMask, bool propertyTexture = false) {
@@ -1034,6 +1125,17 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, const RenderScene& s
         const std::string name = "s_secondary" + std::to_string(index);
         m_spriteSecondarySamplers[index] = resources.createUniform({name.c_str(), gfx::UniformType::Sampler, 1});
     }
+    m_planarColorUniform = resources.createUniform({"u_planarColor", gfx::UniformType::Vec4, 1});
+    m_planarParamsUniform = resources.createUniform({"u_planarParams", gfx::UniformType::Vec4, 1});
+    m_planarPointUniform = resources.createUniform({"u_planarPoint", gfx::UniformType::Vec4, 1});
+    m_planarModelUniform = resources.createUniform({"u_planarModel", gfx::UniformType::Mat4, 1});
+    m_planarWorldToLightUniform = resources.createUniform({"u_planarWorldToLight", gfx::UniformType::Mat4, 1});
+    for (std::size_t index = 0; index < m_planarStyleSamplers.size(); ++index) {
+        const std::string samplerName = "s_planarStyle" + std::to_string(index);
+        const std::string uniformName = "u_planarStyle" + std::to_string(index);
+        m_planarStyleSamplers[index] = resources.createUniform({samplerName.c_str(), gfx::UniformType::Sampler, 1});
+        m_planarStyleUniforms[index] = resources.createUniform({uniformName.c_str(), gfx::UniformType::Vec4, 1});
+    }
     m_contactShadowSampler = resources.createUniform({"s_contactShadow", gfx::UniformType::Sampler, 1});
     m_skinMatrices = resources.createUniform({"u_skinMatrices", gfx::UniformType::Mat4, 64});
     m_skinPrevMatrices = resources.createUniform({"u_skinPrevMatrices", gfx::UniformType::Mat4, 64});
@@ -1509,6 +1611,11 @@ void ForwardRenderer::updateApv(const RenderScene& scene) {
     }
     m_apvGpuActive = m_apvGpu.active();
     m_apvUniforms = m_apvGpuActive ? m_apvGpu.uniforms() : gfx::generated::ApvUniforms{};
+    m_apvUniforms.sampling =
+        Vec4(std::clamp(m_pipelineSettings.probeVolumeNormalBias, 0.0f, 2.0f),
+             std::clamp(m_pipelineSettings.probeVolumeViewBias, 0.0f, 2.0f),
+             m_pipelineSettings.probeVolumeScaleBiasWithMinProbeDistance ? 1.0f : 0.0f,
+             0.0f);
 }
 
 void ForwardRenderer::bindProbeTextures(gfx::Encoder& encoder) const {
@@ -1516,6 +1623,127 @@ void ForwardRenderer::bindProbeTextures(gfx::Encoder& encoder) const {
     encoder.setTexture(14, m_probeArraySampler, probeArray.valid() ? probeArray : m_probeArrayFallback,
                        BGFX_SAMPLER_V_CLAMP);
     bindCookieAtlas(encoder);
+}
+
+bool ForwardRenderer::takeCachedLightmapTexture(const LightmapBudgetKey& key,
+                                                gfx::TextureHandle& texture) {
+    const auto found = m_lightmapTextureCache.find(key);
+    if (found == m_lightmapTextureCache.end()) {
+        return false;
+    }
+    texture = found->second.texture;
+    const std::uint64_t cachedBytes = found->second.bytes;
+    m_lightmapTextureCacheBytes =
+        cachedBytes <= m_lightmapTextureCacheBytes
+            ? m_lightmapTextureCacheBytes - cachedBytes
+            : 0;
+    m_lightmapTextureCache.erase(found);
+    if (!texture.valid()) {
+        return false;
+    }
+    ++m_lightmapTextureCacheHits;
+    return true;
+}
+
+bool ForwardRenderer::evictOldestCachedLightmapTexture(
+    gfx::ResourceManager& resources) {
+    auto oldest = m_lightmapTextureCache.end();
+    for (auto it = m_lightmapTextureCache.begin();
+         it != m_lightmapTextureCache.end(); ++it) {
+        if (oldest == m_lightmapTextureCache.end() ||
+            it->second.lastUsedFrame < oldest->second.lastUsedFrame ||
+            (it->second.lastUsedFrame == oldest->second.lastUsedFrame &&
+             it->first < oldest->first)) {
+            oldest = it;
+        }
+    }
+    if (oldest == m_lightmapTextureCache.end()) {
+        return false;
+    }
+    resources.destroyTexture(oldest->second.texture);
+    ++m_lightmapTextureReleases;
+    ++m_lightmapTextureCacheEvictions;
+    m_lightmapTextureCacheBytes =
+        oldest->second.bytes <= m_lightmapTextureCacheBytes
+            ? m_lightmapTextureCacheBytes - oldest->second.bytes
+            : 0;
+    m_lightmapTextureCache.erase(oldest);
+    return true;
+}
+
+void ForwardRenderer::trimLightmapTextureCache(gfx::ResourceManager& resources) {
+    if (m_lightmapTextureCacheSetBudget == 0) {
+        clearLightmapTextureCache(resources);
+        return;
+    }
+    while (!m_lightmapTextureCache.empty() &&
+           (m_lightmapTextureCache.size() > m_lightmapTextureCacheSetBudget ||
+            (m_lightmapTextureCacheByteBudget != 0 &&
+             m_lightmapTextureCacheBytes > m_lightmapTextureCacheByteBudget))) {
+        if (!evictOldestCachedLightmapTexture(resources)) {
+            break;
+        }
+    }
+}
+
+bool ForwardRenderer::cacheLightmapTexture(gfx::ResourceManager& resources,
+                                           const LightmapBudgetKey& key,
+                                           gfx::TextureHandle texture,
+                                           std::uint64_t bytes) {
+    if (!texture.valid() || m_lightmapTextureCacheSetBudget == 0 || bytes == 0) {
+        return false;
+    }
+    if (m_lightmapTextureCacheByteBudget != 0 &&
+        bytes > m_lightmapTextureCacheByteBudget) {
+        return false;
+    }
+    const auto existing = m_lightmapTextureCache.find(key);
+    if (existing != m_lightmapTextureCache.end()) {
+        return existing->second.texture == texture;
+    }
+    while (!m_lightmapTextureCache.empty() &&
+           (m_lightmapTextureCache.size() >= m_lightmapTextureCacheSetBudget ||
+            (m_lightmapTextureCacheByteBudget != 0 &&
+             bytes + m_lightmapTextureCacheBytes > m_lightmapTextureCacheByteBudget))) {
+        if (!evictOldestCachedLightmapTexture(resources)) {
+            break;
+        }
+    }
+    m_lightmapTextureCache.emplace(
+        key, LightmapTextureCacheEntry{texture, bytes, m_frameIndex});
+    m_lightmapTextureCacheBytes += bytes;
+    return true;
+}
+
+bool ForwardRenderer::cacheOrDestroyLightmapTexture(gfx::ResourceManager& resources,
+                                                    gfx::TextureHandle texture,
+                                                    std::uint64_t hash,
+                                                    const Vec4& layout) {
+    if (!texture.valid()) {
+        return false;
+    }
+    const gfx::Texture* oldTexture = resources.texture(texture);
+    if (oldTexture == nullptr) {
+        return false;
+    }
+    const gfx::TextureDesc& desc = oldTexture->desc();
+    LightmapBudgetKey key;
+    if (!makeLightmapTextureKey(hash, layout, desc, key)) {
+        return false;
+    }
+    const std::uint64_t storageBytes = oldTexture->sizeBytes();
+    return cacheLightmapTexture(resources, key, texture,
+                                storageBytes != 0 ? storageBytes : lightmapTextureBytes(desc));
+}
+
+void ForwardRenderer::clearLightmapTextureCache(gfx::ResourceManager& resources) {
+    for (const auto& entry : m_lightmapTextureCache) {
+        if (entry.second.texture.valid()) {
+            resources.destroyTexture(entry.second.texture);
+        }
+    }
+    m_lightmapTextureCache.clear();
+    m_lightmapTextureCacheBytes = 0;
 }
 
 bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources, const RenderScene& scene) {
@@ -1536,8 +1764,17 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
     if (sets.empty()) {
         std::uint64_t released = 0;
         std::unordered_set<gfx::TextureHandle, HandleHash> releasedTextures;
-        for (const gfx::TextureHandle texture : m_lightmapTextures) {
-            if (texture.valid() && releasedTextures.insert(texture).second) {
+        for (std::size_t index = 0; index < m_lightmapTextures.size(); ++index) {
+            const gfx::TextureHandle texture = m_lightmapTextures[index];
+            if (!texture.valid() || !releasedTextures.insert(texture).second) {
+                continue;
+            }
+            const Vec4 layout = index < m_lightmapSetLayouts.size()
+                                    ? m_lightmapSetLayouts[index]
+                                    : Vec4{};
+            const std::uint64_t hash =
+                index < m_lightmapSetHashes.size() ? m_lightmapSetHashes[index] : 0;
+            if (!cacheOrDestroyLightmapTexture(resources, texture, hash, layout)) {
                 resources.destroyTexture(texture);
                 ++released;
             }
@@ -1546,6 +1783,7 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
         m_lightmapTextures.clear();
         m_lightmapSetLayouts.clear();
         m_lightmapSetHashes.clear();
+        m_lightmapSetLayerHashes.clear();
         m_lightmapParams = {};
         return true;
     }
@@ -1553,15 +1791,24 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
     std::vector<gfx::TextureHandle> textures;
     std::vector<Vec4> layouts;
     std::vector<std::uint64_t> hashes;
+    std::vector<std::vector<std::uint64_t>> layerHashes;
     std::vector<bool> reusedOld(m_lightmapTextures.size(), false);
     std::vector<gfx::TextureHandle> created;
+    std::vector<gfx::TextureHandle> adopted;
     textures.reserve(sets.size());
     layouts.reserve(sets.size());
     hashes.reserve(sets.size());
+    layerHashes.reserve(sets.size());
     created.reserve(sets.size());
+    adopted.reserve(sets.size());
 
     const auto fail = [&]() {
         for (const gfx::TextureHandle texture : created) {
+            if (texture.valid()) {
+                resources.destroyTexture(texture);
+            }
+        }
+        for (const gfx::TextureHandle texture : adopted) {
             if (texture.valid()) {
                 resources.destroyTexture(texture);
             }
@@ -1578,6 +1825,7 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
         m_lightmapTextures.clear();
         m_lightmapSetLayouts.clear();
         m_lightmapSetHashes.clear();
+        m_lightmapSetLayerHashes.clear();
         m_lightmapParams = {};
         return false;
     };
@@ -1682,12 +1930,24 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
         pending.push_back(item);
     }
 
+    std::unordered_set<gfx::TextureHandle, HandleHash> reservedTextures;
+    for (const PendingLightmapSet& item : pending) {
+        if (item.exactReuse && item.oldIndex < m_lightmapTextures.size()) {
+            const gfx::TextureHandle texture = m_lightmapTextures[item.oldIndex];
+            if (texture.valid()) {
+                reservedTextures.insert(texture);
+            }
+        }
+    }
+    std::unordered_set<gfx::TextureHandle, HandleHash> updatedTextures;
+
     for (std::size_t setIndex = 0; setIndex < pending.size(); ++setIndex) {
         const PendingLightmapSet& item = pending[setIndex];
         if (item.empty) {
             textures.push_back({});
             layouts.push_back({});
             hashes.push_back(0);
+            layerHashes.emplace_back();
             continue;
         }
         const asset::LightmapSet& set = *item.set;
@@ -1697,6 +1957,7 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
             textures.push_back(resolved->second);
             layouts.push_back(item.layout);
             hashes.push_back(item.hash);
+            layerHashes.emplace_back();
             ++aliasCount;
             continue;
         }
@@ -1704,24 +1965,46 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
             textures.push_back(m_lightmapTextures[item.oldIndex]);
             layouts.push_back(item.layout);
             hashes.push_back(item.hash);
+            layerHashes.push_back(item.oldIndex < m_lightmapSetLayerHashes.size()
+                                       ? m_lightmapSetLayerHashes[item.oldIndex]
+                                       : std::vector<std::uint64_t>{});
             resolvedAliases.emplace(alias, textures.back());
             ++reusedCount;
             continue;
         }
 
+        const LightmapBudgetKey cacheKey(
+            item.hash, set.colors.front().width, set.colors.front().height,
+            set.textureLayerCount(), static_cast<std::uint32_t>(item.targetFormat),
+            item.stride, item.hasDirections, item.hasShadowMask);
+        gfx::TextureHandle cachedTexture;
+        if (takeCachedLightmapTexture(cacheKey, cachedTexture)) {
+            textures.push_back(cachedTexture);
+            layouts.push_back(item.layout);
+            hashes.push_back(item.hash);
+            layerHashes.push_back(asset::computeLightmapSetLayerHashes(set));
+            resolvedAliases.emplace(alias, cachedTexture);
+            adopted.push_back(cachedTexture);
+            continue;
+        }
+
         const std::vector<std::uint8_t>* packedPixels = nullptr;
-        std::vector<std::uint8_t> fallbackPixels;
+        std::shared_ptr<std::vector<std::uint8_t>> fallbackStorage;
+        std::shared_ptr<const void> packedOwner;
         if (set.packed && set.packed->valid && set.packed->contentHash == item.hash &&
             set.packed->format == item.targetFormat) {
             packedPixels = &set.packed->pixels;
+            packedOwner = set.packed;
             ++m_lightmapPackReuses;
         } else {
             ++m_lightmapPackComputes;
-            if (!asset::packLightmapSet(set, item.targetFormat, fallbackPixels)) {
+            fallbackStorage = std::make_shared<std::vector<std::uint8_t>>();
+            if (!asset::packLightmapSet(set, item.targetFormat, *fallbackStorage)) {
                 HBG_LOGW("lightmap: failed to pack layers for set {}", setIndex);
                 return fail();
             }
-            packedPixels = &fallbackPixels;
+            packedPixels = fallbackStorage.get();
+            packedOwner = fallbackStorage;
         }
         if (packedPixels->size() > UINT32_MAX) {
             HBG_LOGW("lightmap: set {} exceeds the upload size limit", setIndex);
@@ -1734,10 +2017,13 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
         if (rowBytes <= UINT16_MAX && set.textureLayerCount() != 0 &&
             packedPixels->size() % set.textureLayerCount() == 0) {
             for (std::size_t oldIndex = 0; oldIndex < m_lightmapTextures.size(); ++oldIndex) {
-                if (reusedOld[oldIndex] || !m_lightmapTextures[oldIndex].valid()) {
+                const gfx::TextureHandle candidate = m_lightmapTextures[oldIndex];
+                if (reusedOld[oldIndex] || !candidate.valid() ||
+                    reservedTextures.find(candidate) != reservedTextures.end() ||
+                    updatedTextures.find(candidate) != updatedTextures.end()) {
                     continue;
                 }
-                const gfx::Texture* oldTexture = resources.texture(m_lightmapTextures[oldIndex]);
+                const gfx::Texture* oldTexture = resources.texture(candidate);
                 if (oldTexture == nullptr) {
                     continue;
                 }
@@ -1752,31 +2038,60 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
         if (updateIndex < m_lightmapTextures.size()) {
             const gfx::TextureHandle texture = m_lightmapTextures[updateIndex];
             const std::size_t layerBytes = packedPixels->size() / static_cast<std::size_t>(set.textureLayerCount());
+            const std::vector<std::uint64_t> newLayerHashes =
+                asset::computeLightmapSetLayerHashes(set);
+            const std::vector<std::uint64_t>* oldLayerHashes =
+                updateIndex < m_lightmapSetLayerHashes.size()
+                    ? &m_lightmapSetLayerHashes[updateIndex]
+                    : nullptr;
+            const bool canSkipUnchangedLayers =
+                oldLayerHashes != nullptr &&
+                newLayerHashes.size() == set.textureLayerCount();
+            const std::vector<std::uint8_t> uploadMask =
+                canSkipUnchangedLayers
+                    ? asset::lightmapLayerUploadMask(*oldLayerHashes, newLayerHashes)
+                    : std::vector<std::uint8_t>(set.textureLayerCount(), 1);
+            if (packedOwner) {
+                ++m_lightmapUploadZeroCopy;
+            } else {
+                ++m_lightmapUploadCopied;
+            }
             bool updated = true;
+            std::uint64_t updatedLayers = 0;
+            std::uint64_t skippedLayers = 0;
             for (std::size_t layer = 0; layer < set.textureLayerCount(); ++layer) {
+                if (!uploadMask[layer]) {
+                    ++skippedLayers;
+                    continue;
+                }
                 if (!resources.updateTexture(texture, packedPixels->data() + layer * layerBytes,
                                              static_cast<std::uint32_t>(layerBytes), set.colors.front().width,
                                              set.colors.front().height, static_cast<std::uint16_t>(rowBytes),
-                                             static_cast<std::uint16_t>(layer))) {
+                                             static_cast<std::uint16_t>(layer), 0, 0, 0, packedOwner)) {
                     updated = false;
                     break;
                 }
+                ++updatedLayers;
             }
             if (!updated) {
                 HBG_LOGW("lightmap: failed to update the packed texture array for set {}", setIndex);
                 return fail();
             }
+            m_lightmapUploadLayers += updatedLayers;
+            m_lightmapUploadSkippedLayers += skippedLayers;
+            updatedTextures.insert(texture);
             reusedOld[updateIndex] = true;
             textures.push_back(texture);
             layouts.push_back(item.layout);
             hashes.push_back(item.hash);
+            layerHashes.push_back(newLayerHashes);
             resolvedAliases.emplace(alias, texture);
             ++updatedCount;
             HBG_LOGI("lightmap: packed array updated set={} colors={} directions={} "
-                     "shadowMasks={} stride={} layers={} size={}x{}",
+                     "shadowMasks={} stride={} layers={} uploaded={} skipped={} size={}x{}",
                      setIndex, set.colors.size(), item.hasDirections ? set.directions.size() : 0u,
                      item.hasShadowMask ? set.shadowMasks.size() : 0u, item.stride, set.textureLayerCount(),
-                     set.colors.front().width, set.colors.front().height);
+                     updatedLayers, skippedLayers, set.colors.front().width, set.colors.front().height);
             continue;
         }
 
@@ -1787,8 +2102,14 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
         desc.format = item.targetFormat;
         desc.data = packedPixels->data();
         desc.dataSize = static_cast<uint32_t>(packedPixels->size());
+        desc.dataOwner = packedOwner;
         desc.flags = BGFX_TEXTURE_NONE | BGFX_SAMPLER_UVW_CLAMP;
         desc.name = "lightmap.packed." + std::to_string(setIndex);
+        if (packedOwner) {
+            ++m_lightmapUploadZeroCopy;
+        } else {
+            ++m_lightmapUploadCopied;
+        }
         const gfx::TextureHandle texture = resources.createTexture(desc);
         if (!texture.valid()) {
             HBG_LOGW("lightmap: failed to create the packed texture array for set {}", setIndex);
@@ -1798,6 +2119,8 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
         textures.push_back(texture);
         layouts.push_back(item.layout);
         hashes.push_back(item.hash);
+        layerHashes.push_back(asset::computeLightmapSetLayerHashes(set));
+        m_lightmapUploadLayers += desc.layers;
         resolvedAliases.emplace(alias, texture);
         ++createdCount;
         HBG_LOGI("lightmap: packed array ready set={} colors={} directions={} shadowMasks={} "
@@ -1813,9 +2136,18 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
         }
     }
     std::unordered_set<gfx::TextureHandle, HandleHash> releasedTextures;
-    for (const gfx::TextureHandle texture : m_lightmapTextures) {
-        if (texture.valid() && keptTextures.find(texture) == keptTextures.end() &&
-            releasedTextures.insert(texture).second) {
+    for (std::size_t index = 0; index < m_lightmapTextures.size(); ++index) {
+        const gfx::TextureHandle texture = m_lightmapTextures[index];
+        if (!texture.valid() || keptTextures.find(texture) != keptTextures.end() ||
+            !releasedTextures.insert(texture).second) {
+            continue;
+        }
+        const Vec4 layout = index < m_lightmapSetLayouts.size()
+                                ? m_lightmapSetLayouts[index]
+                                : Vec4{};
+        const std::uint64_t hash =
+            index < m_lightmapSetHashes.size() ? m_lightmapSetHashes[index] : 0;
+        if (!cacheOrDestroyLightmapTexture(resources, texture, hash, layout)) {
             resources.destroyTexture(texture);
             ++releasedCount;
         }
@@ -1828,6 +2160,7 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
     m_lightmapTextures = std::move(textures);
     m_lightmapSetLayouts = std::move(layouts);
     m_lightmapSetHashes = std::move(hashes);
+    m_lightmapSetLayerHashes = std::move(layerHashes);
     m_lightmapParams = Vec4(static_cast<float>(maxStride), hasDirections ? 1.0f : 0.0f, hasShadowMask ? 1.0f : 0.0f,
                             static_cast<float>(sets.size()));
     HBG_LOGI("lightmap: packed arrays ready sets={} created={} updated={} reused={} aliased={} released={}",
@@ -1842,13 +2175,18 @@ bool ForwardRenderer::uploadLightmapResidencyIncremental(gfx::ResourceManager& r
         m_lightmapSetHashes.size() != totalSets) {
         return false;
     }
+    if (m_lightmapSetLayerHashes.size() != totalSets) {
+        m_lightmapSetLayerHashes.resize(totalSets);
+    }
 
     struct PendingUpload {
         std::size_t index = 0;
         gfx::TextureHandle texture{};
         Vec4 layout{};
         std::uint64_t hash = 0;
+        std::vector<std::uint64_t> layerHashes;
         bool owns = false;
+        bool created = false;
     };
     using IncrementalAliasKey = std::tuple<std::uint64_t, std::uint16_t, std::uint16_t,
                                            std::uint16_t, std::uint32_t, std::uint32_t, bool, bool>;
@@ -1920,23 +2258,47 @@ bool ForwardRenderer::uploadLightmapResidencyIncremental(gfx::ResourceManager& r
             upload.texture = resolved->second;
             upload.layout = layout;
             upload.hash = hash;
+            upload.layerHashes = asset::computeLightmapSetLayerHashes(set);
             pending.push_back(upload);
             ++m_lightmapTextureAliases;
             continue;
         }
 
+        const LightmapBudgetKey cacheKey(
+            hash, first.width, first.height, set.textureLayerCount(),
+            static_cast<std::uint32_t>(targetFormat),
+            static_cast<std::uint32_t>(layout.x + 0.5f), layout.y > 0.5f,
+            layout.z > 0.5f);
+        gfx::TextureHandle cachedTexture;
+        if (takeCachedLightmapTexture(cacheKey, cachedTexture)) {
+            PendingUpload upload;
+            upload.index = index;
+            upload.texture = cachedTexture;
+            upload.layout = layout;
+            upload.hash = hash;
+            upload.layerHashes = asset::computeLightmapSetLayerHashes(set);
+            upload.owns = true;
+            resolvedAliases.emplace(alias, cachedTexture);
+            pending.push_back(upload);
+            continue;
+        }
+
         const std::vector<std::uint8_t>* packedPixels = nullptr;
-        std::vector<std::uint8_t> fallbackPixels;
+        std::shared_ptr<std::vector<std::uint8_t>> fallbackStorage;
+        std::shared_ptr<const void> packedOwner;
         if (set.packed && set.packed->valid && set.packed->contentHash == hash && set.packed->format == targetFormat) {
             packedPixels = &set.packed->pixels;
+            packedOwner = set.packed;
             ++m_lightmapPackReuses;
         } else {
             ++m_lightmapPackComputes;
-            if (!asset::packLightmapSet(set, targetFormat, fallbackPixels)) {
+            fallbackStorage = std::make_shared<std::vector<std::uint8_t>>();
+            if (!asset::packLightmapSet(set, targetFormat, *fallbackStorage)) {
                 HBG_LOGW("lightmap: failed to pack layers for incremental set {}", index);
                 return fail();
             }
-            packedPixels = &fallbackPixels;
+            packedPixels = fallbackStorage.get();
+            packedOwner = fallbackStorage;
         }
         if (packedPixels->size() > UINT32_MAX || set.textureLayerCount() == 0 ||
             packedPixels->size() % set.textureLayerCount() != 0) {
@@ -1951,8 +2313,14 @@ bool ForwardRenderer::uploadLightmapResidencyIncremental(gfx::ResourceManager& r
         desc.format = targetFormat;
         desc.data = packedPixels->data();
         desc.dataSize = static_cast<uint32_t>(packedPixels->size());
+        desc.dataOwner = packedOwner;
         desc.flags = BGFX_TEXTURE_NONE | BGFX_SAMPLER_UVW_CLAMP;
         desc.name = "lightmap.packed." + std::to_string(index);
+        if (packedOwner) {
+            ++m_lightmapUploadZeroCopy;
+        } else {
+            ++m_lightmapUploadCopied;
+        }
         const gfx::TextureHandle texture = resources.createTexture(desc);
         if (!texture.valid()) {
             HBG_LOGW("lightmap: failed to create incremental packed texture for set {}", index);
@@ -1963,8 +2331,11 @@ bool ForwardRenderer::uploadLightmapResidencyIncremental(gfx::ResourceManager& r
         upload.texture = texture;
         upload.layout = layout;
         upload.hash = hash;
+        upload.layerHashes = asset::computeLightmapSetLayerHashes(set);
         upload.owns = true;
+        upload.created = true;
         resolvedAliases.emplace(alias, texture);
+        m_lightmapUploadLayers += desc.layers;
         pending.push_back(upload);
     }
 
@@ -1972,10 +2343,11 @@ bool ForwardRenderer::uploadLightmapResidencyIncremental(gfx::ResourceManager& r
         m_lightmapTextures[upload.index] = upload.texture;
         m_lightmapSetLayouts[upload.index] = upload.layout;
         m_lightmapSetHashes[upload.index] = upload.hash;
+        m_lightmapSetLayerHashes[upload.index] = upload.layerHashes;
     }
     std::uint64_t createdCount = 0;
     for (const PendingUpload& upload : pending) {
-        createdCount += upload.owns ? 1u : 0u;
+        createdCount += upload.created ? 1u : 0u;
     }
     m_lightmapTextureCreates += createdCount;
     ++m_lightmapResidentIncrementalUploads;
@@ -2039,24 +2411,62 @@ void ForwardRenderer::remapLightmapResidencyState(const RenderScene& scene) {
     m_lightmapActiveSetMask = std::move(active);
 }
 
-void ForwardRenderer::updateLightmapResidencyByteStats(const RenderScene& scene) {
+void ForwardRenderer::updateLightmapResidencyByteStats(gfx::ResourceManager& resources,
+                                                       const RenderScene& scene) {
     m_lightmapResidentBytes = 0;
     m_lightmapResidentPendingBytes = 0;
+    struct Entry {
+        std::uint64_t bytes = 0;
+        bool resident = false;
+    };
+    std::map<LightmapBudgetKey, Entry> unique;
+    std::vector<Entry> unkeyed;
     const std::size_t totalSets = std::min(scene.lightmapSets.size(), m_lightmapResidentSetMask.size());
     for (std::size_t index = 0; index < totalSets; ++index) {
         if (m_lightmapResidentSetMask[index] == 0) {
             continue;
         }
-        const std::uint64_t bytes = asset::lightmapSetUploadByteSize(scene.lightmapSets[index]);
-        if (index < m_lightmapTextures.size() && m_lightmapTextures[index].valid()) {
-            m_lightmapResidentBytes += bytes;
-        } else {
-            m_lightmapResidentPendingBytes += bytes;
+        const asset::LightmapSet& set = scene.lightmapSets[index];
+        std::uint64_t bytes = asset::lightmapSetUploadByteSize(set);
+        const bool resident =
+            index < m_lightmapTextures.size() && m_lightmapTextures[index].valid();
+        if (resident) {
+            const gfx::Texture* texture = resources.texture(m_lightmapTextures[index]);
+            if (texture != nullptr && texture->sizeBytes() != 0) {
+                bytes = texture->sizeBytes();
+            }
         }
+        LightmapBudgetKey key;
+        if (makeLightmapBudgetKey(set, key)) {
+            Entry& entry = unique[key];
+            if (resident || !entry.resident) {
+                entry.bytes = bytes;
+            }
+            entry.resident = entry.resident || resident;
+        } else {
+            unkeyed.push_back(Entry{bytes, resident});
+        }
+    }
+    const auto account = [&](const Entry& entry) {
+        if (entry.resident) {
+            m_lightmapResidentBytes += entry.bytes;
+        } else {
+            m_lightmapResidentPendingBytes += entry.bytes;
+        }
+    };
+    for (const auto& item : unique) {
+        account(item.second);
+    }
+    for (const Entry& entry : unkeyed) {
+        account(entry);
     }
 }
 
 void ForwardRenderer::updateLightmapResidency(gfx::ResourceManager& resources, const RenderScene& scene) {
+    if (m_lightmapTextureCacheTrimPending) {
+        trimLightmapTextureCache(resources);
+        m_lightmapTextureCacheTrimPending = false;
+    }
     if (scene.lightmapSets.empty()) {
         m_lightmapActiveSetMask.clear();
         m_lightmapResidentSetMask.clear();
@@ -2085,7 +2495,7 @@ void ForwardRenderer::updateLightmapResidency(gfx::ResourceManager& resources, c
         m_lightmapResidentSetMask.assign(totalSets, 1);
         m_lightmapResidencyDirty = false;
         m_lightmapResidentRestoreStalled = false;
-        updateLightmapResidencyByteStats(scene);
+        updateLightmapResidencyByteStats(resources, scene);
         return;
     }
 
@@ -2181,15 +2591,31 @@ void ForwardRenderer::updateLightmapResidency(gfx::ResourceManager& resources, c
         m_lightmapResidencyDirty || active != m_lightmapActiveSetMask ||
         m_lightmapResidentSetMask.size() != totalSets || retentionExpired;
     std::vector<std::uint8_t> resident;
+    const auto residentBytes = [&](const std::size_t index) -> std::uint64_t {
+        if (index < m_lightmapTextures.size() && m_lightmapTextures[index].valid()) {
+            const gfx::Texture* texture = resources.texture(m_lightmapTextures[index]);
+            if (texture != nullptr && texture->sizeBytes() != 0) {
+                return texture->sizeBytes();
+            }
+        }
+        return asset::lightmapSetUploadByteSize(scene.lightmapSets[index]);
+    };
     if (recomputeResident) {
         resident.assign(totalSets, 0);
         std::size_t activeCount = 0;
         std::uint64_t activeBytes = 0;
+        std::map<LightmapBudgetKey, bool> accountedKeys;
         for (std::size_t index = 0; index < totalSets; ++index) {
             resident[index] = active[index];
             if (active[index] != 0) {
                 ++activeCount;
-                activeBytes += asset::lightmapSetUploadByteSize(scene.lightmapSets[index]);
+                std::uint64_t bytes = residentBytes(index);
+                LightmapBudgetKey key;
+                if (makeLightmapBudgetKey(scene.lightmapSets[index], key) &&
+                    !accountedKeys.emplace(key, true).second) {
+                    bytes = 0;
+                }
+                activeBytes += bytes;
             }
         }
         if (activeCount < m_lightmapResidentSetBudget || m_lightmapResidentRetentionFrames != 0) {
@@ -2213,15 +2639,21 @@ void ForwardRenderer::updateLightmapResidency(gfx::ResourceManager& resources, c
                 if (!recent && retained >= maxRetain) {
                     break;
                 }
-                if (m_lightmapResidentByteBudget != 0) {
+                const std::uint64_t bytes = residentBytes(index);
+                LightmapBudgetKey key;
+                const bool duplicate = makeLightmapBudgetKey(scene.lightmapSets[index], key) &&
+                                       accountedKeys.find(key) != accountedKeys.end();
+                if (!duplicate && m_lightmapResidentByteBudget != 0) {
                     if (retainedBytes >= m_lightmapResidentByteBudget) {
                         break;
                     }
-                    const std::uint64_t bytes = asset::lightmapSetUploadByteSize(scene.lightmapSets[index]);
                     if (bytes > m_lightmapResidentByteBudget - retainedBytes) {
                         continue;
                     }
                     retainedBytes += bytes;
+                }
+                if (!duplicate && makeLightmapBudgetKey(scene.lightmapSets[index], key)) {
+                    accountedKeys.emplace(key, true);
                 }
                 resident[index] = 1;
                 ++retained;
@@ -2278,7 +2710,7 @@ void ForwardRenderer::updateLightmapResidency(gfx::ResourceManager& resources, c
         m_lightmapActiveSetMask = std::move(active);
         m_lightmapResidencyDirty = false;
         m_lightmapResidentRestoreStalled = pendingBefore != 0;
-        updateLightmapResidencyByteStats(scene);
+        updateLightmapResidencyByteStats(resources, scene);
         return;
     }
     bool incrementalEligible = !m_lightmapResidencyDirty && m_lightmapTextures.size() == totalSets &&
@@ -2308,7 +2740,7 @@ void ForwardRenderer::updateLightmapResidency(gfx::ResourceManager& resources, c
         }
     }
     m_lightmapResidentRestoreStalled = pendingAfter > 0 && pendingAfter >= pendingBefore;
-    updateLightmapResidencyByteStats(scene);
+    updateLightmapResidencyByteStats(resources, scene);
     HBG_LOGI("lightmap: residency sets={} active={} resident={} pending={} budget={}", totalSets, activeCount,
              residentCount, pendingAfter, m_lightmapResidentSetBudget);
 }
@@ -5939,10 +6371,19 @@ ForwardRenderer::FrameDiagnostics ForwardRenderer::frameDiagnostics() const {
     diagnostics.lightmapTextureReuses = m_lightmapTextureReuses;
     diagnostics.lightmapTextureAliases = m_lightmapTextureAliases;
     diagnostics.lightmapTextureReleases = m_lightmapTextureReleases;
+    diagnostics.lightmapTextureCacheHits = m_lightmapTextureCacheHits;
+    diagnostics.lightmapTextureCacheEvictions = m_lightmapTextureCacheEvictions;
+    diagnostics.lightmapTextureCacheSets =
+        static_cast<uint32_t>(m_lightmapTextureCache.size());
+    diagnostics.lightmapTextureCacheBytes = m_lightmapTextureCacheBytes;
     diagnostics.lightmapHashComputes = m_lightmapHashComputes;
     diagnostics.lightmapHashReuses = m_lightmapHashReuses;
     diagnostics.lightmapPackComputes = m_lightmapPackComputes;
     diagnostics.lightmapPackReuses = m_lightmapPackReuses;
+    diagnostics.lightmapUploadZeroCopy = m_lightmapUploadZeroCopy;
+    diagnostics.lightmapUploadCopied = m_lightmapUploadCopied;
+    diagnostics.lightmapUploadLayers = m_lightmapUploadLayers;
+    diagnostics.lightmapUploadSkippedLayers = m_lightmapUploadSkippedLayers;
     diagnostics.gbufferTargets = m_deferredActive ? static_cast<uint32_t>(m_gbufferTextures.size()) : 0u;
     diagnostics.deferred = m_deferredActive;
     diagnostics.stencil = m_deferredActive && selectDepthFormat() == gfx::TextureFormat::D24S8;
@@ -7680,6 +8121,7 @@ void ForwardRenderer::recordForwardFrame(RenderGraph& graph, FramePassResources&
                    resources.clusterLightList, resources.lightFptlBuffer, resources.lightClusterBuffer,
                    resources.directionalShadow, resources.punctualShadow, resources.areaShadow, resources.shadowContext,
                    resources.contactShadow, scene, false);
+    addPlanarLightPasses(graph, resources, scene);
     addSpritePass(graph, resources, scene);
     addForwardPass(graph, resources.color, resources.depth, resources.lightData, resources.lightList,
                    resources.clusterLightList, resources.lightFptlBuffer, resources.lightClusterBuffer,
@@ -7722,6 +8164,7 @@ void ForwardRenderer::recordDeferredFrame(RenderGraph& graph, FramePassResources
                    resources.clusterLightList, resources.lightFptlBuffer, resources.lightClusterBuffer,
                    resources.directionalShadow, resources.punctualShadow, resources.areaShadow, resources.shadowContext,
                    resources.contactShadow, scene, false, true);
+    addPlanarLightPasses(graph, resources, scene);
     addSpritePass(graph, resources, scene);
     addForwardPass(graph, resources.color, resources.depth, resources.lightData, resources.lightList,
                    resources.clusterLightList, resources.lightFptlBuffer, resources.lightClusterBuffer,
@@ -7860,6 +8303,177 @@ void ForwardRenderer::addExternalVideoPass(RenderGraph& graph,
     });
 }
 
+void ForwardRenderer::addPlanarLightPasses(RenderGraph& graph, const FramePassResources& resources,
+                                           const RenderScene& scene) {
+    m_planarFrame = {};
+    if (m_resources == nullptr || scene.sprites.empty() || scene.planarLights.empty() || !resources.color.valid()) {
+        return;
+    }
+    const gfx::ProgramHandle program =
+        m_shaderLibrary.program(shader::ProgramKey{shader::PassId::PlanarLight, 0, 0});
+    if (!program.valid()) {
+        return;
+    }
+
+    const SortedSprites sortedSprites = sortSpritesForRender(scene.sprites, m_viewState.cameraPosition());
+    if (sortedSprites.drawable.empty()) {
+        return;
+    }
+    const PlanarLightRuns runs = buildPlanarLightRuns(scene, sortedSprites.drawable);
+    if (runs.runs.empty()) {
+        return;
+    }
+
+    m_planarFrame.sortedSprites = sortedSprites;
+    m_planarFrame.runs = runs;
+    m_planarFrame.styleTextures.assign(
+        runs.runs.size(), std::array<RenderGraphTextureHandle, kMaxPlanarLightStyles>{});
+    bool anyStyleTexture = false;
+    const uint16_t width = m_viewState.renderWidth();
+    const uint16_t height = m_viewState.renderHeight();
+    for (std::size_t runIndex = 0; runIndex < runs.runs.size(); ++runIndex) {
+        const PlanarLightRun& run = runs.runs[runIndex];
+        const std::vector<PlanarLightStylePass> stylePasses = buildPlanarLightStylePasses(scene, run);
+        for (const PlanarLightStylePass& stylePass : stylePasses) {
+            gfx::TextureDesc desc;
+            desc.width = width;
+            desc.height = height;
+            desc.format = gfx::TextureFormat::RGBA8;
+            desc.renderTarget = true;
+            desc.flags = BGFX_SAMPLER_UVW_CLAMP;
+            desc.name = "planarLight.style" + std::to_string(stylePass.styleIndex) + ".run" +
+                        std::to_string(runIndex);
+            const RenderGraphTextureHandle styleTexture =
+                graph.createTexture(desc, "Planar Light " + desc.name);
+            if (!styleTexture.valid()) {
+                continue;
+            }
+
+            m_planarFrame.styleTextures[runIndex][stylePass.styleIndex] = styleTexture;
+            anyStyleTexture = true;
+            RenderGraphBuilder pass = graph.addRasterPass("Planar Light " + std::to_string(stylePass.styleIndex) +
+                                                          " Run " + std::to_string(runIndex));
+            pass.setColorAttachment(styleTexture);
+            pass.setViewSize(width, height);
+            pass.allowCulling(false);
+            pass.setRenderFunc([this, &scene, stylePass](RenderGraphContext& context) {
+                renderPlanarLightPass(context.encoder(), context.viewId(), context.frameBuffer(), scene,
+                                      stylePass);
+            });
+        }
+    }
+    m_planarFrame.active = anyStyleTexture;
+}
+
+void ForwardRenderer::renderPlanarLightPass(gfx::Encoder& encoder, bgfx::ViewId view,
+                                            gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+                                            const PlanarLightStylePass& stylePass) {
+    if (m_resources == nullptr) {
+        return;
+    }
+    const gfx::ProgramHandle program =
+        m_shaderLibrary.program(shader::ProgramKey{shader::PassId::PlanarLight, 0, 0});
+    if (!program.valid()) {
+        return;
+    }
+
+    encoder.setViewRect(view, 0, 0, m_viewState.renderWidth(), m_viewState.renderHeight());
+    encoder.setViewFrameBuffer(view, frameBuffer);
+    encoder.setViewTransform(view, m_viewState.constants().view.data(), m_viewState.constants().proj.data());
+    encoder.setViewClear(view, BGFX_CLEAR_COLOR, packPlanarColor(stylePass.clearColor), 1.0f, 0);
+    encoder.setStencil(BGFX_STENCIL_NONE);
+    m_globalBinder.upload(m_globalUniforms);
+
+    const std::uint32_t styleIndex = stylePass.styleIndex;
+    const PlanarLightStyle& style = scene.planarLightStyles[styleIndex];
+    for (const std::uint32_t lightIndex : stylePass.lightIndices) {
+        if (lightIndex >= scene.planarLights.size()) {
+            continue;
+        }
+        const PlanarLight& light = scene.planarLights[lightIndex];
+        if (light.vertexCount == 0 || light.indexCount == 0) {
+            continue;
+        }
+        const std::uint64_t vertexEnd = static_cast<std::uint64_t>(light.vertexOffset) + light.vertexCount;
+        const std::uint64_t indexEnd = static_cast<std::uint64_t>(light.indexOffset) + light.indexCount;
+        if (vertexEnd > scene.planarLightVertices.size() || indexEnd > scene.planarLightIndices.size()) {
+            continue;
+        }
+        if (bgfx::getAvailTransientVertexBuffer(light.vertexCount, kPlanarLightPassLayout) < light.vertexCount ||
+            bgfx::getAvailTransientIndexBuffer(light.indexCount, true) < light.indexCount) {
+            continue;
+        }
+
+        bgfx::TransientVertexBuffer vertexBuffer{};
+        bgfx::TransientIndexBuffer indexBuffer{};
+        bgfx::allocTransientVertexBuffer(&vertexBuffer, light.vertexCount, kPlanarLightPassLayout);
+        bgfx::allocTransientIndexBuffer(&indexBuffer, light.indexCount, true);
+        if (vertexBuffer.data == nullptr || indexBuffer.data == nullptr) {
+            continue;
+        }
+
+        auto* vertices = reinterpret_cast<PlanarLightPassVertex*>(vertexBuffer.data);
+        auto* indices = reinterpret_cast<std::uint32_t*>(indexBuffer.data);
+        for (std::uint32_t index = 0; index < light.vertexCount; ++index) {
+            const PlanarLightVertex& source = scene.planarLightVertices[light.vertexOffset + index];
+            PlanarLightPassVertex& destination = vertices[index];
+            destination.x = source.position.x;
+            destination.y = source.position.y;
+            destination.z = source.position.z;
+            destination.r = source.color.x;
+            destination.g = source.color.y;
+            destination.b = source.color.z;
+            destination.a = source.color.w;
+            destination.u = source.uv.x;
+            destination.v = source.uv.y;
+        }
+
+        bool validIndices = true;
+        for (std::uint32_t index = 0; index < light.indexCount; ++index) {
+            const std::uint32_t globalIndex = scene.planarLightIndices[light.indexOffset + index];
+            if (globalIndex < light.vertexOffset || globalIndex >= vertexEnd) {
+                validIndices = false;
+                break;
+            }
+            indices[index] = globalIndex - light.vertexOffset;
+        }
+        if (!validIndices) {
+            continue;
+        }
+
+        const float intensity = std::max(light.intensity * light.color.w, 0.0f);
+        const Vec4 color(light.color.x * intensity, light.color.y * intensity, light.color.z * intensity, 1.0f);
+        const float innerRadius =
+            light.pointOuterRadius > 1.0e-4f
+                ? std::clamp(light.pointInnerRadius / light.pointOuterRadius, 0.0f, 0.9999f)
+                : 0.0f;
+        float innerAngle = std::clamp(light.pointInnerAngleRadians / 3.14159265358979323846f, 0.0f, 2.0f);
+        float outerAngle = std::clamp(light.pointOuterAngleRadians / 3.14159265358979323846f, 0.0f, 2.0f);
+        outerAngle = std::max(innerAngle, outerAngle);
+        const Vec4 params(light.falloffIntensity, light.falloffDistance, static_cast<float>(light.shape),
+                          static_cast<float>(style.blendMode));
+        const Vec4 point(innerRadius, light.pointOuterRadius, innerAngle, outerAngle);
+
+        encoder.setUniform(m_planarColorUniform, &color);
+        encoder.setUniform(m_planarParamsUniform, &params);
+        encoder.setUniform(m_planarPointUniform, &point);
+        encoder.setUniform(m_planarModelUniform, light.world.data());
+        const Mat4 worldToLight = inverse(light.world);
+        encoder.setUniform(m_planarWorldToLightUniform, worldToLight.data());
+
+        const uint64_t blendState =
+            light.overlapOperation == PlanarLightOverlapOperation::Additive
+                ? BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_ONE)
+                : BGFX_STATE_BLEND_FUNC_SEPARATE(BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA,
+                                                BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
+        encoder.setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_MSAA | blendState);
+        bgfx::setVertexBuffer(0, &vertexBuffer);
+        bgfx::setIndexBuffer(&indexBuffer);
+        encoder.submit(view, program);
+    }
+    encoder.touch(view);
+}
+
 void ForwardRenderer::addSpritePass(RenderGraph& graph, const FramePassResources& resources, const RenderScene& scene) {
     if (scene.sprites.empty() || !resources.color.valid() || !resources.depth.valid()) {
         return;
@@ -7867,17 +8481,41 @@ void ForwardRenderer::addSpritePass(RenderGraph& graph, const FramePassResources
     if (!m_shaderLibrary.program(shader::ProgramKey{shader::PassId::Sprite, 0, 0}).valid()) {
         return;
     }
+    const PlanarLightFrame* planarFrame = m_planarFrame.active ? &m_planarFrame : nullptr;
     const bool hasMaskSources =
         std::any_of(scene.sprites.begin(), scene.sprites.end(),
                     [](const Sprite& sprite) { return sprite.maskSource; });
     RenderGraphBuilder pass = graph.addRasterPass("Sprites");
     pass.setColorAttachment(resources.color);
     pass.readTexture(resources.depth);
+    if (planarFrame != nullptr) {
+        for (const std::array<RenderGraphTextureHandle, kMaxPlanarLightStyles>& styleTextures :
+             planarFrame->styleTextures) {
+            for (const RenderGraphTextureHandle styleTexture : styleTextures) {
+                if (styleTexture.valid()) {
+                    pass.readTexture(styleTexture);
+                }
+            }
+        }
+    }
     pass.setDepthAttachment(resources.depth, 0, !hasMaskSources);
     pass.allowCulling(false);
-    pass.setRenderFunc([this, &scene, resources](RenderGraphContext& context) {
+    pass.setRenderFunc([this, &scene, resources, planarFrame](RenderGraphContext& context) {
+        std::vector<std::array<gfx::TextureHandle, kMaxPlanarLightStyles>> resolvedStyleTextures;
+        if (planarFrame != nullptr) {
+            resolvedStyleTextures.resize(planarFrame->styleTextures.size());
+            for (std::size_t runIndex = 0; runIndex < planarFrame->styleTextures.size(); ++runIndex) {
+                for (std::size_t styleIndex = 0; styleIndex < kMaxPlanarLightStyles; ++styleIndex) {
+                    const RenderGraphTextureHandle styleTexture = planarFrame->styleTextures[runIndex][styleIndex];
+                    if (styleTexture.valid()) {
+                        resolvedStyleTextures[runIndex][styleIndex] = context.texture(styleTexture);
+                    }
+                }
+            }
+        }
         renderSpritePass(context.encoder(), context.viewId(), context.frameBuffer(), scene,
-                         context.texture(resources.depth));
+                         context.texture(resources.depth), planarFrame,
+                         planarFrame != nullptr ? &resolvedStyleTextures : nullptr);
     });
 }
 
@@ -8600,7 +9238,7 @@ bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view,
     const bool lightmapped = (first.instancePropertyMask & kInstanceLightmapPropertyMask) != 0;
     bool apv = m_apvGpuActive && !lightmapped &&
                sourceMaterial.type != asset::MaterialType::Unlit &&
-               (material.variantKey & shader::kMaterialVariantMask) == 0 &&
+               sourceMaterial.alphaMode != asset::AlphaMode::Blend &&
                (!propertyInstanced || propertyTexture);
     const shader::PassId pass =
         forwardProgramPass(sourceMaterial, true, propertyInstanced, propertyTexture, lightmapped);
@@ -8679,7 +9317,7 @@ bool ForwardRenderer::drawForwardBatch(gfx::Encoder& encoder, bgfx::ViewId view,
         m_pipelineSettings.supportLightLayers ? first.lightLayerMask : kRenderingLayersMask;
     m_objectUniforms.lightLayerMask =
         Vec4(static_cast<float>(objectLayerMask), sourceMaterial.alphaMode == asset::AlphaMode::Mask ? 1.0f : 0.0f,
-             0.0f, 0.0f);
+             forwardMaterialFlags(material.variantKey), 0.0f);
     m_objectBinder.upload(m_objectUniforms);
     m_materialBinder.upload(material.uniforms);
     encoder.setTexture(0, m_materialSamplers.baseColorMap, material.baseColorTexture);
@@ -9822,7 +10460,7 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
         const bool lightmapped = (item.instancePropertyMask & kInstanceLightmapPropertyMask) != 0;
         bool apv = m_apvGpuActive && !lightmapped && !item.transparent &&
                    material.type != asset::MaterialType::Unlit &&
-                   (gpuMaterial.variantKey & shader::kMaterialVariantMask) == 0 &&
+                   material.alphaMode != asset::AlphaMode::Blend &&
                    (!propertyInstanced || item.instancePropertyTexture);
         const shader::PassId forwardPass = forwardProgramPass(material, item.persistentInstances, propertyInstanced,
                                                               item.instancePropertyTexture, lightmapped);
@@ -9859,7 +10497,8 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
             objectLayerMask = kRenderingLayersMask;
         }
         m_objectUniforms.lightLayerMask =
-            Vec4(static_cast<float>(objectLayerMask), material.alphaMode == asset::AlphaMode::Mask ? 1.0f : 0.0f, 0.0f,
+            Vec4(static_cast<float>(objectLayerMask), material.alphaMode == asset::AlphaMode::Mask ? 1.0f : 0.0f,
+                 forwardMaterialFlags(gpuMaterial.variantKey),
                  m_pipelineSettings.supportLightLayers ? 1.0f : 0.0f);
         m_objectBinder.upload(m_objectUniforms);
         m_globalBinder.upload(m_globalUniforms);
@@ -10005,58 +10644,64 @@ void ForwardRenderer::renderWireframePass(gfx::Encoder& encoder, bgfx::ViewId vi
     }
 }
 
-void ForwardRenderer::renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
-                                       const RenderScene& scene, gfx::TextureHandle sceneDepth) {
+void ForwardRenderer::renderSpritePass(
+    gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+    gfx::TextureHandle sceneDepth, const PlanarLightFrame* planarFrame,
+    const std::vector<std::array<gfx::TextureHandle, kMaxPlanarLightStyles>>* styleTextures) {
     if (m_resources == nullptr || scene.sprites.empty()) {
         return;
     }
-    const gfx::ProgramHandle program = m_shaderLibrary.program(shader::ProgramKey{shader::PassId::Sprite, 0, 0});
-    if (!program.valid()) {
+    const gfx::ProgramHandle unlitProgram =
+        m_shaderLibrary.program(shader::ProgramKey{shader::PassId::Sprite, 0, 0});
+    if (!unlitProgram.valid()) {
         return;
     }
+    const gfx::ProgramHandle litProgram =
+        planarFrame != nullptr
+            ? m_shaderLibrary.program(shader::ProgramKey{shader::PassId::SpritePlanarLit, 0, 0})
+            : gfx::ProgramHandle{};
+    const bool planarActive = planarFrame != nullptr && planarFrame->active && styleTextures != nullptr &&
+                              litProgram.valid();
 
-    std::vector<const Sprite*> sorted;
-    std::vector<const Sprite*> maskSources;
-    sorted.reserve(scene.sprites.size());
-    for (const Sprite& sprite : scene.sprites) {
-        if (sprite.imageIndex < 0 || sprite.size.x <= 0.0f || sprite.size.y <= 0.0f) {
-            continue;
-        }
-        if (sprite.maskSource) {
-            maskSources.push_back(&sprite);
-        } else {
-            sorted.push_back(&sprite);
-        }
-    }
-    if (sorted.empty() && maskSources.empty()) {
+    const SortedSprites sortedSprites =
+        planarActive ? planarFrame->sortedSprites
+                     : sortSpritesForRender(scene.sprites, m_viewState.cameraPosition());
+    if (sortedSprites.drawable.empty() && sortedSprites.maskSources.empty()) {
         return;
     }
-
-    const Vec3 cameraPosition = m_viewState.cameraPosition();
-    const auto distanceSquared = [&cameraPosition](const Sprite& sprite) {
-        const Vec3 position = sprite.customSortPosition
-                                  ? sprite.sortPosition
-                                  : Vec3(sprite.world.values[12], sprite.world.values[13], sprite.world.values[14]);
-        const Vec3 delta{position.x - cameraPosition.x, position.y - cameraPosition.y, position.z - cameraPosition.z};
-        return delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
-    };
-    std::stable_sort(sorted.begin(), sorted.end(), [&distanceSquared](const Sprite* lhs, const Sprite* rhs) {
-        if (lhs->sortingLayer != rhs->sortingLayer) {
-            return lhs->sortingLayer < rhs->sortingLayer;
-        }
-        if (lhs->sortingOrder != rhs->sortingOrder) {
-            return lhs->sortingOrder < rhs->sortingOrder;
-        }
-        if (lhs->rendererPriority != rhs->rendererPriority) {
-            return lhs->rendererPriority > rhs->rendererPriority;
-        }
-        return distanceSquared(*lhs) > distanceSquared(*rhs);
-    });
+    const std::vector<const Sprite*>& sorted = sortedSprites.drawable;
+    const std::vector<const Sprite*>& maskSources = sortedSprites.maskSources;
     const auto sameSpriteBindings = [](const Sprite& lhs, const Sprite& rhs) {
         return lhs.secondaryMask == rhs.secondaryMask &&
                lhs.secondaryImageIndices == rhs.secondaryImageIndices &&
                lhs.maskMode == rhs.maskMode && lhs.maskDepth == rhs.maskDepth;
     };
+
+    std::vector<int> runForSprite;
+    std::vector<std::uint8_t> runHasStyle;
+    if (planarActive) {
+        runForSprite.assign(sorted.size(), -1);
+        runHasStyle.assign(planarFrame->runs.runs.size(), 0);
+        for (std::size_t runIndex = 0; runIndex < planarFrame->runs.runs.size(); ++runIndex) {
+            if (runIndex >= styleTextures->size()) {
+                continue;
+            }
+            bool hasStyle = false;
+            for (const gfx::TextureHandle styleTexture : (*styleTextures)[runIndex]) {
+                hasStyle = hasStyle || styleTexture.valid();
+            }
+            if (!hasStyle) {
+                continue;
+            }
+            runHasStyle[runIndex] = 1;
+            const PlanarLightRun& run = planarFrame->runs.runs[runIndex];
+            const std::size_t begin = std::min<std::size_t>(run.spriteBegin, sorted.size());
+            const std::size_t end = std::min<std::size_t>(run.spriteEnd, sorted.size());
+            for (std::size_t index = begin; index < end; ++index) {
+                runForSprite[index] = static_cast<int>(runIndex);
+            }
+        }
+    }
 
     encoder.setViewRect(view, 0, 0, m_viewState.renderWidth(), m_viewState.renderHeight());
     encoder.setViewFrameBuffer(view, frameBuffer);
@@ -10102,7 +10747,7 @@ void ForwardRenderer::renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
             encoder.setTexture(0, sampler, texture, BGFX_SAMPLER_UVW_CLAMP);
             bgfx::setVertexBuffer(0, &vertexBuffer);
             bgfx::setIndexBuffer(&indexBuffer);
-            encoder.submit(view, program);
+            encoder.submit(view, unlitProgram);
         }
         encoder.setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_MSAA |
                          BGFX_STATE_DEPTH_TEST_LEQUAL |
@@ -10113,10 +10758,15 @@ void ForwardRenderer::renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
     }
 
     for (std::size_t begin = 0; begin < sorted.size();) {
+        const int runIndex = planarActive ? runForSprite[begin] : -1;
+        const bool usePlanar = planarActive && runIndex >= 0 &&
+                               static_cast<std::size_t>(runIndex) < runHasStyle.size() &&
+                               runHasStyle[static_cast<std::size_t>(runIndex)] != 0;
         const int imageIndex = sorted[begin]->imageIndex;
         std::size_t end = begin;
         while (end < sorted.size() && sorted[end]->imageIndex == imageIndex &&
-               sameSpriteBindings(*sorted[begin], *sorted[end])) {
+               sameSpriteBindings(*sorted[begin], *sorted[end]) &&
+               (!planarActive || runForSprite[end] == runIndex)) {
             ++end;
         }
         const std::uint32_t count = static_cast<std::uint32_t>(end - begin);
@@ -10172,10 +10822,40 @@ void ForwardRenderer::renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
         } else {
             encoder.setStencil(BGFX_STENCIL_NONE);
         }
+
+        if (usePlanar) {
+            const auto& runStyleTextures = (*styleTextures)[static_cast<std::size_t>(runIndex)];
+            gfx::TextureHandle fallback;
+            for (const gfx::TextureHandle styleTexture : runStyleTextures) {
+                if (styleTexture.valid()) {
+                    fallback = styleTexture;
+                    break;
+                }
+            }
+            for (std::size_t styleIndex = 0; styleIndex < kMaxPlanarLightStyles; ++styleIndex) {
+                const bool styleActive = runStyleTextures[styleIndex].valid();
+                const gfx::TextureHandle styleTexture =
+                    styleActive ? runStyleTextures[styleIndex] : fallback;
+                if (styleTexture.valid() && m_planarStyleSamplers[styleIndex].valid()) {
+                    encoder.setTexture(static_cast<std::uint8_t>(10U + styleIndex),
+                                       m_planarStyleSamplers[styleIndex], styleTexture, BGFX_SAMPLER_UVW_CLAMP);
+                }
+                Vec4 styleParams(0.0f, 0.0f, 0.0f, 0.0f);
+                if (styleActive) {
+                    const PlanarLightStyle& style = scene.planarLightStyles[styleIndex];
+                    const Vec2 factors = planarBlendFactors(style.blendMode);
+                    styleParams = Vec4(factors.x, factors.y, static_cast<float>(style.maskChannel), 0.0f);
+                }
+                if (m_planarStyleUniforms[styleIndex].valid()) {
+                    encoder.setUniform(m_planarStyleUniforms[styleIndex], &styleParams);
+                }
+            }
+        }
+
         encoder.setTexture(0, sampler, texture, BGFX_SAMPLER_UVW_CLAMP);
         bgfx::setVertexBuffer(0, &vertexBuffer);
         bgfx::setIndexBuffer(&indexBuffer);
-        encoder.submit(view, program);
+        encoder.submit(view, usePlanar ? litProgram : unlitProgram);
         begin = end;
     }
 }
@@ -11582,9 +12262,11 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
             resources.destroyTexture(texture);
         }
     }
+    clearLightmapTextureCache(resources);
     m_lightmapTextures.clear();
     m_lightmapSetLayouts.clear();
     m_lightmapSetHashes.clear();
+    m_lightmapSetLayerHashes.clear();
     m_lightmapActiveSetMask.clear();
     m_lightmapResidentSetMask.clear();
     m_lightmapLastActiveFrame.clear();
@@ -11597,10 +12279,18 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
     m_lightmapTextureReuses = 0;
     m_lightmapTextureAliases = 0;
     m_lightmapTextureReleases = 0;
+    m_lightmapTextureCacheHits = 0;
+    m_lightmapTextureCacheEvictions = 0;
+    m_lightmapTextureCacheBytes = 0;
+    m_lightmapTextureCacheTrimPending = false;
     m_lightmapHashComputes = 0;
     m_lightmapHashReuses = 0;
     m_lightmapPackComputes = 0;
     m_lightmapPackReuses = 0;
+    m_lightmapUploadZeroCopy = 0;
+    m_lightmapUploadCopied = 0;
+    m_lightmapUploadLayers = 0;
+    m_lightmapUploadSkippedLayers = 0;
     if (m_lightmapFallback.valid()) {
         resources.destroyTexture(m_lightmapFallback);
         m_lightmapFallback = {};
@@ -11822,6 +12512,23 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
         if (sampler.valid()) {
             resources.destroyUniform(sampler);
             sampler = {};
+        }
+    }
+    for (gfx::UniformHandle* uniform : {&m_planarColorUniform, &m_planarParamsUniform, &m_planarPointUniform,
+                                        &m_planarModelUniform, &m_planarWorldToLightUniform}) {
+        if (uniform->valid()) {
+            resources.destroyUniform(*uniform);
+            *uniform = {};
+        }
+    }
+    for (std::size_t index = 0; index < m_planarStyleSamplers.size(); ++index) {
+        if (m_planarStyleSamplers[index].valid()) {
+            resources.destroyUniform(m_planarStyleSamplers[index]);
+            m_planarStyleSamplers[index] = {};
+        }
+        if (m_planarStyleUniforms[index].valid()) {
+            resources.destroyUniform(m_planarStyleUniforms[index]);
+            m_planarStyleUniforms[index] = {};
         }
     }
     if (m_normalSampler.valid()) {

@@ -46,6 +46,8 @@ struct Sprite {
     float maskCutoff = 0.5f;
     SpriteMaskMode maskMode = SpriteMaskMode::None;
     std::uint8_t maskDepth = 0;
+    bool lit = true;
+    std::uint16_t lightLayerMask = 0xffffu;
 };
 
 } // namespace hbg::render

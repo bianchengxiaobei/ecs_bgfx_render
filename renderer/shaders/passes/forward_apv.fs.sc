@@ -14,12 +14,22 @@ void main()
                                                  v_texcoord0, viewSign);
     surfaceData.lightLayerMask = u_object_lightLayerMask.x;
 
-#ifdef ALPHA_CLIP
-    if (surfaceData.alpha < u_material_metallicRoughness.w)
+    hbgApplyApvMaskMap(surfaceData, v_texcoord0);
+    const int materialFlags = int(u_object_lightLayerMask.z + 0.5);
+    if ((materialFlags & 1) != 0)
+    {
+        hbgApplyApvDoubleSided(surfaceData, viewSign);
+    }
+
+    const vec2 contactShadowData = hbgSampleContactShadow(gl_FragCoord.xy * u_global_screenSize.zw);
+    surfaceData.contactShadowMask = contactShadowData.x;
+    surfaceData.contactShadowFade = contactShadowData.y;
+
+    if (u_object_lightLayerMask.y > 0.5 &&
+        surfaceData.alpha < u_material_metallicRoughness.w)
     {
         discard;
     }
-#endif
 
     const float shadowVisibility = hbgSampleDirectionalShadow(v_worldPos, surfaceData.normalWS);
     vec3 color = hbgEvaluateLightLoop(surfaceData, viewWS, v_worldPos, shadowVisibility) +
@@ -27,7 +37,7 @@ void main()
 
     bool apvValid = false;
     const vec3 apvIrradiance =
-        hbgSampleApvIrradiance(v_worldPos, surfaceData.normalWS, apvValid);
+        hbgSampleApvIrradiance(v_worldPos, surfaceData.normalWS, viewWS, apvValid);
     if (apvValid)
     {
         const vec3 baseAmbient =

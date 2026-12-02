@@ -17,6 +17,9 @@ add_executable(hbg_tests
     render/test_lighting.cpp
     render/test_light_list.cpp
     render/test_local_fog_volume.cpp
+    render/test_planar_light.cpp
+    render/test_planar_light_mesh.cpp
+    render/test_planar_light_style.cpp
     render/test_post_process.cpp
     render/test_reflection_probe.cpp
     render/test_prepass.cpp

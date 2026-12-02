@@ -78,6 +78,12 @@ enum class PassId : uint8_t {
     DebugGBuffer,
     Wireframe,
     Sprite,
+    SpritePlanarNormal,
+    SpritePlanarLit,
+    PlanarLight,
+    PlanarLightVolume,
+    PlanarShadow,
+    PlanarShadowVolume,
     GBuffer,
     GBufferInstanced,
     GBufferPropertyInstanced,
@@ -157,6 +163,10 @@ constexpr uint32_t instancePropertyVariant(uint64_t materialKey) {
     const uint32_t key = static_cast<uint32_t>(materialKey);
     return (key & (MaterialVariantNormalMap | MaterialVariantMaskMap)) |
            ((key & MaterialVariantDoubleSided) >> 1);
+}
+
+constexpr uint32_t apvVariant(uint64_t materialKey) {
+    return (static_cast<uint32_t>(materialKey) & MaterialVariantNormalMap) != 0 ? 1u : 0u;
 }
 
 static_assert(instancePropertyVariant(MaterialVariantNone) == 0);

@@ -444,11 +444,11 @@ hbg::asset::ImageAsset makeLightmapImage(std::uint32_t size = 8, float tint = 1.
     return image;
 }
 
-hbg::asset::ImageAsset makeLightmapDirectionImage() {
+hbg::asset::ImageAsset makeLightmapDirectionImage(std::uint32_t size = 8) {
     hbg::asset::ImageAsset image;
     image.name = "smoke_lightmap_direction";
-    image.width = 8;
-    image.height = 8;
+    image.width = size;
+    image.height = size;
     image.format = hbg::gfx::TextureFormat::RGBA32F;
     image.pixels.resize(static_cast<std::size_t>(image.width) * image.height * 16u);
     auto* texels = reinterpret_cast<float*>(image.pixels.data());
@@ -467,11 +467,11 @@ hbg::asset::ImageAsset makeLightmapDirectionImage() {
     return image;
 }
 
-hbg::asset::ImageAsset makeLightmapShadowMaskImage() {
+hbg::asset::ImageAsset makeLightmapShadowMaskImage(std::uint32_t size = 8) {
     hbg::asset::ImageAsset image;
     image.name = "smoke_lightmap_shadow_mask";
-    image.width = 8;
-    image.height = 8;
+    image.width = size;
+    image.height = size;
     image.format = hbg::gfx::TextureFormat::RGBA32F;
     image.pixels.resize(static_cast<std::size_t>(image.width) * image.height * 16u);
     auto* texels = reinterpret_cast<float*>(image.pixels.data());
@@ -530,10 +530,14 @@ hbg::ecs_lighting::LightProbeVolume makeLightProbeVolume() {
     return volume;
 }
 
-hbg::ecs_lighting::ApvVolume makeApvVolume(const hbg::Vec3 color, const bool gradient) {
+hbg::ecs_lighting::ApvVolume makeApvVolume(const hbg::Vec3 color, const bool gradient,
+                                           const bool l2) {
     hbg::ecs_lighting::ApvVolume volume;
     volume.name = "smoke";
-    volume.header.shBands = 1;
+    volume.header.shBands = l2 ? 2 : 1;
+    if (l2) {
+        volume.header.flags |= hbg::ecs_lighting::ApvFlagHasL2;
+    }
     volume.header.simplificationLevels = 2;
     volume.header.minDistanceBetweenProbes = gradient ? 0.5f : 1000.0f;
     volume.header.min = gradient ? hbg::Vec3(-8.0f, -8.0f, -8.0f)
@@ -560,6 +564,17 @@ hbg::ecs_lighting::ApvVolume makeApvVolume(const hbg::Vec3 color, const bool gra
     brick.subdivisionLevel = 2;
     volume.bricks.push_back(brick);
 
+    const auto makeProbe = [l2](const hbg::Vec3 probeColor, const float fx, const float fy,
+                                const float fz) {
+        hbg::ecs::SHCoefficients sh = hbg::ecs_lighting::makeConstantSH(probeColor);
+        if (l2) {
+            sh.sh[3] = hbg::Vec4(0.08f + 0.04f * fx, 0.03f * fy, 0.02f, 0.01f);
+            sh.sh[4] = hbg::Vec4(0.02f, 0.05f + 0.03f * fz, 0.04f, -0.01f);
+            sh.sh[5] = hbg::Vec4(-0.01f, 0.03f, 0.06f, 0.02f);
+            sh.sh[6] = hbg::Vec4(0.03f, -0.02f, 0.04f, 1.0f);
+        }
+        return sh;
+    };
     if (gradient) {
         for (std::uint32_t z = 0; z < 4; ++z) {
             for (std::uint32_t y = 0; y < 4; ++y) {
@@ -567,17 +582,18 @@ hbg::ecs_lighting::ApvVolume makeApvVolume(const hbg::Vec3 color, const bool gra
                     const float fx = static_cast<float>(x) / 3.0f;
                     const float fy = static_cast<float>(y) / 3.0f;
                     const float fz = static_cast<float>(z) / 3.0f;
-                    volume.probes.push_back(hbg::ecs_lighting::makeConstantSH(
+                    volume.probes.push_back(makeProbe(
                         hbg::Vec3(0.10f + 1.50f * fx + 0.20f * fy,
                                   0.10f + 1.50f * fy + 0.20f * fz,
-                                  0.10f + 1.50f * fz + 0.20f * fx)));
+                                  0.10f + 1.50f * fz + 0.20f * fx),
+                        fx, fy, fz));
                 }
             }
         }
     } else {
-        volume.probes.assign(
-            hbg::ecs_lighting::kApvProbesPerBrick,
-            hbg::ecs_lighting::makeConstantSH(color));
+        for (std::uint32_t index = 0; index < hbg::ecs_lighting::kApvProbesPerBrick; ++index) {
+            volume.probes.push_back(makeProbe(color, 0.0f, 0.0f, 0.0f));
+        }
     }
     volume.validity.assign(hbg::ecs_lighting::kApvProbesPerBrick, 255);
     return volume;
@@ -601,7 +617,14 @@ void appendApvStreamingCell(hbg::ecs_lighting::ApvVolume& volume,
     volume.bricks.push_back(brick);
 
     for (std::uint32_t index = 0; index < hbg::ecs_lighting::kApvProbesPerBrick; ++index) {
-        volume.probes.push_back(hbg::ecs_lighting::makeConstantSH(color));
+        hbg::ecs::SHCoefficients sh = hbg::ecs_lighting::makeConstantSH(color);
+        if (volume.header.shBands > 1) {
+            sh.sh[3] = hbg::Vec4(0.08f, 0.0f, 0.02f, 0.01f);
+            sh.sh[4] = hbg::Vec4(0.02f, 0.05f, 0.04f, -0.01f);
+            sh.sh[5] = hbg::Vec4(-0.01f, 0.03f, 0.06f, 0.02f);
+            sh.sh[6] = hbg::Vec4(0.03f, -0.02f, 0.04f, 1.0f);
+        }
+        volume.probes.push_back(sh);
         volume.validity.push_back(255);
     }
     volume.header.cellCounts[0] = std::max(volume.header.cellCounts[0], cellX + 1u);
@@ -869,6 +892,7 @@ int main(int argc, char** argv) {
     std::string mode = "ecs";
     std::string screenshot;
     bool shadows = false;
+    bool contactShadows = false;
     bool punctualShadow = false;
     bool gpuShadow = false;
     bool deferred = false;
@@ -888,7 +912,13 @@ int main(int argc, char** argv) {
     bool lightmapSparse = false;
     bool lightmapUpdateTest = false;
     bool lightmapUpdateApplied = false;
+    bool lightmapPackFallbackTest = false;
+    bool lightmapPackFallbackApplied = false;
     bool lightmapAliasTest = false;
+    bool lightmapAliasBudgetTest = false;
+    bool lightmapAliasUpdateTest = false;
+    bool lightmapAliasUpdateAllTest = false;
+    bool lightmapAliasUpdateApplied = false;
     bool lightmapAliasTrimmed = false;
     bool lightmapResidencyTest = false;
     bool lightmapResidencyRestoreTest = false;
@@ -897,6 +927,12 @@ int main(int argc, char** argv) {
     bool lightmapResidencyRetentionExpiryTest = false;
     bool lightmapResidencyReorderTest = false;
     bool lightmapReorderApplied = false;
+    bool lightmapTextureCacheTest = false;
+    bool lightmapTextureCacheEvictionTest = false;
+    bool lightmapTextureCacheShrinkTest = false;
+    bool lightmapTextureCacheShrunk = false;
+    bool lightmapTextureCacheBudgetSpecified = false;
+    std::uint32_t lightmapTextureCacheBudget = 0;
     std::uint32_t lightmapResidencyBudget = 0;
     std::uint32_t lightmapResidentUploadBudget = 2;
     std::uint64_t lightmapResidentUploadByteBudget = 64ull << 20;
@@ -909,7 +945,11 @@ int main(int argc, char** argv) {
     bool apvPerPixel = false;
     bool apvForward = false;
     bool apvGradient = false;
+    bool apvL2 = false;
     bool apvStreaming = false;
+    float apvNormalBias = 0.05f;
+    float apvViewBias = 0.1f;
+    bool apvBiasScale = false;
     hbg::ecs_lighting::ProbeUsage probeUsage = hbg::ecs_lighting::ProbeUsage::Off;
     std::string materialOverridesPath;
     std::string materialOverridesOutPath;
@@ -986,6 +1026,32 @@ int main(int argc, char** argv) {
 
     for (int index = 1; index < argc; ++index) {
         const std::string argument = argv[index];
+        if (argument.rfind("--apv-normal-bias=", 0) == 0) {
+            char* end = nullptr;
+            const float value = std::strtof(argument.c_str() + 18, &end);
+            if (end == argument.c_str() + 18 || *end != '\0' || !std::isfinite(value) ||
+                value < 0.0f || value > 2.0f) {
+                std::fprintf(stderr, "--apv-normal-bias requires a value in [0, 2]\n");
+                return 2;
+            }
+            apvNormalBias = value;
+            continue;
+        }
+        if (argument.rfind("--apv-view-bias=", 0) == 0) {
+            char* end = nullptr;
+            const float value = std::strtof(argument.c_str() + 16, &end);
+            if (end == argument.c_str() + 16 || *end != '\0' || !std::isfinite(value) ||
+                value < 0.0f || value > 2.0f) {
+                std::fprintf(stderr, "--apv-view-bias requires a value in [0, 2]\n");
+                return 2;
+            }
+            apvViewBias = value;
+            continue;
+        }
+        if (argument == "--apv-bias-scale") {
+            apvBiasScale = true;
+            continue;
+        }
         if (argument == "--mode=reference") {
             mode = "reference";
         } else if (argument == "--mode=ecs") {
@@ -1000,6 +1066,9 @@ int main(int argc, char** argv) {
             screenshot = argument.substr(13);
         } else if (argument == "--shadows") {
             shadows = true;
+        } else if (argument == "--contact-shadows") {
+            shadows = true;
+            contactShadows = true;
         } else if (argument == "--punctual-shadow") {
             shadows = true;
             punctualShadow = true;
@@ -1052,11 +1121,31 @@ int main(int argc, char** argv) {
             lightmapMulti = true;
             lightmapUpdateTest = true;
             lightmapSetCount = 3;
+        } else if (argument == "--lightmap-pack-fallback-test") {
+            lightmap = true;
+            lightmapMulti = true;
+            lightmapPackFallbackTest = true;
+            lightmapSetCount = 3;
         } else if (argument == "--lightmap-alias-test") {
             lightmap = true;
             lightmapMulti = true;
             lightmapSparse = true;
             lightmapAliasTest = true;
+            lightmapSetCount = 3;
+        } else if (argument == "--lightmap-alias-budget-test") {
+            lightmap = true;
+            lightmapMulti = true;
+            lightmapSparse = true;
+            lightmapAliasBudgetTest = true;
+            lightmapSetCount = 3;
+            lightmapResidentByteBudget = 3000;
+        } else if (argument == "--lightmap-alias-update-test" ||
+                   argument == "--lightmap-alias-update-all-test") {
+            lightmap = true;
+            lightmapMulti = true;
+            lightmapSparse = true;
+            lightmapAliasUpdateTest = argument == "--lightmap-alias-update-test";
+            lightmapAliasUpdateAllTest = argument == "--lightmap-alias-update-all-test";
             lightmapSetCount = 3;
         } else if (argument.rfind("--lightmap-restore-budget=", 0) == 0) {
             char* end = nullptr;
@@ -1157,6 +1246,50 @@ int main(int argc, char** argv) {
             lightmapResidentRetentionFrames = 2;
             deferred = true;
             lightmapSetCount = 4;
+        } else if (argument.rfind("--lightmap-texture-cache=", 0) == 0) {
+            char* end = nullptr;
+            const unsigned long value =
+                std::strtoul(argument.c_str() + 25, &end, 10);
+            if (end == argument.c_str() + 25 || *end != '\0' || value > 64) {
+                std::fprintf(stderr,
+                             "--lightmap-texture-cache requires an integer in [0, 64]\n");
+                return 2;
+            }
+            lightmapTextureCacheBudget = static_cast<std::uint32_t>(value);
+            lightmapTextureCacheBudgetSpecified = true;
+        } else if (argument == "--lightmap-texture-cache-test") {
+            lightmap = true;
+            lightmapMulti = true;
+            lightmapSparse = true;
+            lightmapTextureCacheTest = true;
+            lightmapTextureCacheBudget = 2;
+            lightmapTextureCacheBudgetSpecified = true;
+            lightmapResidencyBudget = 1;
+            lightmapResidentRetentionFrames = 0;
+            deferred = true;
+            lightmapSetCount = 3;
+        } else if (argument == "--lightmap-texture-cache-eviction-test") {
+            lightmap = true;
+            lightmapMulti = true;
+            lightmapSparse = true;
+            lightmapTextureCacheEvictionTest = true;
+            lightmapTextureCacheBudget = 1;
+            lightmapTextureCacheBudgetSpecified = true;
+            lightmapResidencyBudget = 1;
+            lightmapResidentRetentionFrames = 0;
+            deferred = true;
+            lightmapSetCount = 4;
+        } else if (argument == "--lightmap-texture-cache-shrink-test") {
+            lightmap = true;
+            lightmapMulti = true;
+            lightmapSparse = true;
+            lightmapTextureCacheShrinkTest = true;
+            lightmapTextureCacheBudget = 4;
+            lightmapTextureCacheBudgetSpecified = true;
+            lightmapResidencyBudget = 1;
+            lightmapResidentRetentionFrames = 0;
+            deferred = true;
+            lightmapSetCount = 4;
         } else if (argument == "--lightmap-no-uv1") {
             lightmapNoUv1 = true;
         } else if (argument.rfind("--lod-fade=", 0) == 0) {
@@ -1207,6 +1340,8 @@ int main(int argc, char** argv) {
             apvForward = true;
         } else if (argument == "--apv-gradient") {
             apvGradient = true;
+        } else if (argument == "--apv-l2") {
+            apvL2 = true;
         } else if (argument == "--apv-streaming") {
             apvStreaming = true;
         } else if (argument == "--texture-properties") {
@@ -1520,8 +1655,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "usage: %s [--mode=ecs|reference] [--backend=d3d11|vulkan] "
                                  "[--frames=N] [--width=N] [--height=N] [--dynamic[=N]] "
                                  "[--ecs-bench] [--cull-bench] [--no-command-path] [--hi-z] [--hi-z-scene] [--hi-z-view] [--freeze-static] [--pick=x,y] [--pick-box=x0,y0,x1,y1] [--pick-instancing] [--select=slot] [--pick-include=slot] [--pick-exclude=slot] [--pick-include-entity=ID|empty] [--pick-exclude-entity=ID] [--cull-threads=N] [--static=N] [--visible=N] [--screenshot=path] "
-                                 "[--shadows] [--punctual-shadow] [--gpu-shadow] [--toggle-shadows] [--toggle-filter] [--deferred] "
-                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--lightmap-multi] [--lightmap-sets=N] [--lightmap-cache-test] [--lightmap-update-test] [--lightmap-alias-test] [--lightmap-residency-test] [--lightmap-residency-lru-test] [--lightmap-residency-restore-test] [--lightmap-residency-restore-fit-test] [--lightmap-residency-switch-test] [--lightmap-residency-retention-expiry-test] [--lightmap-residency-reorder-test] [--lightmap-resident-bytes=N] [--lightmap-resident-retention=N] [--lightmap-restore-budget=N] [--lightmap-restore-bytes=N] [--lightmap-sparse] [--lightmap-no-uv1] [--lod-fade=N] [--lod-fade-basecolor=N] [--distance-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend|volume|apv] [--apv-per-pixel] [--apv-forward] [--apv-gradient] [--apv-streaming] "
+                                 "[--shadows] [--contact-shadows] [--punctual-shadow] [--gpu-shadow] [--toggle-shadows] [--toggle-filter] [--deferred] "
+                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--lightmap-multi] [--lightmap-sets=N] [--lightmap-cache-test] [--lightmap-update-test] [--lightmap-pack-fallback-test] [--lightmap-alias-test] [--lightmap-alias-budget-test] [--lightmap-alias-update-test] [--lightmap-alias-update-all-test] [--lightmap-residency-test] [--lightmap-residency-lru-test] [--lightmap-residency-restore-test] [--lightmap-residency-restore-fit-test] [--lightmap-residency-switch-test] [--lightmap-residency-retention-expiry-test] [--lightmap-residency-reorder-test] [--lightmap-texture-cache=N] [--lightmap-texture-cache-test] [--lightmap-texture-cache-eviction-test] [--lightmap-texture-cache-shrink-test] [--lightmap-resident-bytes=N] [--lightmap-resident-retention=N] [--lightmap-restore-budget=N] [--lightmap-restore-bytes=N] [--lightmap-sparse] [--lightmap-no-uv1] [--lod-fade=N] [--lod-fade-basecolor=N] [--distance-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend|volume|apv] [--apv-per-pixel] [--apv-forward] [--apv-gradient] [--apv-l2] [--apv-streaming] [--apv-normal-bias=N] [--apv-view-bias=N] [--apv-bias-scale] "
                                  "[--ecs-stats[=N]] [--stats-ui] [--force-instance-upload] "
                                  "[--texture-properties] [--material-overrides=path] [--material-overrides-out=path] [--material-overrides-runtime] [--material-editor] [--alpha-clip] [--alpha-clip-alpha=N] [--alpha-remap-min=N] [--alpha-remap-max=N] [--alpha-clip-transparent-texture] "
                                  "[--normal-map] [--mask-map] [--double-sided] [--cull-mode=off|front|back] [--negative-scale] [--plane] [--multi-view] [--multi-view-bench] [--skin] [--skin-compute] "
@@ -1617,6 +1752,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--apv-per-pixel requires --probe=apv\n");
         return 2;
     }
+    if (apvL2 && probeUsage != hbg::ecs_lighting::ProbeUsage::AdaptiveProbeVolume) {
+        std::fprintf(stderr, "--apv-l2 requires --probe=apv\n");
+        return 2;
+    }
     if (apvStreaming && (!apvPerPixel || probeUsage != hbg::ecs_lighting::ProbeUsage::AdaptiveProbeVolume)) {
         std::fprintf(stderr, "--apv-streaming requires --probe=apv --apv-per-pixel\n");
         return 2;
@@ -1653,7 +1792,9 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (lightmapSparse && lightmapSetCount <= 8 && !lightmapResidencyFitTest &&
-        !lightmapAliasTest) {
+        !lightmapAliasTest && !lightmapAliasBudgetTest && !lightmapAliasUpdateTest &&
+        !lightmapAliasUpdateAllTest && !lightmapTextureCacheTest &&
+        !lightmapTextureCacheEvictionTest && !lightmapTextureCacheShrinkTest) {
         std::fprintf(stderr, "--lightmap-sparse requires --lightmap-sets with more than 8 sets\n");
         return 2;
     }
@@ -1667,6 +1808,18 @@ int main(int argc, char** argv) {
     }
     if (lightmapUpdateTest && lightmapSetCount != 3) {
         std::fprintf(stderr, "--lightmap-update-test requires the default three-set scene\n");
+        return 2;
+    }
+    if (lightmapPackFallbackTest &&
+        (lightmapUpdateTest || lightmapCacheTest || lightmapAliasTest ||
+         lightmapAliasBudgetTest || lightmapAliasUpdateTest || lightmapAliasUpdateAllTest)) {
+        std::fprintf(stderr, "--lightmap-pack-fallback-test cannot be combined with other lightmap mutation tests\n");
+        return 2;
+    }
+    if ((lightmapAliasUpdateTest || lightmapAliasUpdateAllTest) &&
+        (lightmapUpdateTest || lightmapCacheTest || lightmapAliasTest ||
+         lightmapAliasBudgetTest)) {
+        std::fprintf(stderr, "lightmap alias update tests cannot be combined with other lightmap mutation tests\n");
         return 2;
     }
     if (lightmapMulti && (lightmapDirection || lightmapShadowMask)) {
@@ -1723,7 +1876,8 @@ int main(int argc, char** argv) {
     }
     std::vector<hbg::ecs_lighting::ApvVolume> apvVolumes;
     if (probeUsage == hbg::ecs_lighting::ProbeUsage::AdaptiveProbeVolume) {
-        apvVolumes.push_back(makeApvVolume(hbg::Vec3(0.55f, 0.80f, 0.65f), apvGradient));
+        apvVolumes.push_back(
+            makeApvVolume(hbg::Vec3(0.55f, 0.80f, 0.65f), apvGradient, apvL2));
     }
     std::string probeError;
     if (!hbg::ecs_lighting::validateProbeSet(probeSet, &probeError)) {
@@ -2301,6 +2455,8 @@ int main(int argc, char** argv) {
             templateScene.lightmapSets.push_back(std::move(first));
             hbg::asset::LightmapSet second;
             second.colors.push_back(makeLightmapImage(16, 0.5f));
+            second.directions.assign(lightmapUpdateTest ? 1u : 0u, makeLightmapDirectionImage(16));
+            second.shadowMasks.assign(lightmapUpdateTest ? 1u : 0u, makeLightmapShadowMaskImage(16));
             templateScene.lightmapSets.push_back(std::move(second));
             for (std::uint32_t index = 2; index < lightmapSetCount; ++index) {
                 hbg::asset::LightmapSet set;
@@ -2317,7 +2473,9 @@ int main(int argc, char** argv) {
                 templateScene.lightmaps.shadowMasks.push_back(makeLightmapShadowMaskImage());
             }
         }
-        if (lightmapAliasTest && templateScene.lightmapSets.size() >= 2) {
+        if ((lightmapAliasTest || lightmapAliasBudgetTest ||
+             lightmapAliasUpdateTest || lightmapAliasUpdateAllTest) &&
+            templateScene.lightmapSets.size() >= 2) {
             templateScene.lightmapSets[1] = templateScene.lightmapSets[0];
         }
         if (templateScene.lightmaps.valid()) {
@@ -2459,8 +2617,19 @@ int main(int argc, char** argv) {
     }
     if (lightmapResidencyTest || lightmapResidencyRestoreTest ||
         lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
-        lightmapResidencyReorderTest) {
+        lightmapResidencyReorderTest || lightmapTextureCacheTest ||
+        lightmapTextureCacheEvictionTest || lightmapTextureCacheShrinkTest) {
         renderer.setLightmapResidentSetBudget(lightmapResidencyBudget);
+    }
+    const bool legacyLightmapCacheDisabled =
+        lightmapCacheTest || lightmapUpdateTest || lightmapPackFallbackTest ||
+        lightmapAliasTest || lightmapAliasBudgetTest || lightmapAliasUpdateTest ||
+        lightmapAliasUpdateAllTest || lightmapResidencySwitchTest ||
+        lightmapResidencyRetentionExpiryTest || lightmapResidencyReorderTest;
+    if (lightmapTextureCacheBudgetSpecified) {
+        renderer.setLightmapTextureCacheBudget(lightmapTextureCacheBudget);
+    } else if (legacyLightmapCacheDisabled) {
+        renderer.setLightmapTextureCacheBudget(0);
     }
     renderer.setLightmapResidentUploadBudget(lightmapResidentUploadBudget);
     renderer.setLightmapResidentUploadByteBudget(lightmapResidentUploadByteBudget);
@@ -2478,9 +2647,16 @@ int main(int argc, char** argv) {
         pipelineSettings.supportProbeVolume = true;
         frameSettings.setEnabled(hbg::render::FrameSettingsField::AdaptiveProbeVolume, true);
     }
+    pipelineSettings.probeVolumeNormalBias = apvNormalBias;
+    pipelineSettings.probeVolumeViewBias = apvViewBias;
+    pipelineSettings.probeVolumeScaleBiasWithMinProbeDistance = apvBiasScale;
     if (gpuShadow) {
         pipelineSettings.supportGpuShadowCulling = true;
         pipelineSettings.supportGpuShadowIndirect = true;
+    }
+    if (contactShadows) {
+        pipelineSettings.supportContactShadows = true;
+        frameSettings.setEnabled(hbg::render::FrameSettingsField::ContactShadows, true);
     }
     if (motion) {
         frameSettings.setEnabled(hbg::render::FrameSettingsField::MotionVectors, true);
@@ -2490,6 +2666,11 @@ int main(int argc, char** argv) {
     renderer.setSkinComputeEnabled(skinCompute);
     renderer.setPickInstancingEnabled(pickInstancing);
     renderer.setShadowsEnabled(shadows);
+    if (contactShadows) {
+        hbg::render::ShadowSettings shadowSettings;
+        shadowSettings.contactShadows.enabled = true;
+        renderer.setShadowSettings(shadowSettings);
+    }
     renderer.setDebugDisplayMode(hiZView
                                      ? hbg::render::DebugDisplayMode::HiZ
                                      : (motion ? hbg::render::DebugDisplayMode::MotionVectors
@@ -2714,8 +2895,9 @@ int main(int argc, char** argv) {
 
         if (dynamic > 0 || staticCount > 0 || streamTest > 0 || materialEditor ||
             materialOverridesRuntime || materialOverridesClear || debugUi ||
-lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
-            lightmapResidencyReorderTest) {
+            lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
+lightmapResidencyReorderTest || lightmapTextureCacheTest ||
+            lightmapTextureCacheEvictionTest || lightmapTextureCacheShrinkTest) {
             ecsDirty = std::make_unique<hbg::ecs_render::DirtyTracker>();
             ecsDirty->reserve(renderWorld.slotCount());
             if (dynamic > 0 || streamTest > 0 || materialEditor || debugUi) {
@@ -3984,6 +4166,43 @@ lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
             }
             lightmapUpdateApplied = true;
         }
+        if (lightmapPackFallbackTest && frame == 1u && !lightmapPackFallbackApplied) {
+            hbg::render::RenderScene& fallbackScene = bridge.scene();
+            if (fallbackScene.lightmapSets.size() < 2 || fallbackScene.lightmapSets[1].colors.empty() ||
+                fallbackScene.lightmapSets[1].colors[0].pixels.empty()) {
+                std::fprintf(stderr, "lightmap fallback test scene is incomplete\n");
+                exitCode = 1;
+                break;
+            }
+            hbg::asset::LightmapSet& set = fallbackScene.lightmapSets[1];
+            set.colors[0].pixels[0] ^= 0x5au;
+            set.refreshContentHash();
+            set.packed.reset();
+            ++fallbackScene.lightmapRevision;
+            lightmapPackFallbackApplied = true;
+        }
+        if ((lightmapAliasUpdateTest || lightmapAliasUpdateAllTest) && frame == 1u &&
+            !lightmapAliasUpdateApplied) {
+            std::vector<hbg::asset::LightmapSet> sets = bridge.scene().lightmapSets;
+            if (sets.size() < 2 || sets[0].colors.empty() || sets[1].colors.empty() ||
+                sets[0].colors[0].pixels.empty() || sets[1].colors[0].pixels.empty()) {
+                std::fprintf(stderr, "lightmap alias update test scene is incomplete\n");
+                exitCode = 1;
+                break;
+            }
+            if (lightmapAliasUpdateAllTest) {
+                sets[0].colors[0].pixels[0] ^= 0x33u;
+                sets[0].refreshContentHash();
+            }
+            sets[1].colors[0].pixels[0] ^= 0x5au;
+            sets[1].refreshContentHash();
+            if (!bridge.setLightmapSets(sets, bridge.scene().lightmapRevision + 1, &error)) {
+                std::fprintf(stderr, "lightmap alias update revision failed: %s\n", error.c_str());
+                exitCode = 1;
+                break;
+            }
+            lightmapAliasUpdateApplied = true;
+        }
         if (lightmapAliasTest && frame == 1u && !lightmapAliasTrimmed) {
             std::vector<hbg::asset::LightmapSet> sets = bridge.scene().lightmapSets;
             if (sets.size() != 3) {
@@ -4000,7 +4219,9 @@ lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
             lightmapAliasTrimmed = true;
         }
         if ((lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
-             lightmapResidencyReorderTest) &&
+             lightmapResidencyReorderTest || lightmapTextureCacheTest ||
+             lightmapTextureCacheEvictionTest ||
+             lightmapTextureCacheShrinkTest) &&
             (frame > 0 || lightmapResidencyReorderTest)) {
             if (ecsBuilder == nullptr || ecsSource == nullptr || ecsDirty == nullptr) {
                 std::fprintf(stderr,
@@ -4013,7 +4234,10 @@ lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
                     ? (frame == 0u ? 2u : 1u)
                     : (lightmapResidencyRetentionExpiryTest
                            ? (frame < 4u ? frame % 2u : 1u)
-                           : frame % 2u);
+                           : ((lightmapTextureCacheEvictionTest ||
+                                   lightmapTextureCacheShrinkTest)
+                                  ? (frame == 1u ? 1u : (frame == 2u ? 0u : 2u))
+                                  : frame % 2u));
             const float nextSetValue = static_cast<float>(nextSet);
             std::size_t switched = 0;
             const auto lightmapEntities =
@@ -4076,6 +4300,11 @@ lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
             lightmapReorderApplied = true;
         }
         const auto renderBegin = std::chrono::steady_clock::now();
+        if (lightmapTextureCacheShrinkTest && frame == 4u &&
+            !lightmapTextureCacheShrunk) {
+            renderer.setLightmapTextureCacheBudget(1);
+            lightmapTextureCacheShrunk = true;
+        }
         renderer.render(scene, width, height, static_cast<float>(frame) / 60.0f);
         renderMs = milliseconds(renderBegin, std::chrono::steady_clock::now());
         if (multiView && !multiViewReported && ecsSource != nullptr && ecsBatches != nullptr &&
@@ -4343,6 +4572,8 @@ lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
                     diagnostics.apvSlotCapacity,
                     static_cast<unsigned long long>(diagnostics.apvPoolBytes),
                     diagnostics.apvForwardDraws);
+        std::printf("apv_bias normal=%.3f view=%.3f scale=%d\n", apvNormalBias,
+                    apvViewBias, apvBiasScale ? 1 : 0);
         if (apvForward && (diagnostics.deferred || diagnostics.apvForwardDraws == 0)) {
             std::fprintf(stderr, "apv forward path was not used\n");
             exitCode = 1;
@@ -4408,6 +4639,11 @@ lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
         std::printf("lightmap_pack computes=%llu reuses=%llu\n",
                     static_cast<unsigned long long>(diagnostics.lightmapPackComputes),
                     static_cast<unsigned long long>(diagnostics.lightmapPackReuses));
+        std::printf("lightmap_upload zero_copy=%llu copies=%llu layers=%llu skipped=%llu\n",
+                    static_cast<unsigned long long>(diagnostics.lightmapUploadZeroCopy),
+                    static_cast<unsigned long long>(diagnostics.lightmapUploadCopied),
+                    static_cast<unsigned long long>(diagnostics.lightmapUploadLayers),
+                    static_cast<unsigned long long>(diagnostics.lightmapUploadSkippedLayers));
         if (!lightmapUpdateApplied || diagnostics.lightmapSets != 3 ||
             diagnostics.lightmapTextureCreates != 3 ||
             diagnostics.lightmapTextureUpdates != 1 ||
@@ -4418,6 +4654,39 @@ lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
         }
         if (diagnostics.lightmapPackComputes != 0 || diagnostics.lightmapPackReuses != 4) {
             std::fprintf(stderr, "lightmap prepack update mismatch\n");
+            exitCode = 1;
+        }
+        if (diagnostics.lightmapUploadZeroCopy != 4 || diagnostics.lightmapUploadCopied != 0 ||
+            diagnostics.lightmapUploadLayers != 6 || diagnostics.lightmapUploadSkippedLayers != 2) {
+            std::fprintf(stderr, "lightmap zero-copy upload mismatch\n");
+            exitCode = 1;
+        }
+    }
+    if (lightmapPackFallbackTest) {
+        std::printf("lightmap_gpu_fallback sets=%u creates=%llu updates=%llu reuses=%llu releases=%llu\n",
+                    diagnostics.lightmapSets,
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureCreates),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureUpdates),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureReuses),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureReleases));
+        std::printf("lightmap_pack computes=%llu reuses=%llu\n",
+                    static_cast<unsigned long long>(diagnostics.lightmapPackComputes),
+                    static_cast<unsigned long long>(diagnostics.lightmapPackReuses));
+        std::printf("lightmap_upload zero_copy=%llu copies=%llu layers=%llu skipped=%llu\n",
+                    static_cast<unsigned long long>(diagnostics.lightmapUploadZeroCopy),
+                    static_cast<unsigned long long>(diagnostics.lightmapUploadCopied),
+                    static_cast<unsigned long long>(diagnostics.lightmapUploadLayers),
+                    static_cast<unsigned long long>(diagnostics.lightmapUploadSkippedLayers));
+        if (!lightmapPackFallbackApplied || diagnostics.lightmapSets != 3 ||
+            diagnostics.lightmapTextureCreates != 3 ||
+            diagnostics.lightmapTextureUpdates != 1 ||
+            diagnostics.lightmapTextureReuses != 2 ||
+            diagnostics.lightmapTextureReleases != 0 ||
+            diagnostics.lightmapPackComputes != 1 ||
+            diagnostics.lightmapPackReuses != 3 ||
+            diagnostics.lightmapUploadZeroCopy != 4 ||
+            diagnostics.lightmapUploadCopied != 0) {
+            std::fprintf(stderr, "lightmap fallback upload mismatch\n");
             exitCode = 1;
         }
     }
@@ -4432,6 +4701,112 @@ lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
             diagnostics.lightmapTextureAliases != 1 ||
             diagnostics.lightmapTextureReleases != 1) {
             std::fprintf(stderr, "lightmap GPU alias mismatch\n");
+            exitCode = 1;
+        }
+    }
+    if (lightmapAliasUpdateTest || lightmapAliasUpdateAllTest) {
+        std::printf("lightmap_gpu_alias_update sets=%u creates=%llu updates=%llu reuses=%llu aliases=%llu "
+                    "releases=%llu\n",
+                    diagnostics.lightmapSets,
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureCreates),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureUpdates),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureReuses),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureAliases),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureReleases));
+        const bool duplicateUpdate = lightmapAliasUpdateAllTest;
+        if (!lightmapAliasUpdateApplied || diagnostics.lightmapSets != 3 ||
+            diagnostics.lightmapTextureCreates != 3 ||
+            diagnostics.lightmapTextureUpdates != (duplicateUpdate ? 1u : 0u) ||
+            diagnostics.lightmapTextureReuses != (duplicateUpdate ? 1u : 2u) ||
+            diagnostics.lightmapTextureAliases != 1 ||
+            diagnostics.lightmapTextureReleases != 0) {
+            std::fprintf(stderr, "lightmap GPU alias update mismatch\n");
+            exitCode = 1;
+        }
+    }
+    if (lightmapAliasBudgetTest) {
+        std::printf("lightmap_gpu_alias_budget sets=%u resident=%u resident_bytes=%llu "
+                    "creates=%llu aliases=%llu pending_bytes=%llu\n",
+                    diagnostics.lightmapSets, diagnostics.lightmapResidentSets,
+                    static_cast<unsigned long long>(diagnostics.lightmapResidentBytes),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureCreates),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureAliases),
+                    static_cast<unsigned long long>(diagnostics.lightmapResidentPendingBytes));
+        if (diagnostics.lightmapSets != 3 ||
+            diagnostics.lightmapResidentSets != 3 ||
+            diagnostics.lightmapResidentBytes != 2624 ||
+            diagnostics.lightmapTextureCreates != 2 ||
+            diagnostics.lightmapTextureAliases != 1 ||
+            diagnostics.lightmapResidentPendingBytes != 0) {
+            std::fprintf(stderr, "lightmap GPU alias budget mismatch\n");
+            exitCode = 1;
+        }
+    }
+    if (lightmapTextureCacheTest) {
+        std::printf("lightmap_gpu_texture_cache sets=%u creates=%llu hits=%llu "
+                    "evictions=%llu releases=%llu cached=%u cached_bytes=%llu\n",
+                    diagnostics.lightmapSets,
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureCreates),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureCacheHits),
+                    static_cast<unsigned long long>(
+                        diagnostics.lightmapTextureCacheEvictions),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureReleases),
+                    diagnostics.lightmapTextureCacheSets,
+                    static_cast<unsigned long long>(
+                        diagnostics.lightmapTextureCacheBytes));
+        if (diagnostics.lightmapSets != 3 ||
+            diagnostics.lightmapTextureCreates != 2 ||
+            diagnostics.lightmapTextureCacheHits != 1 ||
+            diagnostics.lightmapTextureCacheEvictions != 0 ||
+            diagnostics.lightmapTextureReleases != 0 ||
+            diagnostics.lightmapTextureCacheSets != 1) {
+            std::fprintf(stderr, "lightmap GPU texture cache mismatch\n");
+            exitCode = 1;
+        }
+    }
+    if (lightmapTextureCacheEvictionTest) {
+        std::printf("lightmap_gpu_texture_cache_eviction sets=%u creates=%llu "
+                    "hits=%llu evictions=%llu releases=%llu cached=%u cached_bytes=%llu\n",
+                    diagnostics.lightmapSets,
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureCreates),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureCacheHits),
+                    static_cast<unsigned long long>(
+                        diagnostics.lightmapTextureCacheEvictions),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureReleases),
+                    diagnostics.lightmapTextureCacheSets,
+                    static_cast<unsigned long long>(
+                        diagnostics.lightmapTextureCacheBytes));
+        if (diagnostics.lightmapSets != 4 ||
+            diagnostics.lightmapTextureCreates != 3 ||
+            diagnostics.lightmapTextureCacheHits != 1 ||
+            diagnostics.lightmapTextureCacheEvictions != 1 ||
+            diagnostics.lightmapTextureReleases != 1 ||
+            diagnostics.lightmapTextureCacheSets != 1 ||
+            diagnostics.lightmapTextureCacheBytes != 1024) {
+            std::fprintf(stderr, "lightmap GPU texture cache eviction mismatch\n");
+            exitCode = 1;
+        }
+    }
+    if (lightmapTextureCacheShrinkTest) {
+        std::printf("lightmap_gpu_texture_cache_shrink sets=%u creates=%llu "
+                    "hits=%llu evictions=%llu releases=%llu cached=%u cached_bytes=%llu\n",
+                    diagnostics.lightmapSets,
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureCreates),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureCacheHits),
+                    static_cast<unsigned long long>(
+                        diagnostics.lightmapTextureCacheEvictions),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureReleases),
+                    diagnostics.lightmapTextureCacheSets,
+                    static_cast<unsigned long long>(
+                        diagnostics.lightmapTextureCacheBytes));
+        if (!lightmapTextureCacheShrunk || diagnostics.lightmapSets != 4 ||
+            diagnostics.lightmapTextureCreates != 3 ||
+            diagnostics.lightmapTextureCacheHits != 1 ||
+            diagnostics.lightmapTextureCacheEvictions != 1 ||
+            diagnostics.lightmapTextureReleases != 1 ||
+            diagnostics.lightmapTextureCacheSets != 1 ||
+            diagnostics.lightmapTextureCacheBytes != 1024) {
+            std::fprintf(stderr, "lightmap GPU texture cache shrink mismatch\n");
             exitCode = 1;
         }
     }

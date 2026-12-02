@@ -43,10 +43,12 @@
           "build/dxbc/forward_buffer.fs.15.bin"
         ],
         "apvFragments": [
-          "build/dxbc/forward_apv.fs.0.bin"
+          "build/dxbc/forward_apv.fs.0.bin",
+          "build/dxbc/forward_apv_normal.fs.0.bin"
         ],
         "apvBufferFragments": [
-          "build/dxbc/forward_apv_buffer.fs.0.bin"
+          "build/dxbc/forward_apv_buffer.fs.0.bin",
+          "build/dxbc/forward_apv_normal_buffer.fs.0.bin"
         ]
       },
       "forwardInstanced": {
@@ -88,10 +90,12 @@
           "build/dxbc/forward_buffer.fs.15.bin"
         ],
         "apvFragments": [
-          "build/dxbc/forward_apv.fs.0.bin"
+          "build/dxbc/forward_apv.fs.0.bin",
+          "build/dxbc/forward_apv_normal.fs.0.bin"
         ],
         "apvBufferFragments": [
-          "build/dxbc/forward_apv_buffer.fs.0.bin"
+          "build/dxbc/forward_apv_buffer.fs.0.bin",
+          "build/dxbc/forward_apv_normal_buffer.fs.0.bin"
         ]
       },
       "forwardUnlit": {
@@ -245,10 +249,12 @@
           "build/dxbc/forward_buffer_basecolor_texture.fs.bin"
         ],
         "apvFragments": [
-          "build/dxbc/forward_apv_property.fs.bin"
+          "build/dxbc/forward_apv_property.fs.bin",
+          "build/dxbc/forward_apv_property_normal.fs.bin"
         ],
         "apvBufferFragments": [
-          "build/dxbc/forward_apv_property_buffer.fs.bin"
+          "build/dxbc/forward_apv_property_buffer.fs.bin",
+          "build/dxbc/forward_apv_property_normal_buffer.fs.bin"
         ]
       },
       "forwardUnlitPropertyTextureInstanced": {
@@ -267,6 +273,14 @@
         ],
         "bufferFragments": [
           "build/dxbc/forward_buffer_basecolor_alpha_texture.fs.bin"
+        ],
+        "apvFragments": [
+          "build/dxbc/forward_apv_property.fs.bin",
+          "build/dxbc/forward_apv_property_normal.fs.bin"
+        ],
+        "apvBufferFragments": [
+          "build/dxbc/forward_apv_property_buffer.fs.bin",
+          "build/dxbc/forward_apv_property_normal_buffer.fs.bin"
         ]
       },
       "forwardLightmapTextureInstanced": {
@@ -1038,6 +1052,30 @@
         "vertex": "build/dxbc/sprite.vs.bin",
         "fragment": "build/dxbc/sprite.fs.bin"
       },
+      "spritePlanarNormal": {
+        "vertex": "build/dxbc/sprite_planar_normal.vs.bin",
+        "fragment": "build/dxbc/sprite_planar_normal.fs.bin"
+      },
+      "spritePlanarLit": {
+        "vertex": "build/dxbc/sprite_planar_lit.vs.bin",
+        "fragment": "build/dxbc/sprite_planar_lit.fs.bin"
+      },
+      "planarLight": {
+        "vertex": "build/dxbc/planar_light.vs.bin",
+        "fragment": "build/dxbc/planar_light.fs.bin"
+      },
+      "planarLightVolume": {
+        "vertex": "build/dxbc/planar_light_volume.vs.bin",
+        "fragment": "build/dxbc/planar_light_volume.fs.bin"
+      },
+      "planarShadow": {
+        "vertex": "build/dxbc/planar_shadow.vs.bin",
+        "fragment": "build/dxbc/planar_shadow.fs.bin"
+      },
+      "planarShadowVolume": {
+        "vertex": "build/dxbc/planar_shadow.vs.bin",
+        "fragment": "build/dxbc/planar_shadow.fs.bin"
+      },
       "picking": {
         "vertex": "build/dxbc/picking.vs.bin",
         "fragment": "build/dxbc/picking.fs.bin"
@@ -1110,10 +1148,12 @@
           "build/spirv/forward_buffer.fs.15.bin"
         ],
         "apvFragments": [
-          "build/spirv/forward_apv.fs.0.bin"
+          "build/spirv/forward_apv.fs.0.bin",
+          "build/spirv/forward_apv_normal.fs.0.bin"
         ],
         "apvBufferFragments": [
-          "build/spirv/forward_apv_buffer.fs.0.bin"
+          "build/spirv/forward_apv_buffer.fs.0.bin",
+          "build/spirv/forward_apv_normal_buffer.fs.0.bin"
         ]
       },
       "forwardInstanced": {
@@ -1155,10 +1195,12 @@
           "build/spirv/forward_buffer.fs.15.bin"
         ],
         "apvFragments": [
-          "build/spirv/forward_apv.fs.0.bin"
+          "build/spirv/forward_apv.fs.0.bin",
+          "build/spirv/forward_apv_normal.fs.0.bin"
         ],
         "apvBufferFragments": [
-          "build/spirv/forward_apv_buffer.fs.0.bin"
+          "build/spirv/forward_apv_buffer.fs.0.bin",
+          "build/spirv/forward_apv_normal_buffer.fs.0.bin"
         ]
       },
       "forwardUnlit": {
@@ -1312,10 +1354,12 @@
           "build/spirv/forward_buffer_basecolor_texture.fs.bin"
         ],
         "apvFragments": [
-          "build/spirv/forward_apv_property.fs.bin"
+          "build/spirv/forward_apv_property.fs.bin",
+          "build/spirv/forward_apv_property_normal.fs.bin"
         ],
         "apvBufferFragments": [
-          "build/spirv/forward_apv_property_buffer.fs.bin"
+          "build/spirv/forward_apv_property_buffer.fs.bin",
+          "build/spirv/forward_apv_property_normal_buffer.fs.bin"
         ]
       },
       "forwardUnlitPropertyTextureInstanced": {
@@ -1334,6 +1378,14 @@
         ],
         "bufferFragments": [
           "build/spirv/forward_buffer_basecolor_alpha_texture.fs.bin"
+        ],
+        "apvFragments": [
+          "build/spirv/forward_apv_property.fs.bin",
+          "build/spirv/forward_apv_property_normal.fs.bin"
+        ],
+        "apvBufferFragments": [
+          "build/spirv/forward_apv_property_buffer.fs.bin",
+          "build/spirv/forward_apv_property_normal_buffer.fs.bin"
         ]
       },
       "forwardLightmapTextureInstanced": {
@@ -2104,6 +2156,30 @@
       "sprite": {
         "vertex": "build/spirv/sprite.vs.bin",
         "fragment": "build/spirv/sprite.fs.bin"
+      },
+      "spritePlanarNormal": {
+        "vertex": "build/spirv/sprite_planar_normal.vs.bin",
+        "fragment": "build/spirv/sprite_planar_normal.fs.bin"
+      },
+      "spritePlanarLit": {
+        "vertex": "build/spirv/sprite_planar_lit.vs.bin",
+        "fragment": "build/spirv/sprite_planar_lit.fs.bin"
+      },
+      "planarLight": {
+        "vertex": "build/spirv/planar_light.vs.bin",
+        "fragment": "build/spirv/planar_light.fs.bin"
+      },
+      "planarLightVolume": {
+        "vertex": "build/spirv/planar_light_volume.vs.bin",
+        "fragment": "build/spirv/planar_light_volume.fs.bin"
+      },
+      "planarShadow": {
+        "vertex": "build/spirv/planar_shadow.vs.bin",
+        "fragment": "build/spirv/planar_shadow.fs.bin"
+      },
+      "planarShadowVolume": {
+        "vertex": "build/spirv/planar_shadow.vs.bin",
+        "fragment": "build/spirv/planar_shadow.fs.bin"
       },
       "picking": {
         "vertex": "build/spirv/picking.vs.bin",

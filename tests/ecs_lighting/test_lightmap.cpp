@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using namespace hbg;
 
@@ -108,6 +109,30 @@ TEST_CASE("LightmapSet content hash is cached and content-sensitive") {
     set.colors[0].pixels[0] ^= 1u;
     set.refreshContentHash();
     CHECK(set.contentHash != original);
+}
+
+TEST_CASE("Lightmap per-layer hashes skip unchanged packed layers") {
+    ecs_lighting::LightmapSet set;
+    set.colors.push_back(makeLightmapLayer("lm0", 4, 4));
+    set.directions.push_back(makeLightmapLayer("lm0.dir", 4, 4));
+    set.shadowMasks.push_back(makeLightmapLayer("lm0.mask", 4, 4));
+    set.colors[0].pixels[0] = 0x11u;
+    set.directions[0].pixels[0] = 0x22u;
+    set.shadowMasks[0].pixels[0] = 0x33u;
+
+    const std::vector<std::uint64_t> previous =
+        asset::computeLightmapSetLayerHashes(set);
+    REQUIRE(previous.size() == 3);
+    CHECK(asset::lightmapLayerUploadMask(previous, previous) ==
+          std::vector<std::uint8_t>{0, 0, 0});
+
+    set.colors[0].pixels[0] ^= 1u;
+    const std::vector<std::uint64_t> next =
+        asset::computeLightmapSetLayerHashes(set);
+    CHECK(asset::lightmapLayerUploadMask(previous, next) ==
+          std::vector<std::uint8_t>{1, 0, 0});
+    CHECK(asset::lightmapLayerUploadMask({}, next) ==
+          std::vector<std::uint8_t>{1, 1, 1});
 }
 
 TEST_CASE("LightmapSet prepacks mixed layer formats on the asset side") {

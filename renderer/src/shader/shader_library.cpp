@@ -226,6 +226,12 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto debugGbuffer = backend->find("debugGbuffer");
     const auto wireframe = backend->find("wireframe");
     const auto sprite = backend->find("sprite");
+    const auto spritePlanarNormal = backend->find("spritePlanarNormal");
+    const auto spritePlanarLit = backend->find("spritePlanarLit");
+    const auto planarLight = backend->find("planarLight");
+    const auto planarLightVolume = backend->find("planarLightVolume");
+    const auto planarShadow = backend->find("planarShadow");
+    const auto planarShadowVolume = backend->find("planarShadowVolume");
     const auto gbuffer = backend->find("gbuffer");
     const auto gbufferInstanced = backend->find("gbufferInstanced");
     const auto gbufferPropertyInstanced = backend->find("gbufferPropertyInstanced");
@@ -295,6 +301,24 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto selectionOutline = backend->find("selectionOutline");
     const auto probeDownsample = backend->find("probeDownsample");
     const auto probeConvolve = backend->find("probeConvolve");
+    if (spritePlanarNormal == backend->end()) {
+        HBG_LOGE("shader manifest missing pass 'spritePlanarNormal'");
+    }
+    if (spritePlanarLit == backend->end()) {
+        HBG_LOGE("shader manifest missing pass 'spritePlanarLit'");
+    }
+    if (planarLight == backend->end()) {
+        HBG_LOGE("shader manifest missing pass 'planarLight'");
+    }
+    if (planarLightVolume == backend->end()) {
+        HBG_LOGE("shader manifest missing pass 'planarLightVolume'");
+    }
+    if (planarShadow == backend->end()) {
+        HBG_LOGE("shader manifest missing pass 'planarShadow'");
+    }
+    if (planarShadowVolume == backend->end()) {
+        HBG_LOGE("shader manifest missing pass 'planarShadowVolume'");
+    }
     if (forward == backend->end() || forwardInstanced == backend->end() ||
         forwardUnlit == backend->end() || forwardUnlitInstanced == backend->end() ||
         forwardBaseColorInstanced == backend->end() || forwardUnlitBaseColorInstanced == backend->end() ||
@@ -323,7 +347,10 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
         debugDepth == backend->end() || debugDepthPyramid == backend->end() || debugLightCluster == backend->end() ||
         debugShadowAtlas == backend->end() || debugColor == backend->end() || debugAlbedo == backend->end() ||
         debugRoughness == backend->end() || debugGbuffer == backend->end() || wireframe == backend->end() ||
-        sprite == backend->end() ||
+        sprite == backend->end() || spritePlanarNormal == backend->end() ||
+        spritePlanarLit == backend->end() || planarLight == backend->end() ||
+        planarLightVolume == backend->end() || planarShadow == backend->end() ||
+        planarShadowVolume == backend->end() ||
         gbuffer == backend->end() || gbufferInstanced == backend->end() ||
         gbufferPropertyInstanced == backend->end() ||
         gbufferPropertyAlphaClipInstanced == backend->end() ||
@@ -495,6 +522,12 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.debugGbuffer = readFiles(*debugGbuffer, false);
     m_files.wireframe = readFiles(*wireframe, false);
     m_files.sprite = readFiles(*sprite, false);
+    m_files.spritePlanarNormal = readFiles(*spritePlanarNormal, false);
+    m_files.spritePlanarLit = readFiles(*spritePlanarLit, false);
+    m_files.planarLight = readFiles(*planarLight, false);
+    m_files.planarLightVolume = readFiles(*planarLightVolume, false);
+    m_files.planarShadow = readFiles(*planarShadow, false);
+    m_files.planarShadowVolume = readFiles(*planarShadowVolume, false);
     m_files.gbuffer = readFiles(*gbuffer, true);
     m_files.gbufferInstanced = readFiles(*gbufferInstanced, true);
     m_files.gbufferPropertyInstanced = readFiles(*gbufferPropertyInstanced, true);
@@ -621,7 +654,14 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.debugRoughness.fragments.empty() && !m_files.debugGbuffer.vertex.empty() &&
               !m_files.debugGbuffer.fragments.empty() && !m_files.wireframe.vertex.empty() &&
               !m_files.wireframe.fragments.empty() && !m_files.sprite.vertex.empty() &&
-              !m_files.sprite.fragments.empty() && !m_files.gbuffer.vertex.empty() &&
+              !m_files.sprite.fragments.empty() && !m_files.spritePlanarNormal.vertex.empty() &&
+              !m_files.spritePlanarNormal.fragments.empty() &&
+              !m_files.spritePlanarLit.vertex.empty() &&
+              !m_files.spritePlanarLit.fragments.empty() && !m_files.planarLight.vertex.empty() &&
+              !m_files.planarLight.fragments.empty() && !m_files.planarLightVolume.vertex.empty() &&
+              !m_files.planarLightVolume.fragments.empty() && !m_files.planarShadow.vertex.empty() &&
+              !m_files.planarShadow.fragments.empty() && !m_files.planarShadowVolume.vertex.empty() &&
+              !m_files.planarShadowVolume.fragments.empty() && !m_files.gbuffer.vertex.empty() &&
               !m_files.gbuffer.fragments.empty() && !m_files.gbufferInstanced.vertex.empty() &&
               !m_files.gbufferInstanced.fragments.empty() &&
               !m_files.gbufferLightmap.vertex.empty() && !m_files.gbufferLightmap.fragments.empty() &&
@@ -748,9 +788,11 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
     const PassFiles* files = &m_files.forward;
     switch (pass) {
     case PassId::Forward:
+        variant = apvPath ? apvVariant(materialKey) : variant;
         break;
     case PassId::ForwardInstanced:
         files = &m_files.forwardInstanced;
+        variant = apvPath ? apvVariant(materialKey) : variant;
         break;
     case PassId::ForwardUnlit:
         files = &m_files.forwardUnlit;
@@ -776,7 +818,7 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::ForwardPropertyTextureInstanced:
         files = &m_files.forwardPropertyTextureInstanced;
-        variant = 0;
+        variant = apvPath ? apvVariant(materialKey) : 0;
         break;
     case PassId::ForwardUnlitPropertyTextureInstanced:
         files = &m_files.forwardUnlitPropertyTextureInstanced;
@@ -784,7 +826,7 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::ForwardPropertyAlphaClipTextureInstanced:
         files = &m_files.forwardPropertyAlphaClipTextureInstanced;
-        variant = 0;
+        variant = apvPath ? apvVariant(materialKey) : 0;
         break;
     case PassId::ForwardUnlitPropertyAlphaClipTextureInstanced:
         files = &m_files.forwardUnlitPropertyAlphaClipTextureInstanced;
@@ -1018,6 +1060,30 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::Sprite:
         files = &m_files.sprite;
+        variant = 0;
+        break;
+    case PassId::SpritePlanarNormal:
+        files = &m_files.spritePlanarNormal;
+        variant = 0;
+        break;
+    case PassId::SpritePlanarLit:
+        files = &m_files.spritePlanarLit;
+        variant = 0;
+        break;
+    case PassId::PlanarLight:
+        files = &m_files.planarLight;
+        variant = 0;
+        break;
+    case PassId::PlanarLightVolume:
+        files = &m_files.planarLightVolume;
+        variant = 0;
+        break;
+    case PassId::PlanarShadow:
+        files = &m_files.planarShadow;
+        variant = 0;
+        break;
+    case PassId::PlanarShadowVolume:
+        files = &m_files.planarShadowVolume;
         variant = 0;
         break;
     case PassId::GBuffer:

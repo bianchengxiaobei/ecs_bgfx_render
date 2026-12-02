@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -36,7 +37,8 @@ class ResourceManager {
     const Texture* texture(TextureHandle handle) const;
     bgfx::TextureHandle native(TextureHandle handle) const;
     bool updateTexture(TextureHandle handle, const void* data, uint32_t size, uint16_t width, uint16_t height,
-                       uint16_t pitch, uint16_t layer = 0, uint8_t mip = 0, uint16_t x = 0, uint16_t y = 0);
+                       uint16_t pitch, uint16_t layer = 0, uint8_t mip = 0, uint16_t x = 0, uint16_t y = 0,
+                       const std::shared_ptr<const void>& dataOwner = {});
     bool updateTexture3D(TextureHandle handle, const void* data, uint32_t size, uint16_t width, uint16_t height,
                          uint16_t depth, uint8_t mip = 0, uint16_t x = 0, uint16_t y = 0, uint16_t z = 0);
 

@@ -23,7 +23,9 @@
 #include "render/postprocess/ssao_settings.h"
 #include "render/postprocess/ssr_settings.h"
 #include "render/postprocess/ssgi_settings.h"
+#include "render/scene/planar_light_run.h"
 #include "render/scene/render_scene.h"
+#include "render/scene/sprite_sort.h"
 #include "render/shadows/shadow_manager.h"
 #include "render/sky/probe_manager.h"
 #include "render/sky/sky_manager.h"
@@ -33,6 +35,8 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
+#include <tuple>
 #include <vector>
 
 namespace hbg::gfx {
@@ -42,6 +46,7 @@ class Encoder;
 namespace hbg::render {
 
 class EcsDrawSource;
+struct PlanarLightStylePass;
 
 inline constexpr uint32_t kProbeCaptureMaxMips = 7;
 inline constexpr uint32_t kLightmapSetsPerGroup = 8;
@@ -50,6 +55,11 @@ inline constexpr uint32_t kDefaultLightmapResidentUploadBudget = 2;
 inline constexpr uint64_t kDefaultLightmapResidentUploadByteBudget = 64ull << 20;
 inline constexpr uint64_t kDefaultLightmapResidentByteBudget = 0;
 inline constexpr uint32_t kDefaultLightmapResidentRetentionFrames = 0;
+inline constexpr uint32_t kDefaultLightmapTextureCacheSetBudget = 8;
+inline constexpr uint64_t kDefaultLightmapTextureCacheByteBudget = 64ull << 20;
+
+using LightmapBudgetKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t,
+                                     std::uint32_t, std::uint32_t, std::uint32_t, bool, bool>;
 
 struct ExternalVfxPassContext {
     gfx::Encoder& encoder;
@@ -109,10 +119,18 @@ class ForwardRenderer {
         uint64_t lightmapTextureReuses = 0;
         uint64_t lightmapTextureAliases = 0;
         uint64_t lightmapTextureReleases = 0;
+        uint64_t lightmapTextureCacheHits = 0;
+        uint64_t lightmapTextureCacheEvictions = 0;
+        uint32_t lightmapTextureCacheSets = 0;
+        uint64_t lightmapTextureCacheBytes = 0;
         uint64_t lightmapHashComputes = 0;
         uint64_t lightmapHashReuses = 0;
         uint64_t lightmapPackComputes = 0;
         uint64_t lightmapPackReuses = 0;
+        uint64_t lightmapUploadZeroCopy = 0;
+        uint64_t lightmapUploadCopied = 0;
+        uint64_t lightmapUploadLayers = 0;
+        uint64_t lightmapUploadSkippedLayers = 0;
         uint32_t gbufferTargets = 0;
         uint32_t postProcessPasses = 0;
         bool deferred = false;
@@ -351,6 +369,22 @@ class ForwardRenderer {
     uint32_t lightmapResidentRetentionFrames() const {
         return m_lightmapResidentRetentionFrames;
     }
+    void setLightmapTextureCacheBudget(
+        uint32_t setBudget,
+        uint64_t byteBudget = kDefaultLightmapTextureCacheByteBudget) {
+        if (m_lightmapTextureCacheSetBudget != setBudget ||
+            m_lightmapTextureCacheByteBudget != byteBudget) {
+            m_lightmapTextureCacheSetBudget = setBudget;
+            m_lightmapTextureCacheByteBudget = byteBudget;
+            m_lightmapTextureCacheTrimPending = true;
+        }
+    }
+    uint32_t lightmapTextureCacheSetBudget() const {
+        return m_lightmapTextureCacheSetBudget;
+    }
+    uint64_t lightmapTextureCacheByteBudget() const {
+        return m_lightmapTextureCacheByteBudget;
+    }
     void setReflectionProbesEnabled(bool enabled) {
         m_frameSettings.setEnabled(FrameSettingsField::ReflectionProbe, enabled);
     }
@@ -443,6 +477,15 @@ class ForwardRenderer {
         RenderGraphTextureHandle gbufferLightmap;
         RenderGraphTextureHandle gbufferShadowMask;
     };
+
+    struct PlanarLightFrame {
+        bool active = false;
+        SortedSprites sortedSprites;
+        PlanarLightRuns runs;
+        std::vector<std::array<RenderGraphTextureHandle, kMaxPlanarLightStyles>> styleTextures;
+    };
+
+    PlanarLightFrame m_planarFrame;
 
     bool shadowsActive() const;
     bool contactShadowsActive() const;
@@ -539,7 +582,15 @@ class ForwardRenderer {
     bool uploadLightmapResidencyIncremental(
         gfx::ResourceManager& resources,
         const std::vector<const asset::LightmapSet*>& sets);
-    void updateLightmapResidencyByteStats(const RenderScene& scene);
+    bool takeCachedLightmapTexture(const LightmapBudgetKey& key, gfx::TextureHandle& texture);
+    bool cacheLightmapTexture(gfx::ResourceManager& resources, const LightmapBudgetKey& key,
+                              gfx::TextureHandle texture, std::uint64_t bytes);
+    bool cacheOrDestroyLightmapTexture(gfx::ResourceManager& resources, gfx::TextureHandle texture,
+                                       std::uint64_t hash, const Vec4& layout);
+    bool evictOldestCachedLightmapTexture(gfx::ResourceManager& resources);
+    void trimLightmapTextureCache(gfx::ResourceManager& resources);
+    void clearLightmapTextureCache(gfx::ResourceManager& resources);
+    void updateLightmapResidencyByteStats(gfx::ResourceManager& resources, const RenderScene& scene);
     void remapLightmapResidencyState(const RenderScene& scene);
     void updateLightmapResidency(gfx::ResourceManager& resources, const RenderScene& scene);
     void bindLightmapTexture(gfx::Encoder& encoder, uint8_t stage = 12,
@@ -623,11 +674,18 @@ class ForwardRenderer {
                           const RenderScene& scene);
     void addExternalVfxPass(RenderGraph& graph, const FramePassResources& resources);
     void addExternalVideoPass(RenderGraph& graph, const FramePassResources& resources);
+    void addPlanarLightPasses(RenderGraph& graph, const FramePassResources& resources,
+                              const RenderScene& scene);
+    void renderPlanarLightPass(gfx::Encoder& encoder, bgfx::ViewId view,
+                               gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+                               const PlanarLightStylePass& stylePass);
     void addSpritePass(RenderGraph& graph, const FramePassResources& resources,
                        const RenderScene& scene);
     void renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
                           gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
-                          gfx::TextureHandle sceneDepth);
+                          gfx::TextureHandle sceneDepth, const PlanarLightFrame* planarFrame,
+                          const std::vector<std::array<gfx::TextureHandle, kMaxPlanarLightStyles>>*
+                              styleTextures);
     void addDebugMaterialPass(RenderGraph& graph, RenderGraphTextureHandle color, RenderGraphTextureHandle depth,
                               const RenderScene& scene, DebugDisplayMode debugMode);
     void addDebugGBufferPass(RenderGraph& graph, const FramePassResources& resources, DebugDisplayMode debugMode);
@@ -806,12 +864,18 @@ class ForwardRenderer {
     gfx::UniformHandle m_hdrSampler;
     gfx::TextureHandle m_environmentFallback;
     gfx::UniformHandle m_environmentSampler;
+    struct LightmapTextureCacheEntry {
+        gfx::TextureHandle texture{};
+        std::uint64_t bytes = 0;
+        std::uint64_t lastUsedFrame = 0;
+    };
     std::vector<gfx::TextureHandle> m_lightmapTextures;
     gfx::TextureHandle m_lightmapFallback;
     gfx::UniformHandle m_lightmapSampler;
     std::array<gfx::UniformHandle, kLightmapSetsPerGroup - 1> m_lightmapSetSamplers{};
     std::vector<Vec4> m_lightmapSetLayouts;
     std::vector<std::uint64_t> m_lightmapSetHashes;
+    std::vector<std::vector<std::uint64_t>> m_lightmapSetLayerHashes;
     std::vector<std::uint8_t> m_lightmapActiveSetMask;
     std::vector<std::uint8_t> m_lightmapResidentSetMask;
     std::vector<std::uint64_t> m_lightmapLastActiveFrame;
@@ -836,10 +900,23 @@ class ForwardRenderer {
     std::uint64_t m_lightmapTextureReuses = 0;
     std::uint64_t m_lightmapTextureAliases = 0;
     std::uint64_t m_lightmapTextureReleases = 0;
+    std::uint64_t m_lightmapTextureCacheHits = 0;
+    std::uint64_t m_lightmapTextureCacheEvictions = 0;
+    std::uint64_t m_lightmapTextureCacheBytes = 0;
+    std::map<LightmapBudgetKey, LightmapTextureCacheEntry> m_lightmapTextureCache;
+    std::uint32_t m_lightmapTextureCacheSetBudget =
+        kDefaultLightmapTextureCacheSetBudget;
+    std::uint64_t m_lightmapTextureCacheByteBudget =
+        kDefaultLightmapTextureCacheByteBudget;
+    bool m_lightmapTextureCacheTrimPending = false;
     std::uint64_t m_lightmapHashComputes = 0;
     std::uint64_t m_lightmapHashReuses = 0;
     std::uint64_t m_lightmapPackComputes = 0;
     std::uint64_t m_lightmapPackReuses = 0;
+    std::uint64_t m_lightmapUploadZeroCopy = 0;
+    std::uint64_t m_lightmapUploadCopied = 0;
+    std::uint64_t m_lightmapUploadLayers = 0;
+    std::uint64_t m_lightmapUploadSkippedLayers = 0;
     gfx::UniformHandle m_probeArraySampler;
     gfx::TextureHandle m_probeArrayFallback;
     std::array<gfx::UniformHandle, 6> m_probeCaptureSamplers{};
@@ -899,6 +976,13 @@ class ForwardRenderer {
 
     gfx::UniformHandle m_depthSourceSampler;
     std::array<gfx::UniformHandle, kMaxSpriteSecondaryTextures> m_spriteSecondarySamplers{};
+    gfx::UniformHandle m_planarColorUniform;
+    gfx::UniformHandle m_planarParamsUniform;
+    gfx::UniformHandle m_planarPointUniform;
+    gfx::UniformHandle m_planarModelUniform;
+    gfx::UniformHandle m_planarWorldToLightUniform;
+    std::array<gfx::UniformHandle, kMaxPlanarLightStyles> m_planarStyleSamplers{};
+    std::array<gfx::UniformHandle, kMaxPlanarLightStyles> m_planarStyleUniforms{};
     gfx::UniformHandle m_normalSampler;
     gfx::UniformHandle m_motionVectorSampler;
     gfx::UniformHandle m_depthPyramidSampler;

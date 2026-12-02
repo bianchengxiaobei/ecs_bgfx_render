@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cctype>
+#include <cmath>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -195,6 +196,25 @@ bool readLightListCapacity(const Json& document, const char* key, uint32_t& valu
     return true;
 }
 
+bool readProbeVolumeBias(const Json& document, const char* key, float& value,
+                         std::string& error) {
+    const auto it = document.find(key);
+    if (it == document.end()) {
+        return true;
+    }
+    if (!it->is_number()) {
+        error = std::string(key) + " must be a number in [0, 2]";
+        return false;
+    }
+    const double requested = it->get<double>();
+    if (!std::isfinite(requested) || requested < 0.0 || requested > 2.0) {
+        error = std::string(key) + " must be a number in [0, 2]";
+        return false;
+    }
+    value = static_cast<float>(requested);
+    return true;
+}
+
 const char* litShaderModeName(SupportedLitShaderMode value) {
     switch (value) {
     case SupportedLitShaderMode::ForwardOnly:
@@ -364,6 +384,13 @@ bool parsePipelineSettings(std::string_view text, PipelineSettings& settings, st
             ok = readBool(document, key.c_str(), settings.supportVirtualTexturing, error);
         } else if (key == "supportProbeVolume") {
             ok = readBool(document, key.c_str(), settings.supportProbeVolume, error);
+        } else if (key == "probeVolumeNormalBias") {
+            ok = readProbeVolumeBias(document, key.c_str(), settings.probeVolumeNormalBias, error);
+        } else if (key == "probeVolumeViewBias") {
+            ok = readProbeVolumeBias(document, key.c_str(), settings.probeVolumeViewBias, error);
+        } else if (key == "probeVolumeScaleBiasWithMinProbeDistance") {
+            ok = readBool(document, key.c_str(),
+                          settings.probeVolumeScaleBiasWithMinProbeDistance, error);
         } else if (key == "supportHighQualityLineRendering") {
             ok = readBool(document, key.c_str(), settings.supportHighQualityLineRendering, error);
         } else if (key == "supportComputeThickness") {
@@ -454,6 +481,10 @@ std::string pipelineSettingsToJson(const PipelineSettings& settings) {
     document["supportVariableRateShading"] = settings.supportVariableRateShading;
     document["supportVirtualTexturing"] = settings.supportVirtualTexturing;
     document["supportProbeVolume"] = settings.supportProbeVolume;
+    document["probeVolumeNormalBias"] = settings.probeVolumeNormalBias;
+    document["probeVolumeViewBias"] = settings.probeVolumeViewBias;
+    document["probeVolumeScaleBiasWithMinProbeDistance"] =
+        settings.probeVolumeScaleBiasWithMinProbeDistance;
     document["supportHighQualityLineRendering"] = settings.supportHighQualityLineRendering;
     document["supportComputeThickness"] = settings.supportComputeThickness;
     document["supportAsyncCompute"] = settings.supportAsyncCompute;

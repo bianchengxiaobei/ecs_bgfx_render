@@ -93,6 +93,40 @@ inline std::uint64_t computeLightmapSetContentHash(const LightmapSet& set) {
     return hash;
 }
 
+inline std::vector<std::uint64_t> computeLightmapSetLayerHashes(const LightmapSet& set) {
+    std::vector<std::uint64_t> hashes;
+    if (set.colors.empty() ||
+        (set.hasDirections() && set.directions.size() != set.colors.size()) ||
+        (set.hasShadowMask() && set.shadowMasks.size() != set.colors.size())) {
+        return hashes;
+    }
+    constexpr std::uint64_t kLayerSeed = 0xcbf29ce484222325ull;
+    hashes.reserve(set.textureLayerCount());
+    for (std::size_t index = 0; index < set.colors.size(); ++index) {
+        hashes.push_back(hashLightmapImage(kLayerSeed, set.colors[index]));
+        if (set.hasDirections()) {
+            hashes.push_back(hashLightmapImage(kLayerSeed, set.directions[index]));
+        }
+        if (set.hasShadowMask()) {
+            hashes.push_back(hashLightmapImage(kLayerSeed, set.shadowMasks[index]));
+        }
+    }
+    return hashes;
+}
+
+inline std::vector<std::uint8_t> lightmapLayerUploadMask(
+    const std::vector<std::uint64_t>& previousLayerHashes,
+    const std::vector<std::uint64_t>& nextLayerHashes) {
+    std::vector<std::uint8_t> mask(nextLayerHashes.size(), 1);
+    if (previousLayerHashes.size() != nextLayerHashes.size()) {
+        return mask;
+    }
+    for (std::size_t index = 0; index < nextLayerHashes.size(); ++index) {
+        mask[index] = previousLayerHashes[index] != nextLayerHashes[index] ? 1 : 0;
+    }
+    return mask;
+}
+
 inline gfx::TextureFormat lightmapSetTargetFormat(const LightmapSet& set) {
     const auto anyFloat = [](const std::vector<ImageAsset>& layers) {
         return std::any_of(layers.begin(), layers.end(), [](const ImageAsset& image) {

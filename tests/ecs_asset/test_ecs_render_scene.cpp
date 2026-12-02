@@ -383,6 +383,33 @@ TEST_CASE("EcsRenderSceneBridge appends assets registered after initialization")
           lateMaterialHandle.value);
 }
 
+TEST_CASE("EcsRenderSceneBridge uploads APV L2 coefficients") {
+    std::string error;
+    ecs_lighting::ApvVolume volume = makeBridgeApvVolume();
+    volume.header.shBands = 2;
+    volume.header.flags = ecs_lighting::ApvFlagHasL2;
+    for (ecs::SHCoefficients& sh : volume.probes) {
+        sh.sh[3] = Vec4(0.11f, 0.12f, 0.13f, 0.14f);
+        sh.sh[4] = Vec4(0.21f, 0.22f, 0.23f, 0.24f);
+        sh.sh[5] = Vec4(0.31f, 0.32f, 0.33f, 0.34f);
+        sh.sh[6] = Vec4(0.41f, 0.42f, 0.43f, 1.0f);
+    }
+
+    EcsRenderSceneBridge bridge;
+    AssetRegistry assets;
+    REQUIRE(bridge.init(assets, nullptr, &error));
+    REQUIRE(bridge.setApvVolumes(std::vector<ecs_lighting::ApvVolume>{volume}, 1, &error));
+    const render::RenderScene& scene = bridge.scene();
+    REQUIRE(scene.apvVolumes.size() == 1);
+    const render::ApvGpuVolume& gpu = scene.apvVolumes[0];
+    CHECK(gpu.shBands == 2);
+    REQUIRE(gpu.probes.size() == volume.probes.size());
+    CHECK(gpu.probes[0][3].x == doctest::Approx(0.11f));
+    CHECK(gpu.probes[0][4].w == doctest::Approx(0.24f));
+    CHECK(gpu.probes[0][5].z == doctest::Approx(0.33f));
+    CHECK(gpu.probes[0][6].y == doctest::Approx(0.42f));
+}
+
 TEST_CASE("EcsRenderSceneBridge uploads streamed APV cell residency") {
     const std::filesystem::path path =
         std::filesystem::temp_directory_path() / "ecs_graphics_bridge_apv.apv";

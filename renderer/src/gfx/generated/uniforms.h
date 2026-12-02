@@ -436,19 +436,21 @@ struct ApvUniforms {
     std::array<Vec4, 8> cellCounts;
     std::array<Vec4, 8> rootDims;
     std::array<Vec4, 8> volumeParams;
+    Vec4 sampling;
 };
 
 class ApvUniformBinder {
   public:
     static constexpr std::string_view kPrefix = "u_apv_";
 
-    inline static const std::array<UniformDesc, 6> kDescriptors = {
+    inline static const std::array<UniformDesc, 7> kDescriptors = {
         UniformDesc{"u_apv_params", UniformType::Vec4, 1},
         UniformDesc{"u_apv_params2", UniformType::Vec4, 1},
         UniformDesc{"u_apv_volumeMin", UniformType::Vec4, 8},
         UniformDesc{"u_apv_cellCounts", UniformType::Vec4, 8},
         UniformDesc{"u_apv_rootDims", UniformType::Vec4, 8},
         UniformDesc{"u_apv_volumeParams", UniformType::Vec4, 8},
+        UniformDesc{"u_apv_sampling", UniformType::Vec4, 1},
     };
 
     bool init(ResourceManager& resources) { return m_block.init(resources, kDescriptors, kPrefix); }
@@ -463,6 +465,7 @@ class ApvUniformBinder {
         m_block.setArray(3, uniforms.cellCounts.data(), 8);
         m_block.setArray(4, uniforms.rootDims.data(), 8);
         m_block.setArray(5, uniforms.volumeParams.data(), 8);
+        m_block.set(6, uniforms.sampling);
     }
 
   private:

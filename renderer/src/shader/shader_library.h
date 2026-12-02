@@ -113,6 +113,12 @@ class ShaderLibrary {
         PassFiles debugGbuffer;
         PassFiles wireframe;
         PassFiles sprite;
+        PassFiles spritePlanarNormal;
+        PassFiles spritePlanarLit;
+        PassFiles planarLight;
+        PassFiles planarLightVolume;
+        PassFiles planarShadow;
+        PassFiles planarShadowVolume;
         PassFiles gbuffer;
         PassFiles gbufferInstanced;
         PassFiles gbufferPropertyInstanced;

@@ -157,7 +157,8 @@ bool EcsRenderSceneBridge::setApvVolumes(const std::vector<ecs_lighting::ApvVolu
         fillApvVolumeMetadata(gpu, volume.header, volume.cells, volume.bricks);
         gpu.probes.reserve(volume.probes.size());
         for (const ecs::SHCoefficients& sh : volume.probes) {
-            gpu.probes.push_back({sh.sh[0], sh.sh[1], sh.sh[2]});
+            gpu.probes.push_back(
+                {sh.sh[0], sh.sh[1], sh.sh[2], sh.sh[3], sh.sh[4], sh.sh[5], sh.sh[6]});
         }
         gpu.skyOcclusionValues = volume.skyOcclusion;
         gpu.validity = volume.validity;
@@ -205,7 +206,7 @@ bool EcsRenderSceneBridge::setApvStreamingVolumes(
         fillApvVolumeMetadata(gpu, info->header, info->cells, info->bricks);
         const std::size_t probeCount =
             info->bricks.size() * static_cast<std::size_t>(ecs_lighting::kApvProbesPerBrick);
-        gpu.probes.assign(probeCount, std::array<Vec4, 3>{});
+        gpu.probes.assign(probeCount, std::array<Vec4, 7>{});
         gpu.validity.assign(probeCount, 0);
         if (gpu.skyOcclusion) {
             gpu.skyOcclusionValues.assign(probeCount, Vec4{});
@@ -244,7 +245,9 @@ bool EcsRenderSceneBridge::setApvStreamingVolumes(
                     const std::size_t targetIndex =
                         globalBrick * ecs_lighting::kApvProbesPerBrick + probe;
                     const ecs::SHCoefficients& source = payload->probes[sourceIndex];
-                    gpu.probes[targetIndex] = {source.sh[0], source.sh[1], source.sh[2]};
+                    gpu.probes[targetIndex] =
+                        {source.sh[0], source.sh[1], source.sh[2], source.sh[3],
+                         source.sh[4], source.sh[5], source.sh[6]};
                     gpu.validity[targetIndex] = payload->validity[sourceIndex];
                     if (gpu.skyOcclusion) {
                         gpu.skyOcclusionValues[targetIndex] =

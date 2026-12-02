@@ -14,12 +14,27 @@ void main()
     SurfaceData surfaceData = hbgMakeSurfaceData(v_worldPos, normalWS, v_tangent, v_bitangent,
                                                  v_texcoord0, viewSign);
     const InstancePropertyValues properties = hbgLoadInstanceProperties(v_propertyWords);
+    const int materialFlags = int(u_object_lightLayerMask.z + 0.5);
+    hbgApplyApvMaskMap(surfaceData, v_texcoord0);
     hbgApplyInstanceProperties(surfaceData, v_texcoord0, properties);
+    if ((materialFlags & 1) != 0)
+    {
+        hbgApplyApvDoubleSided(surfaceData, viewSign);
+    }
+    if (u_object_lightLayerMask.y > 0.5 &&
+        surfaceData.alpha < hbgInstanceAlphaCutoff(properties))
+    {
+        discard;
+    }
     if (hbgLODFadeDiscard(properties.lodFade, gl_FragCoord.xy))
     {
         discard;
     }
     surfaceData.lightLayerMask = u_object_lightLayerMask.x;
+
+    const vec2 contactShadowData = hbgSampleContactShadow(gl_FragCoord.xy * u_global_screenSize.zw);
+    surfaceData.contactShadowMask = contactShadowData.x;
+    surfaceData.contactShadowFade = contactShadowData.y;
 
     const float shadowVisibility = hbgSampleDirectionalShadow(v_worldPos, surfaceData.normalWS);
     vec3 ambientSH = vec3(0.0, 0.0, 0.0);
@@ -37,7 +52,7 @@ void main()
 
     bool apvValid = false;
     const vec3 apvIrradiance =
-        hbgSampleApvIrradiance(v_worldPos, surfaceData.normalWS, apvValid);
+        hbgSampleApvIrradiance(v_worldPos, surfaceData.normalWS, viewWS, apvValid);
     if (apvValid)
     {
         const vec3 baseAmbient =

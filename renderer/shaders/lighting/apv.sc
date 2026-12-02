@@ -16,6 +16,9 @@
 
 SAMPLER3D(s_apvPoolSH, HBG_APV_SH_STAGE);
 SAMPLER3D(s_apvPoolAux, HBG_APV_AUX_STAGE);
+#ifndef HBG_APV_FORWARD
+SAMPLER3D(s_apvPoolL2, 7);
+#endif
 
 #ifdef HBG_APV_FORWARD
 #if BGFX_SHADER_LANGUAGE_GLSL
@@ -41,7 +44,8 @@ Buffer<uint> s_apvIndices : register(t15);
 #endif
 #endif
 
-vec3 hbgSampleApvVolume(int volumeIndex, vec3 worldPosition, vec3 n, out bool valid)
+vec3 hbgSampleApvVolume(int volumeIndex, vec3 worldPosition, vec3 n, vec3 viewDir,
+                        out bool valid)
 {
     valid = false;
     const vec4 volume0 = u_apv_volumeMin[volumeIndex];
@@ -49,18 +53,23 @@ vec3 hbgSampleApvVolume(int volumeIndex, vec3 worldPosition, vec3 n, out bool va
     const vec4 volume2 = u_apv_rootDims[volumeIndex];
     const vec4 volume3 = u_apv_volumeParams[volumeIndex];
 
+    const float biasScale = u_apv_sampling.z > 0.5 ? max(volume0.w, 0.0) : 1.0;
+    const vec3 samplePosition = worldPosition +
+                                n * (u_apv_sampling.x * biasScale) +
+                                viewDir * (u_apv_sampling.y * biasScale);
+
     const vec3 volumeMin = volume0.xyz;
     const vec3 cellCounts = volume1.xyz;
     const float cellSize = volume3.x;
     const vec3 volumeMax = volumeMin + cellCounts * cellSize;
-    if (worldPosition.x < volumeMin.x || worldPosition.y < volumeMin.y ||
-        worldPosition.z < volumeMin.z || worldPosition.x >= volumeMax.x ||
-        worldPosition.y >= volumeMax.y || worldPosition.z >= volumeMax.z)
+    if (samplePosition.x < volumeMin.x || samplePosition.y < volumeMin.y ||
+        samplePosition.z < volumeMin.z || samplePosition.x >= volumeMax.x ||
+        samplePosition.y >= volumeMax.y || samplePosition.z >= volumeMax.z)
     {
         return vec3(0.0, 0.0, 0.0);
     }
 
-    const vec3 cellCoord = floor((worldPosition - volumeMin) / cellSize);
+    const vec3 cellCoord = floor((samplePosition - volumeMin) / cellSize);
     if (cellCoord.x < 0.0 || cellCoord.y < 0.0 || cellCoord.z < 0.0 ||
         cellCoord.x >= cellCounts.x || cellCoord.y >= cellCounts.y ||
         cellCoord.z >= cellCounts.z)
@@ -71,7 +80,7 @@ vec3 hbgSampleApvVolume(int volumeIndex, vec3 worldPosition, vec3 n, out bool va
     const vec3 cellMin = volumeMin + cellCoord * cellSize;
     const float brickSize = max(volume0.w, 1.0e-4) * 3.0;
     const vec3 rootDims = volume2.xyz;
-    const vec3 rootCoord = min(floor((worldPosition - cellMin) / brickSize),
+    const vec3 rootCoord = min(floor((samplePosition - cellMin) / brickSize),
                                rootDims - vec3(1.0, 1.0, 1.0));
     const int rootX = int(rootCoord.x + 0.5);
     const int rootY = int(rootCoord.y + 0.5);
@@ -92,8 +101,8 @@ vec3 hbgSampleApvVolume(int volumeIndex, vec3 worldPosition, vec3 n, out bool va
     }
     const uint slot = slotBits - 1u;
     const float span = brickSize * pow(3.0, float(level));
-    const vec3 brickMin = cellMin + floor((worldPosition - cellMin) / span) * span;
-    const vec3 localProbe = clamp((worldPosition - brickMin) / span, 0.0, 1.0) * 3.0;
+    const vec3 brickMin = cellMin + floor((samplePosition - cellMin) / span) * span;
+    const vec3 localProbe = clamp((samplePosition - brickMin) / span, 0.0, 1.0) * 3.0;
 
     const int slotsX = max(int(u_apv_params.z + 0.5), 1);
     const int slotsY = max(int(u_apv_params.w + 0.5), 1);
@@ -110,12 +119,24 @@ vec3 hbgSampleApvVolume(int volumeIndex, vec3 worldPosition, vec3 n, out bool va
                         vec2(poolWidth, poolHeight);
     const float shDepth = poolDepth * 3.0;
     const float auxDepth = poolDepth * 2.0;
+    const float l2Depth = poolDepth * 4.0;
     const float shZ = poolCoord.z + 0.5;
     const float auxZ = poolCoord.z + 0.5;
 
     const vec4 shR = texture3DLod(s_apvPoolSH, vec3(poolUV, (shZ + 0.0) / shDepth), 0.0);
     const vec4 shG = texture3DLod(s_apvPoolSH, vec3(poolUV, (shZ + poolDepth) / shDepth), 0.0);
     const vec4 shB = texture3DLod(s_apvPoolSH, vec3(poolUV, (shZ + poolDepth * 2.0) / shDepth), 0.0);
+    vec4 shBr = vec4(0.0, 0.0, 0.0, 0.0);
+    vec4 shBg = vec4(0.0, 0.0, 0.0, 0.0);
+    vec4 shBb = vec4(0.0, 0.0, 0.0, 0.0);
+    vec4 shC = vec4(0.0, 0.0, 0.0, 0.0);
+    if (volume3.z > 1.5)
+    {
+        shBr = texture3DLod(s_apvPoolL2, vec3(poolUV, (shZ + 0.0) / l2Depth), 0.0);
+        shBg = texture3DLod(s_apvPoolL2, vec3(poolUV, (shZ + poolDepth) / l2Depth), 0.0);
+        shBb = texture3DLod(s_apvPoolL2, vec3(poolUV, (shZ + poolDepth * 2.0) / l2Depth), 0.0);
+        shC = texture3DLod(s_apvPoolL2, vec3(poolUV, (shZ + poolDepth * 3.0) / l2Depth), 0.0);
+    }
     const vec4 sky = texture3DLod(s_apvPoolAux, vec3(poolUV, auxZ / auxDepth), 0.0);
     const float weight = texture3DLod(s_apvPoolAux,
                                       vec3(poolUV, (auxZ + poolDepth) / auxDepth), 0.0).x;
@@ -125,8 +146,8 @@ vec3 hbgSampleApvVolume(int volumeIndex, vec3 worldPosition, vec3 n, out bool va
     }
 
     vec3 irradiance = hbgSampleSH9Packed(n, shR / weight, shG / weight, shB / weight,
-                                         vec4(0.0, 0.0, 0.0, 0.0), vec4(0.0, 0.0, 0.0, 0.0),
-                                         vec4(0.0, 0.0, 0.0, 0.0), vec4(0.0, 0.0, 0.0, 0.0));
+                                         shBr / weight, shBg / weight, shBb / weight,
+                                         shC / weight);
     if (volume3.y > 0.5 && u_environment_skyParams.z > 0.5)
     {
         const float visibility = clamp(sky.x / weight +
@@ -145,7 +166,8 @@ vec3 hbgSampleApvVolume(int volumeIndex, vec3 worldPosition, vec3 n, out bool va
     return max(irradiance, vec3(0.0, 0.0, 0.0));
 }
 
-vec3 hbgSampleApvIrradiance(vec3 worldPosition, vec3 normal, out bool valid)
+vec3 hbgSampleApvIrradiance(vec3 worldPosition, vec3 normal, vec3 viewDirection,
+                            out bool valid)
 {
     valid = false;
     if (u_apv_params.x < 0.5)
@@ -153,6 +175,9 @@ vec3 hbgSampleApvIrradiance(vec3 worldPosition, vec3 normal, out bool valid)
         return vec3(0.0, 0.0, 0.0);
     }
     const vec3 n = normalize(normal);
+    const float viewLengthSq = dot(viewDirection, viewDirection);
+    const vec3 viewDir = viewLengthSq > 1.0e-8 ? viewDirection * inversesqrt(viewLengthSq)
+                                                : vec3(0.0, 0.0, 0.0);
 #ifdef HBG_APV_FORWARD
     const int volumeCount = min(int(u_apv_params.y + 0.5), 1);
 #else
@@ -161,7 +186,8 @@ vec3 hbgSampleApvIrradiance(vec3 worldPosition, vec3 normal, out bool valid)
     for (int volumeIndex = 0; volumeIndex < volumeCount; ++volumeIndex)
     {
         bool volumeValid = false;
-        const vec3 result = hbgSampleApvVolume(volumeIndex, worldPosition, n, volumeValid);
+        const vec3 result =
+            hbgSampleApvVolume(volumeIndex, worldPosition, n, viewDir, volumeValid);
         if (volumeValid)
         {
             valid = true;

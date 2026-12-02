@@ -84,13 +84,13 @@ bgfx::TextureHandle ResourceManager::native(TextureHandle handle) const {
 
 bool ResourceManager::updateTexture(TextureHandle handle, const void* data, uint32_t size, uint16_t width,
                                     uint16_t height, uint16_t pitch, uint16_t layer, uint8_t mip, uint16_t x,
-                                    uint16_t y) {
+                                    uint16_t y, const std::shared_ptr<const void>& dataOwner) {
     Texture* texture = m_textures.get(handle);
     if (texture == nullptr) {
         HBG_LOGW("ResourceManager::updateTexture received an invalid handle");
         return false;
     }
-    return texture->update(data, size, width, height, pitch, layer, mip, x, y);
+    return texture->update(data, size, width, height, pitch, layer, mip, x, y, dataOwner);
 }
 
 bool ResourceManager::updateTexture3D(TextureHandle handle, const void* data, uint32_t size, uint16_t width,

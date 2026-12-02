@@ -35,7 +35,7 @@ void main()
                            u_pass_ambientColor.rgb, u_pass_ambientColor.w);
     bool apvValid = false;
     const vec3 apvIrradiance =
-        hbgSampleApvIrradiance(worldPosition.xyz, surfaceData.normalWS, apvValid);
+        hbgSampleApvIrradiance(worldPosition.xyz, surfaceData.normalWS, viewWS, apvValid);
     const vec3 shAmbient =
         apvValid ? hbgEvaluateAmbientSHFromIrradiance(surfaceData, viewWS, worldPosition.xyz,
                                                        apvIrradiance)

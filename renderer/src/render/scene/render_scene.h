@@ -10,10 +10,12 @@
 #include "render/lighting/apv_gpu.h"
 #include "render/scene/decal.h"
 #include "render/scene/light.h"
+#include "render/scene/planar_light.h"
 #include "render/scene/reflection_probe.h"
 #include "render/scene/render_object.h"
 #include "render/scene/sprite.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -46,6 +48,12 @@ struct RenderScene {
     std::vector<std::uint64_t> imageRevisions;
     std::vector<RenderObject> objects;
     std::vector<Sprite> sprites;
+    std::array<PlanarLightStyle, kMaxPlanarLightStyles> planarLightStyles{};
+    std::vector<PlanarLight> planarLights;
+    std::vector<PlanarLightVertex> planarLightVertices;
+    std::vector<std::uint32_t> planarLightIndices;
+    std::vector<PlanarShadowCaster> planarShadowCasters;
+    std::vector<Vec2> planarShadowPoints;
     std::vector<Light> lights;
     std::vector<LocalFogVolume> localFogVolumes;
     std::vector<Decal> decals;

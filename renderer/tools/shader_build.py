@@ -325,15 +325,32 @@ def main() -> int:
 
         forward_apv_fragment = backend_root / "forward_apv.fs.0.bin"
         forward_apv_buffer_fragment = backend_root / "forward_apv_buffer.fs.0.bin"
+        forward_apv_normal_fragment = backend_root / "forward_apv_normal.fs.0.bin"
+        forward_apv_normal_buffer_fragment = backend_root / "forward_apv_normal_buffer.fs.0.bin"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv.fs.sc",
-                       forward_apv_fragment, "fragment", backend, ["HBG_APV_FORWARD=1"],
+                       forward_apv_fragment, "fragment", backend,
+                       ["HBG_APV_FORWARD=1", "HBG_CONTACT_SHADOW_TEXTURE=1"],
                        args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv.fs.sc",
                        forward_apv_buffer_fragment, "fragment", backend,
-                       ["HBG_APV_FORWARD=1", "HBG_LIGHT_LIST_BUFFER=1"], args.force,
-                       newest_input)
-        forward_apv_fragments = [forward_apv_fragment.relative_to(root / "shaders").as_posix()]
-        forward_apv_buffer_fragments = [forward_apv_buffer_fragment.relative_to(root / "shaders").as_posix()]
+                       ["HBG_APV_FORWARD=1", "HBG_CONTACT_SHADOW_TEXTURE=1",
+                        "HBG_LIGHT_LIST_BUFFER=1"], args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv.fs.sc",
+                       forward_apv_normal_fragment, "fragment", backend,
+                       ["HBG_APV_FORWARD=1", "HBG_CONTACT_SHADOW_TEXTURE=1", "HAS_NORMAL_MAP=1"],
+                       args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv.fs.sc",
+                       forward_apv_normal_buffer_fragment, "fragment", backend,
+                       ["HBG_APV_FORWARD=1", "HBG_CONTACT_SHADOW_TEXTURE=1", "HAS_NORMAL_MAP=1",
+                        "HBG_LIGHT_LIST_BUFFER=1"], args.force, newest_input)
+        forward_apv_fragments = [
+            forward_apv_fragment.relative_to(root / "shaders").as_posix(),
+            forward_apv_normal_fragment.relative_to(root / "shaders").as_posix()
+        ]
+        forward_apv_buffer_fragments = [
+            forward_apv_buffer_fragment.relative_to(root / "shaders").as_posix(),
+            forward_apv_normal_buffer_fragment.relative_to(root / "shaders").as_posix()
+        ]
 
 
         forward_unlit_fragments = []
@@ -347,20 +364,35 @@ def main() -> int:
         basecolor_varying_def = root / "shaders/include/varying_basecolor.def.sc"
         forward_apv_property_fragment = backend_root / "forward_apv_property.fs.bin"
         forward_apv_property_buffer_fragment = backend_root / "forward_apv_property_buffer.fs.bin"
+        forward_apv_property_normal_fragment = backend_root / "forward_apv_property_normal.fs.bin"
+        forward_apv_property_normal_buffer_fragment = backend_root / "forward_apv_property_normal_buffer.fs.bin"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv_property.fs.sc",
                        forward_apv_property_fragment, "fragment", backend,
-                       ["HBG_APV_FORWARD=1", "HBG_INSTANCE_PROPERTY_TEXTURE=1"],
+                       ["HBG_APV_FORWARD=1", "HBG_CONTACT_SHADOW_TEXTURE=1",
+                        "HBG_INSTANCE_PROPERTY_TEXTURE=1"],
                        args.force, newest_input, basecolor_varying_def)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv_property.fs.sc",
                        forward_apv_property_buffer_fragment, "fragment", backend,
-                       ["HBG_APV_FORWARD=1", "HBG_INSTANCE_PROPERTY_TEXTURE=1",
-                        "HBG_LIGHT_LIST_BUFFER=1"],
+                       ["HBG_APV_FORWARD=1", "HBG_CONTACT_SHADOW_TEXTURE=1",
+                        "HBG_INSTANCE_PROPERTY_TEXTURE=1", "HBG_LIGHT_LIST_BUFFER=1"],
+                       args.force, newest_input, basecolor_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv_property.fs.sc",
+                       forward_apv_property_normal_fragment, "fragment", backend,
+                       ["HBG_APV_FORWARD=1", "HBG_CONTACT_SHADOW_TEXTURE=1", "HAS_NORMAL_MAP=1",
+                        "HBG_INSTANCE_PROPERTY_TEXTURE=1"],
+                       args.force, newest_input, basecolor_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv_property.fs.sc",
+                       forward_apv_property_normal_buffer_fragment, "fragment", backend,
+                       ["HBG_APV_FORWARD=1", "HBG_CONTACT_SHADOW_TEXTURE=1", "HAS_NORMAL_MAP=1",
+                        "HBG_INSTANCE_PROPERTY_TEXTURE=1", "HBG_LIGHT_LIST_BUFFER=1"],
                        args.force, newest_input, basecolor_varying_def)
         forward_apv_property_fragments = [
-            forward_apv_property_fragment.relative_to(root / "shaders").as_posix()
+            forward_apv_property_fragment.relative_to(root / "shaders").as_posix(),
+            forward_apv_property_normal_fragment.relative_to(root / "shaders").as_posix()
         ]
         forward_apv_property_buffer_fragments = [
-            forward_apv_property_buffer_fragment.relative_to(root / "shaders").as_posix()
+            forward_apv_property_buffer_fragment.relative_to(root / "shaders").as_posix(),
+            forward_apv_property_normal_buffer_fragment.relative_to(root / "shaders").as_posix()
         ]
         forward_basecolor_fragments = []
         for index, mask in enumerate(INSTANCE_PROPERTY_VARIANT_MASKS):
@@ -1052,6 +1084,45 @@ def main() -> int:
                        sprite_fragment, "fragment", backend, [], args.force, newest_input,
                        sprite_varying_def)
 
+        planar_light_vertex = backend_root / "planar_light.vs.bin"
+        planar_light_fragment = backend_root / "planar_light.fs.bin"
+        planar_light_volume_vertex = backend_root / "planar_light_volume.vs.bin"
+        planar_light_volume_fragment = backend_root / "planar_light_volume.fs.bin"
+        planar_shadow_vertex = backend_root / "planar_shadow.vs.bin"
+        planar_shadow_fragment = backend_root / "planar_shadow.fs.bin"
+        sprite_planar_normal_vertex = backend_root / "sprite_planar_normal.vs.bin"
+        sprite_planar_normal_fragment = backend_root / "sprite_planar_normal.fs.bin"
+        sprite_planar_lit_vertex = backend_root / "sprite_planar_lit.vs.bin"
+        sprite_planar_lit_fragment = backend_root / "sprite_planar_lit.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_light.vs.sc",
+                       planar_light_vertex, "vertex", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_light.fs.sc",
+                       planar_light_fragment, "fragment", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_light_volume.vs.sc",
+                       planar_light_volume_vertex, "vertex", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_light_volume.fs.sc",
+                       planar_light_volume_fragment, "fragment", backend, [], args.force,
+                       newest_input, sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_shadow.vs.sc",
+                       planar_shadow_vertex, "vertex", backend, [], args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_shadow.fs.sc",
+                       planar_shadow_fragment, "fragment", backend, [], args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite_planar_normal.vs.sc",
+                       sprite_planar_normal_vertex, "vertex", backend, [], args.force,
+                       newest_input, sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite_planar_normal.fs.sc",
+                       sprite_planar_normal_fragment, "fragment", backend, [], args.force,
+                       newest_input, sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite_planar_lit.vs.sc",
+                       sprite_planar_lit_vertex, "vertex", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite_planar_lit.fs.sc",
+                       sprite_planar_lit_fragment, "fragment", backend, [], args.force,
+                       newest_input, sprite_varying_def)
+
         picking_vertex = backend_root / "picking.vs.bin"
         picking_fragment = backend_root / "picking.fs.bin"
         picking_alpha_vertex = backend_root / "picking_alpha.vs.bin"
@@ -1155,6 +1226,8 @@ def main() -> int:
                 "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": forward_property_alpha_texture_fragments,
                 "bufferFragments": forward_property_alpha_texture_buffer_fragments,
+                "apvFragments": forward_apv_property_fragments,
+                "apvBufferFragments": forward_apv_property_buffer_fragments,
             },
             "forwardLightmapTextureInstanced": {
                 "vertex": forward_lightmap_vertex.relative_to(root / "shaders").as_posix(),
@@ -1596,6 +1669,34 @@ def main() -> int:
             "wireframe": {
                 "vertex": wireframe_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": wireframe_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "sprite": {
+                "vertex": sprite_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": sprite_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "spritePlanarNormal": {
+                "vertex": sprite_planar_normal_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": sprite_planar_normal_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "spritePlanarLit": {
+                "vertex": sprite_planar_lit_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": sprite_planar_lit_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "planarLight": {
+                "vertex": planar_light_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": planar_light_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "planarLightVolume": {
+                "vertex": planar_light_volume_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": planar_light_volume_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "planarShadow": {
+                "vertex": planar_shadow_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": planar_shadow_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "planarShadowVolume": {
+                "vertex": planar_shadow_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": planar_shadow_fragment.relative_to(root / "shaders").as_posix(),
             },
             "picking": {
                 "vertex": picking_vertex.relative_to(root / "shaders").as_posix(),

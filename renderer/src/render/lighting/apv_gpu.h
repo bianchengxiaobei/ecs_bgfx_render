@@ -38,7 +38,7 @@ struct ApvGpuVolume {
     bool skyOcclusion = false;
     std::vector<ApvGpuCell> cells;
     std::vector<ApvGpuBrick> bricks;
-    std::vector<std::array<Vec4, 3>> probes;
+    std::vector<std::array<Vec4, 7>> probes;
     std::vector<Vec4> skyOcclusionValues;
     std::vector<std::uint8_t> validity;
     std::vector<std::uint8_t> cellResident;
@@ -124,14 +124,17 @@ class ApvGpu {
 
     gfx::UniformHandle m_poolSHSampler;
     gfx::UniformHandle m_poolAuxSampler;
+    gfx::UniformHandle m_poolL2Sampler;
 
     gfx::TextureHandle m_poolSH;
     gfx::TextureHandle m_poolAux;
+    gfx::TextureHandle m_poolL2;
     gfx::BufferHandle m_indexBuffer;
     gfx::BufferHandle m_forwardBuffer;
 
     gfx::TextureHandle m_fallbackPoolSH;
     gfx::TextureHandle m_fallbackPoolAux;
+    gfx::TextureHandle m_fallbackPoolL2;
     gfx::BufferHandle m_fallbackIndexBuffer;
     gfx::BufferHandle m_fallbackForwardBuffer;
 

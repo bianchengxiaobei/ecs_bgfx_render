@@ -230,6 +230,28 @@ TEST_CASE("Pipeline light-list capacity uses supported tiers") {
     CHECK_FALSE(parsePipelineSettings(R"({"supportLightListFeatureFlags":"false"})", settings, error));
 }
 
+TEST_CASE("PipelineSettings APV sampling bias parses and validates") {
+    PipelineSettings settings;
+    std::string error;
+    REQUIRE(parsePipelineSettings(
+        R"({"probeVolumeNormalBias":0.25,"probeVolumeViewBias":0.5,"probeVolumeScaleBiasWithMinProbeDistance":true})",
+        settings, error));
+    CHECK(settings.probeVolumeNormalBias == doctest::Approx(0.25f));
+    CHECK(settings.probeVolumeViewBias == doctest::Approx(0.5f));
+    CHECK(settings.probeVolumeScaleBiasWithMinProbeDistance);
+
+    PipelineSettings roundTrip;
+    REQUIRE(parsePipelineSettings(pipelineSettingsToJson(settings), roundTrip, error));
+    CHECK(roundTrip.probeVolumeNormalBias == doctest::Approx(settings.probeVolumeNormalBias));
+    CHECK(roundTrip.probeVolumeViewBias == doctest::Approx(settings.probeVolumeViewBias));
+    CHECK(roundTrip.probeVolumeScaleBiasWithMinProbeDistance ==
+          settings.probeVolumeScaleBiasWithMinProbeDistance);
+
+    CHECK_FALSE(parsePipelineSettings(R"({"probeVolumeNormalBias":-1})", settings, error));
+    CHECK_FALSE(parsePipelineSettings(R"({"probeVolumeViewBias":3})", settings, error));
+    CHECK_FALSE(parsePipelineSettings(R"({"probeVolumeNormalBias":"0.1"})", settings, error));
+}
+
 TEST_CASE("PipelineSettings JSON parses and round-trips") {
     PipelineSettings settings;
     std::string error;

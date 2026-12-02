@@ -16,8 +16,20 @@ void main()
     SurfaceData surfaceData = hbgMakeSurfaceData(v_worldPos, normalWS, v_tangent, v_bitangent,
                                                  v_texcoord0, viewSign);
     const InstancePropertyValues properties = hbgLoadInstanceProperties(v_propertyWords);
+#ifdef HBG_INSTANCE_PROPERTY_TEXTURE
+    hbgApplyApvMaskMap(surfaceData, v_texcoord0);
+#endif
     hbgApplyInstanceProperties(surfaceData, v_texcoord0, properties);
 #ifdef HBG_INSTANCE_PROPERTY_TEXTURE
+    const int materialFlags = int(u_object_lightLayerMask.z + 0.5);
+    if ((materialFlags & 2) != 0)
+    {
+        hbgApplyApvNormalMap(surfaceData, v_worldPos, v_tangent, v_bitangent, v_texcoord0);
+    }
+    if ((materialFlags & 1) != 0)
+    {
+        hbgApplyApvDoubleSided(surfaceData, viewSign);
+    }
     if (hbgLODFadeDiscard(properties.lodFade, gl_FragCoord.xy))
     {
         discard;

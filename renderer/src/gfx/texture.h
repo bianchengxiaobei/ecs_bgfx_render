@@ -5,6 +5,7 @@
 #include <bgfx/bgfx.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 
 namespace hbg::gfx {
@@ -54,6 +55,7 @@ struct TextureDesc {
     bool is3D = false;
     const void* data = nullptr;
     uint32_t dataSize = 0;
+    std::shared_ptr<const void> dataOwner;
     std::string name;
 };
 
@@ -69,7 +71,8 @@ class Texture {
 
     bool create(const TextureDesc& desc);
     bool update(const void* data, uint32_t size, uint16_t width, uint16_t height, uint16_t pitch, uint16_t layer = 0,
-                uint8_t mip = 0, uint16_t x = 0, uint16_t y = 0);
+                uint8_t mip = 0, uint16_t x = 0, uint16_t y = 0,
+                const std::shared_ptr<const void>& dataOwner = {});
     bool update3D(const void* data, uint32_t size, uint16_t width, uint16_t height, uint16_t depth, uint8_t mip = 0,
                   uint16_t x = 0, uint16_t y = 0, uint16_t z = 0);
     void destroy();

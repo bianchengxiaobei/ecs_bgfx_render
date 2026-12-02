@@ -89,4 +89,50 @@ SurfaceData hbgMakeSurfaceData(vec3 worldPos, vec3 geometricNormalWS, vec3 tange
     return surfaceData;
 }
 
+void hbgApplyApvMaskMap(inout SurfaceData surfaceData, vec2 uv)
+{
+    const vec4 mask = texture2D(s_metallicRoughnessMap, uv);
+    surfaceData.metallic = hbgSaturate(u_material_metallicRoughness.x * mask.b);
+    surfaceData.perceptualRoughness =
+        hbgSaturate(u_material_metallicRoughness.y * mask.g);
+    surfaceData.roughness = max(surfaceData.perceptualRoughness *
+                                surfaceData.perceptualRoughness, 0.001);
+    const float occlusion = texture2D(s_occlusionMap, uv).r;
+    surfaceData.ambientOcclusion =
+        mix(1.0, occlusion, u_material_emissiveFactor.w);
+    surfaceData.materialAmbientOcclusion = surfaceData.ambientOcclusion;
+}
+
+void hbgApplyApvNormalMap(inout SurfaceData surfaceData, vec3 worldPos, vec3 tangentWS,
+                          vec3 bitangentWS, vec2 uv)
+{
+    const vec3 normalTS =
+        hbgUnpackNormal(texture2D(s_normalMap, uv).xy, u_material_metallicRoughness.z);
+    vec3 tangent = tangentWS;
+    vec3 bitangent = bitangentWS;
+    if (dot(tangent, tangent) < 1.0e-8 || dot(bitangent, bitangent) < 1.0e-8)
+    {
+        const vec3 dp1 = dFdx(worldPos);
+        const vec3 dp2 = dFdy(worldPos);
+        const vec2 duv1 = dFdx(uv);
+        const vec2 duv2 = dFdy(uv);
+        const float determinant = duv1.x * duv2.y - duv1.y * duv2.x;
+        if (abs(determinant) > 1.0e-8)
+        {
+            tangent = normalize((dp1 * duv2.y - dp2 * duv1.y) / determinant);
+            bitangent = cross(surfaceData.geometricNormalWS, tangent);
+        }
+    }
+    const mat3 tbn = mtxFromCols(tangent, bitangent, surfaceData.geometricNormalWS);
+    surfaceData.normalWS = normalize(mul(normalTS, tbn));
+}
+
+void hbgApplyApvDoubleSided(inout SurfaceData surfaceData, float viewSign)
+{
+    if (viewSign < 0.0)
+    {
+        surfaceData.normalWS = -surfaceData.normalWS;
+    }
+}
+
 #endif // HBG_SURFACE_DATA_SC
