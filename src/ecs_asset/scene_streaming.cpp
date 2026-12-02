@@ -62,6 +62,40 @@ std::uint64_t hashText(const std::string_view text) {
     return hash;
 }
 
+std::uint64_t hashLightmapSet(const asset::LightmapSet& set) {
+    return set.contentHashValid ? set.contentHash
+                                : asset::computeLightmapSetContentHash(set);
+}
+
+bool sameLightmapImage(const asset::ImageAsset& lhs, const asset::ImageAsset& rhs) {
+    return lhs.width == rhs.width && lhs.height == rhs.height &&
+           lhs.format == rhs.format && lhs.pixels == rhs.pixels;
+}
+
+bool sameLightmapSet(const asset::LightmapSet& lhs, const asset::LightmapSet& rhs) {
+    if (lhs.colors.size() != rhs.colors.size() ||
+        lhs.directions.size() != rhs.directions.size() ||
+        lhs.shadowMasks.size() != rhs.shadowMasks.size()) {
+        return false;
+    }
+    for (std::size_t index = 0; index < lhs.colors.size(); ++index) {
+        if (!sameLightmapImage(lhs.colors[index], rhs.colors[index])) {
+            return false;
+        }
+    }
+    for (std::size_t index = 0; index < lhs.directions.size(); ++index) {
+        if (!sameLightmapImage(lhs.directions[index], rhs.directions[index])) {
+            return false;
+        }
+    }
+    for (std::size_t index = 0; index < lhs.shadowMasks.size(); ++index) {
+        if (!sameLightmapImage(lhs.shadowMasks[index], rhs.shadowMasks[index])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::uint64_t sourceFileVersion(const std::filesystem::path& path) {
     std::error_code error;
     const auto writeTime = std::filesystem::last_write_time(path, error);
@@ -362,6 +396,8 @@ SceneStreamer::~SceneStreamer() {
     }
     m_packCache.clear();
     m_lightmapSets.clear();
+    m_lightmapSetHashes.clear();
+    m_lightmapSetRefs.clear();
 }
 
 bool SceneStreamer::load(SceneChunk chunk, std::string* error) {
@@ -880,21 +916,27 @@ bool SceneStreamer::appendChunkLightmaps(Entry& entry, asset::LightmapSet& light
         entry.lightmapLayerCount = 0;
         return true;
     }
-    if (m_lightmapSets.size() >= kMaxStreamingLightmapSets) {
-        return setError(error, "scene chunk lightmap sets exceed the active array limit");
+
+    lightmaps.refreshContentHash();
+    if (!lightmaps.refreshPackedData()) {
+        return setError(error, "failed to pack the lightmap set for upload");
     }
-    if (!m_lightmapSets.empty()) {
-        const asset::LightmapSet& first = m_lightmapSets.front();
-        if (first.hasDirections() != lightmaps.hasDirections() ||
-            first.hasShadowMask() != lightmaps.hasShadowMask()) {
-            return setError(error,
-                            "chunk lightmaps must match the active lightmap direction/shadow-mask layout");
+    const std::uint64_t hash = hashLightmapSet(lightmaps);
+    for (std::size_t index = 0; index < m_lightmapSets.size(); ++index) {
+        if (m_lightmapSetHashes[index] == hash &&
+            sameLightmapSet(m_lightmapSets[index], lightmaps)) {
+            entry.lightmapSet = static_cast<std::uint32_t>(index);
+            entry.lightmapLayerCount =
+                static_cast<std::uint32_t>(lightmaps.colors.size());
+            ++m_lightmapSetRefs[index];
+            return true;
         }
     }
-
     entry.lightmapSet = static_cast<std::uint32_t>(m_lightmapSets.size());
     entry.lightmapLayerCount = static_cast<std::uint32_t>(lightmaps.colors.size());
     m_lightmapSets.push_back(std::move(lightmaps));
+    m_lightmapSetHashes.push_back(hash);
+    m_lightmapSetRefs.push_back(1);
     ++m_lightmapRevision;
     return true;
 }
@@ -907,12 +949,16 @@ void SceneStreamer::removeChunkLightmaps(Entry& entry) noexcept {
     }
     entry.lightmapSet = 0;
     entry.lightmapLayerCount = 0;
-    if (setIndex >= m_lightmapSets.size()) {
-        ++m_lightmapRevision;
+    if (setIndex >= m_lightmapSets.size() || m_lightmapSetRefs[setIndex] == 0) {
+        return;
+    }
+    if (--m_lightmapSetRefs[setIndex] != 0) {
         return;
     }
 
     m_lightmapSets.erase(m_lightmapSets.begin() + setIndex);
+    m_lightmapSetHashes.erase(m_lightmapSetHashes.begin() + setIndex);
+    m_lightmapSetRefs.erase(m_lightmapSetRefs.begin() + setIndex);
     for (auto& [name, other] : m_entries) {
         (void)name;
         if (&other == &entry || other.lightmapLayerCount == 0 ||

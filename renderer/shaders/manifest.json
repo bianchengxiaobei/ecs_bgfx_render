@@ -41,6 +41,12 @@
           "build/dxbc/forward_buffer.fs.13.bin",
           "build/dxbc/forward_buffer.fs.14.bin",
           "build/dxbc/forward_buffer.fs.15.bin"
+        ],
+        "apvFragments": [
+          "build/dxbc/forward_apv.fs.0.bin"
+        ],
+        "apvBufferFragments": [
+          "build/dxbc/forward_apv_buffer.fs.0.bin"
         ]
       },
       "forwardInstanced": {
@@ -80,6 +86,12 @@
           "build/dxbc/forward_buffer.fs.13.bin",
           "build/dxbc/forward_buffer.fs.14.bin",
           "build/dxbc/forward_buffer.fs.15.bin"
+        ],
+        "apvFragments": [
+          "build/dxbc/forward_apv.fs.0.bin"
+        ],
+        "apvBufferFragments": [
+          "build/dxbc/forward_apv_buffer.fs.0.bin"
         ]
       },
       "forwardUnlit": {
@@ -231,6 +243,12 @@
         ],
         "bufferFragments": [
           "build/dxbc/forward_buffer_basecolor_texture.fs.bin"
+        ],
+        "apvFragments": [
+          "build/dxbc/forward_apv_property.fs.bin"
+        ],
+        "apvBufferFragments": [
+          "build/dxbc/forward_apv_property_buffer.fs.bin"
         ]
       },
       "forwardUnlitPropertyTextureInstanced": {
@@ -1090,6 +1108,12 @@
           "build/spirv/forward_buffer.fs.13.bin",
           "build/spirv/forward_buffer.fs.14.bin",
           "build/spirv/forward_buffer.fs.15.bin"
+        ],
+        "apvFragments": [
+          "build/spirv/forward_apv.fs.0.bin"
+        ],
+        "apvBufferFragments": [
+          "build/spirv/forward_apv_buffer.fs.0.bin"
         ]
       },
       "forwardInstanced": {
@@ -1129,6 +1153,12 @@
           "build/spirv/forward_buffer.fs.13.bin",
           "build/spirv/forward_buffer.fs.14.bin",
           "build/spirv/forward_buffer.fs.15.bin"
+        ],
+        "apvFragments": [
+          "build/spirv/forward_apv.fs.0.bin"
+        ],
+        "apvBufferFragments": [
+          "build/spirv/forward_apv_buffer.fs.0.bin"
         ]
       },
       "forwardUnlit": {
@@ -1280,6 +1310,12 @@
         ],
         "bufferFragments": [
           "build/spirv/forward_buffer_basecolor_texture.fs.bin"
+        ],
+        "apvFragments": [
+          "build/spirv/forward_apv_property.fs.bin"
+        ],
+        "apvBufferFragments": [
+          "build/spirv/forward_apv_property_buffer.fs.bin"
         ]
       },
       "forwardUnlitPropertyTextureInstanced": {

@@ -3,6 +3,7 @@ $input v_texcoord0
 #include "common/common.sc"
 #include "lighting/gbuffer_decode.sc"
 #include "lighting/sh9.sc"
+#include "lighting/lightmap_sets.sc"
 
 SAMPLER2D(s_gbuffer4, 4);
 SAMPLER2DARRAY(s_lightmapColor, 5);
@@ -48,7 +49,7 @@ void main()
 {
     const vec2 gbufferUV = vec2(v_texcoord0.x, 1.0 - v_texcoord0.y);
     const vec4 lightmapData = texture2D(s_gbuffer4, gbufferUV);
-    if (lightmapData.a <= 0.5 || lightmapData.a > 1.5)
+    if (lightmapData.a < 0.75)
     {
         gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
         return;
@@ -61,15 +62,25 @@ void main()
     }
 
     const vec2 lightmapUV = lightmapData.xy;
-    const int lightmapSet = int(floor((lightmapData.a - 1.0) * 16.0 + 0.5));
-    const int layerStride = max(int(u_pass_lightmapParams.x + 0.5), 1);
+    const int lightmapSet = int(floor(lightmapData.a + 0.5)) - 1;
+    const int groupBase = int(u_pass_lightmapGroupParams.x + 0.5);
+    const int groupCount = int(u_pass_lightmapGroupParams.y + 0.5);
+    const int localSet = lightmapSet - groupBase;
+    if (localSet < 0 || localSet >= groupCount)
+    {
+        gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    const vec4 lightmapSetParams = hbgLightmapSetParams(localSet);
+    const int layerStride = max(int(lightmapSetParams.x + 0.5), 1);
     const int lightmapBase = int(lightmapData.z + 0.5) * layerStride;
 
-    vec3 baked = hbgSampleLightmapSet(lightmapSet, vec3(lightmapUV, lightmapBase)).rgb;
-    if (u_pass_lightmapParams.y > 0.5)
+    vec3 baked = hbgSampleLightmapSet(localSet, vec3(lightmapUV, lightmapBase)).rgb;
+    if (lightmapSetParams.y > 0.5)
     {
         const vec4 direction =
-            hbgSampleLightmapSet(lightmapSet, vec3(lightmapUV, lightmapBase + 1));
+            hbgSampleLightmapSet(localSet, vec3(lightmapUV, lightmapBase + 1));
         const float halfLambert =
             dot(normalize(surfaceData.normalWS), direction.xyz - 0.5) + 0.5;
         baked *= halfLambert / max(1e-4, direction.w);

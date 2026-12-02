@@ -11,5 +11,7 @@ block Pass {
     vec4 lightListParams2;   # list stride, capacity, max fptl lights, max big-tile lights
     vec4 lightScreenSize;    # render width, render height, inverse width, inverse height
     vec4 cookieAtlasParams; # atlas size, padding / size, last valid mip, unused
-    vec4 lightmapParams;    # packed layer stride, has directions, has shadow mask, color layers
+    vec4 lightmapParams;    # max layer stride, any directions, any shadow mask, color sets
+    vec4 lightmapSetParams[8]; # per-pass group: layer stride, has directions, has shadow mask, reserved
+    vec4 lightmapGroupParams; # first set index, sets in group, total sets, unused
 }

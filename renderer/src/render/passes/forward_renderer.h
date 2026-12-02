@@ -11,6 +11,7 @@
 #include "render/debug/debug_display.h"
 #include "render/deformation/deformation_buffers.h"
 #include "render/graph/render_graph.h"
+#include "render/lighting/apv_gpu.h"
 #include "render/lighting/cookie_atlas.h"
 #include "render/lighting/light_builder.h"
 #include "render/lighting/light_list_builder.h"
@@ -30,6 +31,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <vector>
 
 namespace hbg::gfx {
@@ -41,12 +44,75 @@ namespace hbg::render {
 class EcsDrawSource;
 
 inline constexpr uint32_t kProbeCaptureMaxMips = 7;
-inline constexpr uint32_t kMaxLightmapSets = 8;
+inline constexpr uint32_t kLightmapSetsPerGroup = 8;
+inline constexpr uint32_t kDefaultLightmapResidentSetBudget = 32;
+inline constexpr uint32_t kDefaultLightmapResidentUploadBudget = 2;
+inline constexpr uint64_t kDefaultLightmapResidentUploadByteBudget = 64ull << 20;
+inline constexpr uint64_t kDefaultLightmapResidentByteBudget = 0;
+inline constexpr uint32_t kDefaultLightmapResidentRetentionFrames = 0;
+
+struct ExternalVfxPassContext {
+    gfx::Encoder& encoder;
+    uint16_t viewId = 0;
+    gfx::FrameBufferHandle frameBuffer;
+    gfx::TextureHandle color;
+    gfx::TextureHandle depth;
+    Mat4 view = Mat4::identity();
+    Mat4 projection = Mat4::identity();
+    Mat4 viewProjection = Mat4::identity();
+    Mat4 prevViewProjection = Mat4::identity();
+    Vec3 cameraPosition{};
+    Vec3 cameraForward{0.0f, 0.0f, -1.0f};
+    Vec3 cameraRight{1.0f, 0.0f, 0.0f};
+    Vec3 cameraUp{0.0f, 1.0f, 0.0f};
+    Vec2 screenSize{};
+    float time = 0.0f;
+    float deltaSeconds = 0.0f;
+    uint64_t frameIndex = 0;
+};
+
+using ExternalVfxPassCallback = std::function<void(const ExternalVfxPassContext&)>;
+
+struct ExternalVideoPassContext {
+    gfx::Encoder& encoder;
+    uint16_t viewId = 0;
+    gfx::FrameBufferHandle frameBuffer;
+    gfx::TextureHandle color;
+    gfx::TextureHandle depth;
+    Mat4 viewProjection = Mat4::identity();
+    Vec3 cameraPosition{};
+    Vec2 screenSize{};
+};
+
+using ExternalVideoPassCallback = std::function<void(const ExternalVideoPassContext&)>;
 
 class ForwardRenderer {
   public:
     struct FrameDiagnostics {
         uint32_t passCount = 0;
+        uint32_t lightmapSets = 0;
+        uint32_t lightmapGroups = 0;
+        uint32_t lightmapActiveGroups = 0;
+        uint32_t lightmapResidentSets = 0;
+        uint32_t lightmapResidentPendingSets = 0;
+        uint64_t lightmapResidentBytes = 0;
+        uint64_t lightmapResidentPendingBytes = 0;
+        bool lightmapResidentRestoreStalled = false;
+        uint32_t lightmapResidentSetBudget = 0;
+        uint32_t lightmapResidentUploadBudget = 0;
+        uint64_t lightmapResidentUploadByteBudget = 0;
+        uint64_t lightmapResidentByteBudget = 0;
+        uint32_t lightmapResidentRetentionFrames = 0;
+        uint64_t lightmapTextureCreates = 0;
+        uint64_t lightmapResidentIncrementalUploads = 0;
+        uint64_t lightmapTextureUpdates = 0;
+        uint64_t lightmapTextureReuses = 0;
+        uint64_t lightmapTextureAliases = 0;
+        uint64_t lightmapTextureReleases = 0;
+        uint64_t lightmapHashComputes = 0;
+        uint64_t lightmapHashReuses = 0;
+        uint64_t lightmapPackComputes = 0;
+        uint64_t lightmapPackReuses = 0;
         uint32_t gbufferTargets = 0;
         uint32_t postProcessPasses = 0;
         bool deferred = false;
@@ -150,6 +216,20 @@ class ForwardRenderer {
         uint32_t clusterStatsMaxLights = 0;
         uint32_t clusterStatsFeatureFlagsChecked = 0;
         uint32_t clusterStatsFeatureFlagMismatch = 0;
+        bool apvActive = false;
+        uint32_t apvVolumes = 0;
+        uint32_t apvResidentCells = 0;
+        uint32_t apvResidentBricks = 0;
+        uint32_t apvBricks = 0;
+        uint32_t apvProbes = 0;
+        uint32_t apvSlotCapacity = 0;
+        uint32_t apvPoolWidth = 0;
+        uint32_t apvPoolHeight = 0;
+        uint32_t apvPoolDepth = 0;
+        uint64_t apvPoolBytes = 0;
+        uint64_t apvSlotReuses = 0;
+        uint64_t apvSlotDefrags = 0;
+        uint32_t apvForwardDraws = 0;
         ProbeDebugInfo probes;
     };
 
@@ -186,6 +266,10 @@ class ForwardRenderer {
     void shutdown(gfx::ResourceManager& resources);
 
     void render(const RenderScene& scene, uint16_t width, uint16_t height, float time);
+    void setExternalVfxPassCallback(ExternalVfxPassCallback callback);
+    void setExternalVideoPassCallback(ExternalVideoPassCallback callback);
+    void setBackbufferTarget(gfx::TextureHandle target) { m_backbufferTarget = target; }
+    gfx::TextureHandle backbufferTarget() const { return m_backbufferTarget; }
     bool valid() const { return m_valid; }
     void setDrawSource(const EcsDrawSource* source);
     const EcsDrawSource* drawSource() const { return m_ecsDrawSource; }
@@ -224,6 +308,49 @@ class ForwardRenderer {
     void setClearColor(const Vec4& color) { m_clearColor = color; }
     const Vec4& clearColor() const { return m_clearColor; }
     void setShadowsEnabled(bool enabled) { m_shadowsEnabled = enabled; }
+    void setLightmapResidentSetBudget(uint32_t budget) {
+        if (m_lightmapResidentSetBudget != budget) {
+            m_lightmapResidentSetBudget = budget;
+            m_lightmapResidencyDirty = true;
+        }
+    }
+    uint32_t lightmapResidentSetBudget() const { return m_lightmapResidentSetBudget; }
+    void setLightmapResidentUploadBudget(uint32_t budget) {
+        if (m_lightmapResidentUploadBudget != budget) {
+            m_lightmapResidentUploadBudget = budget;
+            m_lightmapResidencyDirty = true;
+        }
+    }
+    uint32_t lightmapResidentUploadBudget() const {
+        return m_lightmapResidentUploadBudget;
+    }
+    void setLightmapResidentUploadByteBudget(uint64_t budget) {
+        if (m_lightmapResidentUploadByteBudget != budget) {
+            m_lightmapResidentUploadByteBudget = budget;
+            m_lightmapResidencyDirty = true;
+        }
+    }
+    uint64_t lightmapResidentUploadByteBudget() const {
+        return m_lightmapResidentUploadByteBudget;
+    }
+    void setLightmapResidentByteBudget(uint64_t budget) {
+        if (m_lightmapResidentByteBudget != budget) {
+            m_lightmapResidentByteBudget = budget;
+            m_lightmapResidencyDirty = true;
+        }
+    }
+    uint64_t lightmapResidentByteBudget() const {
+        return m_lightmapResidentByteBudget;
+    }
+    void setLightmapResidentRetentionFrames(uint32_t frames) {
+        if (m_lightmapResidentRetentionFrames != frames) {
+            m_lightmapResidentRetentionFrames = frames;
+            m_lightmapResidencyDirty = true;
+        }
+    }
+    uint32_t lightmapResidentRetentionFrames() const {
+        return m_lightmapResidentRetentionFrames;
+    }
     void setReflectionProbesEnabled(bool enabled) {
         m_frameSettings.setEnabled(FrameSettingsField::ReflectionProbe, enabled);
     }
@@ -399,16 +526,29 @@ class ForwardRenderer {
     void releaseLightBigTileTexture();
     void releaseClusterLightListTextures();
     bool gpuLightListPathAvailable();
-    gfx::ProgramHandle lightListProgram(shader::PassId pass, uint64_t materialKey = 0);
+    gfx::ProgramHandle lightListProgram(shader::PassId pass, uint64_t materialKey = 0,
+                                        bool apv = false);
     void bindLightList(gfx::Encoder& encoder, bool cluster) const;
     void bindLightListTexture(gfx::Encoder& encoder, bool cluster) const;
     void updateEnvironmentUniforms();
+    void updateApv(const RenderScene& scene);
     void bindProbeTextures(gfx::Encoder& encoder) const;
     bool ensureLightmapTexture(gfx::ResourceManager& resources, const RenderScene& scene);
+    bool ensureLightmapTexture(gfx::ResourceManager& resources,
+                               const std::vector<const asset::LightmapSet*>& sets);
+    bool uploadLightmapResidencyIncremental(
+        gfx::ResourceManager& resources,
+        const std::vector<const asset::LightmapSet*>& sets);
+    void updateLightmapResidencyByteStats(const RenderScene& scene);
+    void remapLightmapResidencyState(const RenderScene& scene);
+    void updateLightmapResidency(gfx::ResourceManager& resources, const RenderScene& scene);
     void bindLightmapTexture(gfx::Encoder& encoder, uint8_t stage = 12,
                              uint32_t lightmapSet = 0) const;
-    void bindLightmapSetTextures(gfx::Encoder& encoder) const;
+    void bindLightmapSetTextures(gfx::Encoder& encoder, uint32_t baseSet,
+                                 uint32_t setCount) const;
     bool hasLightmapTexture() const { return !m_lightmapTextures.empty(); }
+    bool isLightmapGroupActive(uint32_t group) const;
+    uint32_t lightmapActiveGroupCount() const;
     gfx::TextureHandle lightmapTexture(uint32_t lightmapSet) const;
     bool bindInstancePropertyTexture(gfx::Encoder& encoder, const DrawItem& item) const;
     void bindSkinMatrices(gfx::Encoder& encoder, const DrawItem& item, bool includePrevious = false) const;
@@ -481,6 +621,8 @@ class ForwardRenderer {
                         const RenderScene& scene, bool transparent, bool forwardOnly = false);
     void addWireframePass(RenderGraph& graph, RenderGraphTextureHandle color, RenderGraphTextureHandle depth,
                           const RenderScene& scene);
+    void addExternalVfxPass(RenderGraph& graph, const FramePassResources& resources);
+    void addExternalVideoPass(RenderGraph& graph, const FramePassResources& resources);
     void addSpritePass(RenderGraph& graph, const FramePassResources& resources,
                        const RenderScene& scene);
     void renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
@@ -581,7 +723,8 @@ class ForwardRenderer {
     void renderDeferredLightmap(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                                 uint16_t width, uint16_t height,
                                 const std::array<gfx::TextureHandle, 4>& gbuffer,
-                                gfx::TextureHandle gbufferLightmap, gfx::TextureHandle ssao);
+                                gfx::TextureHandle gbufferLightmap, gfx::TextureHandle ssao,
+                                uint32_t baseSet, uint32_t setCount);
     void renderDeferredSHAmbient(gfx::Encoder& encoder, bgfx::ViewId view,
                                  gfx::FrameBufferHandle frameBuffer, uint16_t width, uint16_t height,
                                  const std::array<gfx::TextureHandle, 4>& gbuffer,
@@ -604,7 +747,8 @@ class ForwardRenderer {
     void renderDebugGBufferPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                                 const std::array<gfx::TextureHandle, 4>& gbuffer, gfx::TextureHandle depth,
                                 DebugDisplayMode debugMode);
-    void renderPresentation(gfx::Encoder& encoder, bgfx::ViewId view, gfx::TextureHandle color,
+    void renderPresentation(gfx::Encoder& encoder, bgfx::ViewId view,
+                            gfx::FrameBufferHandle frameBuffer, gfx::TextureHandle color,
                             gfx::TextureHandle depth, gfx::TextureHandle lightData, gfx::TextureHandle lightList,
                             gfx::TextureHandle normal, gfx::TextureHandle motionVector, gfx::TextureHandle depthPyramid,
                             gfx::TextureHandle directionalShadow, gfx::TextureHandle punctualShadow,
@@ -618,6 +762,8 @@ class ForwardRenderer {
                             gfx::TextureHandle hiZDepth = {});
 
     gfx::ResourceManager* m_resources = nullptr;
+    ExternalVfxPassCallback m_externalVfxPassCallback;
+    ExternalVideoPassCallback m_externalVideoPassCallback;
     MaterialSystem m_materialSystem;
     RenderGraph m_renderGraph{"Forward Renderer"};
     shader::ShaderLibrary m_shaderLibrary;
@@ -634,6 +780,7 @@ class ForwardRenderer {
     gfx::generated::PrepassUniformBinder m_prepassBinder;
     gfx::generated::EnvironmentUniformBinder m_environmentBinder;
     gfx::generated::ProbeUniformBinder m_probeBinder;
+    gfx::generated::ApvUniformBinder m_apvBinder;
     gfx::generated::DebugUniformBinder m_debugBinder;
     gfx::generated::FogUniformBinder m_fogBinder;
     gfx::generated::ContactUniformBinder m_contactBinder;
@@ -662,9 +809,37 @@ class ForwardRenderer {
     std::vector<gfx::TextureHandle> m_lightmapTextures;
     gfx::TextureHandle m_lightmapFallback;
     gfx::UniformHandle m_lightmapSampler;
-    std::array<gfx::UniformHandle, kMaxLightmapSets - 1> m_lightmapSetSamplers{};
+    std::array<gfx::UniformHandle, kLightmapSetsPerGroup - 1> m_lightmapSetSamplers{};
+    std::vector<Vec4> m_lightmapSetLayouts;
+    std::vector<std::uint64_t> m_lightmapSetHashes;
+    std::vector<std::uint8_t> m_lightmapActiveSetMask;
+    std::vector<std::uint8_t> m_lightmapResidentSetMask;
+    std::vector<std::uint64_t> m_lightmapLastActiveFrame;
     Vec4 m_lightmapParams{};
+    std::uint32_t m_lightmapResidentSetBudget = kDefaultLightmapResidentSetBudget;
+    std::uint32_t m_lightmapResidentUploadBudget =
+        kDefaultLightmapResidentUploadBudget;
+    std::uint64_t m_lightmapResidentUploadByteBudget =
+        kDefaultLightmapResidentUploadByteBudget;
+    std::uint64_t m_lightmapResidentByteBudget =
+        kDefaultLightmapResidentByteBudget;
+    std::uint32_t m_lightmapResidentRetentionFrames =
+        kDefaultLightmapResidentRetentionFrames;
+    bool m_lightmapResidencyDirty = true;
+    bool m_lightmapResidentRestoreStalled = false;
+    std::uint64_t m_lightmapResidentBytes = 0;
+    std::uint64_t m_lightmapResidentPendingBytes = 0;
     std::uint64_t m_lightmapRevision = 0;
+    std::uint64_t m_lightmapTextureCreates = 0;
+    std::uint64_t m_lightmapResidentIncrementalUploads = 0;
+    std::uint64_t m_lightmapTextureUpdates = 0;
+    std::uint64_t m_lightmapTextureReuses = 0;
+    std::uint64_t m_lightmapTextureAliases = 0;
+    std::uint64_t m_lightmapTextureReleases = 0;
+    std::uint64_t m_lightmapHashComputes = 0;
+    std::uint64_t m_lightmapHashReuses = 0;
+    std::uint64_t m_lightmapPackComputes = 0;
+    std::uint64_t m_lightmapPackReuses = 0;
     gfx::UniformHandle m_probeArraySampler;
     gfx::TextureHandle m_probeArrayFallback;
     std::array<gfx::UniformHandle, 6> m_probeCaptureSamplers{};
@@ -723,6 +898,7 @@ class ForwardRenderer {
     uint32_t m_skinComputeDispatches = 0;
 
     gfx::UniformHandle m_depthSourceSampler;
+    std::array<gfx::UniformHandle, kMaxSpriteSecondaryTextures> m_spriteSecondarySamplers{};
     gfx::UniformHandle m_normalSampler;
     gfx::UniformHandle m_motionVectorSampler;
     gfx::UniformHandle m_depthPyramidSampler;
@@ -748,6 +924,13 @@ class ForwardRenderer {
     gfx::generated::PrepassUniforms m_prepassUniforms;
     gfx::generated::EnvironmentUniforms m_environmentUniforms;
     gfx::generated::ProbeUniforms m_probeUniforms;
+    gfx::generated::ApvUniforms m_apvUniforms;
+    ApvGpu m_apvGpu;
+    std::uint64_t m_apvRevision = std::numeric_limits<std::uint64_t>::max();
+    bool m_apvGpuBuilt = false;
+    bool m_apvGpuActive = false;
+    bool m_apvGpuFailureLogged = false;
+    uint32_t m_apvForwardDraws = 0;
     gfx::generated::PostProcessUniforms m_postProcessUniforms;
     gfx::generated::DebugUniforms m_debugUniforms;
     gfx::generated::FogUniforms m_fogUniforms;
@@ -1025,6 +1208,7 @@ class ForwardRenderer {
     mutable bool m_deferredFallbackLogged = false;
     mutable bool m_decalFallbackLogged = false;
     float m_renderScale = 1.0f;
+    gfx::TextureHandle m_backbufferTarget;
     float m_lastRenderTime = 0.0f;
     double m_postProcessWallTotalMs = 0.0;
     uint32_t m_postProcessWallFrames = 0;

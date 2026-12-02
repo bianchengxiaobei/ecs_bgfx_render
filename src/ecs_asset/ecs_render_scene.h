@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ecs_asset/asset_registry.h"
+#include "ecs_lighting/apv.h"
 #include "ecs_render/render_world.h"
 #include "render/scene/render_scene.h"
 
@@ -25,6 +26,10 @@ class EcsRenderSceneBridge {
     bool setLightmapSets(const std::vector<asset::LightmapSet>& lightmaps,
                          std::uint64_t revision, std::string* error = nullptr);
     bool syncLightmaps(const SceneStreamer& streamer, std::string* error = nullptr);
+    bool setApvVolumes(const std::vector<ecs_lighting::ApvVolume>& volumes,
+                       std::uint64_t revision, std::string* error = nullptr);
+    bool setApvStreamingVolumes(const ecs_lighting::ApvCellStreamer& streamer,
+                                std::uint64_t revision, std::string* error = nullptr);
 
     render::RenderScene& scene() { return m_scene; }
     const render::RenderScene& scene() const { return m_scene; }

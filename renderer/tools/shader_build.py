@@ -323,6 +323,19 @@ def main() -> int:
                            args.force, newest_input)
             forward_buffer_fragments.append(buffer_fragment.relative_to(root / "shaders").as_posix())
 
+        forward_apv_fragment = backend_root / "forward_apv.fs.0.bin"
+        forward_apv_buffer_fragment = backend_root / "forward_apv_buffer.fs.0.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv.fs.sc",
+                       forward_apv_fragment, "fragment", backend, ["HBG_APV_FORWARD=1"],
+                       args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv.fs.sc",
+                       forward_apv_buffer_fragment, "fragment", backend,
+                       ["HBG_APV_FORWARD=1", "HBG_LIGHT_LIST_BUFFER=1"], args.force,
+                       newest_input)
+        forward_apv_fragments = [forward_apv_fragment.relative_to(root / "shaders").as_posix()]
+        forward_apv_buffer_fragments = [forward_apv_buffer_fragment.relative_to(root / "shaders").as_posix()]
+
+
         forward_unlit_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
             fragment = backend_root / f"forward_unlit.fs.{mask}.bin"
@@ -332,6 +345,23 @@ def main() -> int:
             forward_unlit_fragments.append(fragment.relative_to(root / "shaders").as_posix())
 
         basecolor_varying_def = root / "shaders/include/varying_basecolor.def.sc"
+        forward_apv_property_fragment = backend_root / "forward_apv_property.fs.bin"
+        forward_apv_property_buffer_fragment = backend_root / "forward_apv_property_buffer.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv_property.fs.sc",
+                       forward_apv_property_fragment, "fragment", backend,
+                       ["HBG_APV_FORWARD=1", "HBG_INSTANCE_PROPERTY_TEXTURE=1"],
+                       args.force, newest_input, basecolor_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_apv_property.fs.sc",
+                       forward_apv_property_buffer_fragment, "fragment", backend,
+                       ["HBG_APV_FORWARD=1", "HBG_INSTANCE_PROPERTY_TEXTURE=1",
+                        "HBG_LIGHT_LIST_BUFFER=1"],
+                       args.force, newest_input, basecolor_varying_def)
+        forward_apv_property_fragments = [
+            forward_apv_property_fragment.relative_to(root / "shaders").as_posix()
+        ]
+        forward_apv_property_buffer_fragments = [
+            forward_apv_property_buffer_fragment.relative_to(root / "shaders").as_posix()
+        ]
         forward_basecolor_fragments = []
         for index, mask in enumerate(INSTANCE_PROPERTY_VARIANT_MASKS):
             fragment = backend_root / f"forward_basecolor.fs.{index}.bin"
@@ -1069,11 +1099,15 @@ def main() -> int:
                 "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": forward_fragments,
                 "bufferFragments": forward_buffer_fragments,
+                "apvFragments": forward_apv_fragments,
+                "apvBufferFragments": forward_apv_buffer_fragments,
             },
             "forwardInstanced": {
                 "vertex": forward_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": forward_fragments,
                 "bufferFragments": forward_buffer_fragments,
+                "apvFragments": forward_apv_fragments,
+                "apvBufferFragments": forward_apv_buffer_fragments,
             },
             "forwardUnlit": {
                 "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),
@@ -1109,6 +1143,8 @@ def main() -> int:
                 "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": forward_property_texture_fragments,
                 "bufferFragments": forward_property_texture_buffer_fragments,
+                "apvFragments": forward_apv_property_fragments,
+                "apvBufferFragments": forward_apv_property_buffer_fragments,
             },
             "forwardUnlitPropertyTextureInstanced": {
                 "vertex": forward_basecolor_instanced_vertex.relative_to(root / "shaders").as_posix(),

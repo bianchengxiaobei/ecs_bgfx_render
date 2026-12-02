@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace hbg::gfx {
@@ -58,6 +59,32 @@ bool isDepthFormat(TextureFormat format) {
         return true;
     default:
         return false;
+    }
+}
+
+uint32_t textureFormatBytes(TextureFormat format) {
+    switch (format) {
+    case TextureFormat::R8:
+        return 1;
+    case TextureFormat::RG8:
+    case TextureFormat::RG16F:
+    case TextureFormat::D16:
+        return 2;
+    case TextureFormat::RGBA8:
+    case TextureFormat::BGRA8:
+    case TextureFormat::RG11B10F:
+    case TextureFormat::D24S8:
+    case TextureFormat::D32F:
+    case TextureFormat::R32U:
+    case TextureFormat::R32F:
+        return 4;
+    case TextureFormat::RG32F:
+    case TextureFormat::RGBA16F:
+        return 8;
+    case TextureFormat::RGBA32F:
+        return 16;
+    default:
+        return 0;
     }
 }
 
@@ -132,12 +159,24 @@ bool Texture::create(const TextureDesc& desc) {
         HBG_LOGE("Texture::create called on an existing texture '{}'", m_desc.name);
         return false;
     }
-    if (desc.width == 0 || desc.height == 0 || desc.layers == 0) {
+    if (desc.width == 0 || desc.height == 0 || desc.depth == 0 || desc.layers == 0) {
         HBG_LOGE("Texture::create requires non-zero dimensions");
         return false;
     }
     if (desc.cubeMap && desc.width != desc.height) {
         HBG_LOGE("Texture::create cube map requires width == height ({}x{})", desc.width, desc.height);
+        return false;
+    }
+    if (desc.cubeMap && desc.is3D) {
+        HBG_LOGE("Texture::create cannot combine cube map and 3D");
+        return false;
+    }
+    if (desc.is3D && desc.layers != 1) {
+        HBG_LOGE("Texture::create 3D textures do not support array layers");
+        return false;
+    }
+    if (desc.is3D && desc.depth < 1) {
+        HBG_LOGE("Texture::create 3D texture requires depth > 0");
         return false;
     }
     if (desc.data != nullptr && desc.dataSize == 0) {
@@ -179,13 +218,15 @@ bool Texture::create(const TextureDesc& desc) {
 
     if (desc.cubeMap) {
         m_native = bgfx::createTextureCube(desc.width, hasMips, desc.layers, format, flags, memory);
+    } else if (desc.is3D) {
+        m_native = bgfx::createTexture3D(desc.width, desc.height, desc.depth, hasMips, format, flags, memory);
     } else {
         m_native = bgfx::createTexture2D(desc.width, desc.height, hasMips, desc.layers, format, flags, memory);
     }
 
     if (!valid()) {
-        HBG_LOGE("failed to create texture '{}' ({}x{}, {}, mips={}, layers={})", desc.name, desc.width, desc.height,
-                 textureFormatName(desc.format), desc.mipCount, desc.layers);
+        HBG_LOGE("failed to create texture '{}' ({}x{}x{}, {}, mips={}, layers={})", desc.name, desc.width,
+                 desc.height, desc.depth, textureFormatName(desc.format), desc.mipCount, desc.layers);
         return false;
     }
 
@@ -193,12 +234,13 @@ bool Texture::create(const TextureDesc& desc) {
     m_desc.flags = flags;
     m_desc.data = nullptr;
     m_desc.dataSize = 0;
-    bgfx::calcTextureSize(m_info, desc.width, desc.height, 1, desc.cubeMap, hasMips, desc.layers, format);
+    bgfx::calcTextureSize(m_info, desc.width, desc.height, desc.is3D ? desc.depth : 1, desc.cubeMap, hasMips,
+                          desc.is3D ? 1 : desc.layers, format);
     if (!desc.name.empty()) {
         bgfx::setName(m_native, desc.name.c_str());
     }
 
-    HBG_LOGD("created texture '{}' ({}x{}, {}, {} bytes)", desc.name, desc.width, desc.height,
+    HBG_LOGD("created texture '{}' ({}x{}x{}, {}, {} bytes)", desc.name, desc.width, desc.height, desc.depth,
              textureFormatName(desc.format), m_info.storageSize);
     return true;
 }
@@ -224,6 +266,40 @@ bool Texture::update(const void* data, uint32_t size, uint16_t width, uint16_t h
 
     const bgfx::Memory* memory = bgfx::copy(data, size);
     bgfx::updateTexture2D(m_native, layer, mip, x, y, width, height, memory, pitch);
+    return true;
+}
+
+bool Texture::update3D(const void* data, uint32_t size, uint16_t width, uint16_t height, uint16_t depth, uint8_t mip,
+                       uint16_t x, uint16_t y, uint16_t z) {
+    if (!valid() || data == nullptr || width == 0 || height == 0 || depth == 0) {
+        HBG_LOGE("Texture::update3D requires a valid texture and non-zero data");
+        return false;
+    }
+    if (!m_desc.is3D) {
+        HBG_LOGE("Texture::update3D '{}' is not a 3D texture", m_desc.name);
+        return false;
+    }
+    if (mip >= m_desc.mipCount) {
+        HBG_LOGE("Texture::update3D received an invalid mip");
+        return false;
+    }
+    const uint32_t mipWidth = std::max<uint32_t>(1u, m_desc.width >> mip);
+    const uint32_t mipHeight = std::max<uint32_t>(1u, m_desc.height >> mip);
+    const uint32_t mipDepth = std::max<uint32_t>(1u, m_desc.depth >> mip);
+    if (static_cast<uint32_t>(x) + width > mipWidth || static_cast<uint32_t>(y) + height > mipHeight ||
+        static_cast<uint32_t>(z) + depth > mipDepth) {
+        HBG_LOGE("Texture::update3D region is outside texture '{}'", m_desc.name);
+        return false;
+    }
+    const uint32_t bytes = textureFormatBytes(m_desc.format);
+    const uint64_t expected = static_cast<uint64_t>(width) * height * depth * bytes;
+    if (bytes == 0 || expected > size || expected > UINT32_MAX) {
+        HBG_LOGE("Texture::update3D data is too small for {}x{}x{}", width, height, depth);
+        return false;
+    }
+
+    const bgfx::Memory* memory = bgfx::copy(data, static_cast<uint32_t>(expected));
+    bgfx::updateTexture3D(m_native, mip, x, y, z, width, height, depth, memory);
     return true;
 }
 

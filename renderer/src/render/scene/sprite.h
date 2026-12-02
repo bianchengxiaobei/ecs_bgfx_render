@@ -3,9 +3,15 @@
 #include "core/bounds.h"
 #include "core/math.h"
 
+#include <array>
 #include <cstdint>
 
 namespace hbg::render {
+
+inline constexpr std::size_t kMaxSpriteSecondaryTextures = 8;
+inline constexpr std::uint8_t kMaxSpriteMaskDepth = 4;
+
+enum class SpriteMaskMode : std::uint8_t { None = 0, VisibleInside = 1, VisibleOutside = 2 };
 
 // CPU-side description of one batched sprite quad. Sprites are submitted with
 // SpriteRenderer components and rendered by the dedicated sprite pass with a
@@ -27,6 +33,19 @@ struct Sprite {
     Vec3 sortPosition{};
     // >0 enables scene-depth soft-particle fade in the sprite shader.
     float softDistance = 0.0f;
+    // Slot 0 is the built-in alpha mask; other slots are custom bindings.
+    std::array<std::int32_t, kMaxSpriteSecondaryTextures> secondaryImageIndices{-1, -1, -1, -1, -1, -1, -1, -1};
+    std::uint32_t secondaryMask = 0;
+    // CPU-skinned sprites provide four world-space corners. When false the
+    // renderer derives corners from world/pivot/size as before.
+    bool customGeometry = false;
+    std::array<Vec3, 4> vertices{};
+    // Mask sources are invisible and write the sprite-pass stencil. Normal
+    // sprites test up to kMaxSpriteMaskDepth accumulated mask layers.
+    bool maskSource = false;
+    float maskCutoff = 0.5f;
+    SpriteMaskMode maskMode = SpriteMaskMode::None;
+    std::uint8_t maskDepth = 0;
 };
 
 } // namespace hbg::render

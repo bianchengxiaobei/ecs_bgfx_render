@@ -3,11 +3,17 @@
 #include "ecs/components.h"
 #include "ecs/world.h"
 #include "ecs_asset/scene_importer.h"
+#include "ecs_lighting/apv.h"
 #include "ecs_render/extraction.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -24,6 +30,54 @@ Mat4 translation(float x, float y, float z) {
     matrix.values[13] = y;
     matrix.values[14] = z;
     return matrix;
+}
+
+ecs_lighting::ApvVolume makeBridgeApvVolume() {
+    ecs_lighting::ApvVolume volume;
+    volume.name = "bridge";
+    volume.header.shBands = 1;
+    volume.header.simplificationLevels = 2;
+    volume.header.minDistanceBetweenProbes = 1.0f;
+    volume.header.cellCounts[0] = 2;
+    volume.header.cellCount = 2;
+    volume.header.brickCount = 2;
+    volume.header.probeCount = 2 * ecs_lighting::kApvProbesPerBrick;
+    for (std::uint32_t index = 0; index < 2; ++index) {
+        ecs_lighting::ApvCellDesc cell;
+        cell.coord[0] = static_cast<std::int32_t>(index);
+        cell.brickStart = index;
+        cell.brickCount = 1;
+        volume.cells.push_back(cell);
+        ecs_lighting::ApvBrick brick;
+        brick.position[0] = 0;
+        brick.position[1] = 0;
+        brick.position[2] = 0;
+        brick.subdivisionLevel = 2;
+        volume.bricks.push_back(brick);
+    }
+    const Vec3 colors[2] = {Vec3(0.2f, 0.4f, 0.6f), Vec3(0.8f, 0.6f, 0.4f)};
+    for (std::uint32_t brick = 0; brick < 2; ++brick) {
+        for (std::uint32_t probe = 0; probe < ecs_lighting::kApvProbesPerBrick;
+             ++probe) {
+            volume.probes.push_back(ecs_lighting::makeConstantSH(colors[brick]));
+            volume.validity.push_back(255);
+        }
+    }
+    return volume;
+}
+
+bool waitForLoadedCell(ecs_lighting::ApvCellStreamer& streamer,
+                       std::uint32_t volumeIndex, std::uint32_t cellIndex) {
+    for (int attempt = 0; attempt < 2000; ++attempt) {
+        std::string error;
+        streamer.poll(&error);
+        if (streamer.cellState(volumeIndex, cellIndex) ==
+            ecs_lighting::ApvCellState::Loaded) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
 }
 
 asset::Mesh makeBridgeMesh(std::size_t submeshCount) {
@@ -327,4 +381,41 @@ TEST_CASE("EcsRenderSceneBridge appends assets registered after initialization")
     REQUIRE(bridge.scene().meshes[meshView].submeshes.size() == 1);
     CHECK(bridge.scene().meshes[meshView].submeshes[0].materialIndex ==
           lateMaterialHandle.value);
+}
+
+TEST_CASE("EcsRenderSceneBridge uploads streamed APV cell residency") {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "ecs_graphics_bridge_apv.apv";
+    std::string error;
+    REQUIRE(ecs_lighting::writeApvVolume(path, makeBridgeApvVolume(), &error));
+
+    ecs_lighting::ApvCellStreamer streamer(1);
+    std::uint32_t volumeIndex = 0;
+    REQUIRE(streamer.openVolume(
+        ecs_lighting::ApvStreamingVolumeDesc{"bridge", path}, volumeIndex, &error));
+    REQUIRE(streamer.requestCell(volumeIndex, 0, 1, &error));
+    REQUIRE(waitForLoadedCell(streamer, volumeIndex, 0));
+
+    EcsRenderSceneBridge bridge;
+    AssetRegistry assets;
+    REQUIRE(bridge.init(assets, nullptr, &error));
+    REQUIRE(bridge.setApvStreamingVolumes(streamer, 1, &error));
+    const render::RenderScene& scene = bridge.scene();
+    REQUIRE(scene.apvVolumes.size() == 1);
+    REQUIRE(scene.apvRevision == 1);
+    const render::ApvGpuVolume& gpu = scene.apvVolumes[0];
+    REQUIRE(gpu.cellResident.size() == 2);
+    CHECK(gpu.cellResident[0] == 1);
+    CHECK(gpu.cellResident[1] == 0);
+    REQUIRE(gpu.probes.size() == 2 * ecs_lighting::kApvProbesPerBrick);
+    CHECK(gpu.probes[0][0].w == doctest::Approx(0.2f));
+    CHECK(gpu.probes[ecs_lighting::kApvProbesPerBrick][0].w == doctest::Approx(0.0f));
+    CHECK(gpu.validity[0] == 255);
+    CHECK(gpu.validity[ecs_lighting::kApvProbesPerBrick] == 0);
+
+    REQUIRE(streamer.releaseCell(volumeIndex, 0, &error));
+    REQUIRE(bridge.setApvStreamingVolumes(streamer, 2, &error));
+    REQUIRE(scene.apvVolumes.size() == 1);
+    CHECK(scene.apvVolumes[0].cellResident[0] == 0);
+    CHECK(scene.apvVolumes[0].validity[0] == 0);
 }

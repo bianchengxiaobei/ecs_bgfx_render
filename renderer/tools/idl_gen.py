@@ -17,7 +17,7 @@ SHADER_OUTPUT = Path("shaders/include/generated/uniforms.sc")
 INSTANCE_IDL = Path("config/instance_properties.idl")
 INSTANCE_CPP_OUTPUT = Path("../src/ecs_render/generated/instance_properties.h")
 INSTANCE_SHADER_OUTPUT = Path("shaders/include/generated/instance_properties.sc")
-BLOCK_ORDER = {"Global": 0, "Pass": 1, "Cluster": 2, "Ssao": 3, "Ssr": 4, "Ssgi": 5, "Material": 6, "Probe": 7, "Contact": 8}
+BLOCK_ORDER = {"Global": 0, "Pass": 1, "Cluster": 2, "Ssao": 3, "Ssr": 4, "Ssgi": 5, "Material": 6, "Probe": 7, "Contact": 8, "Apv": 9}
 
 TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[{}[\];]")
 IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")

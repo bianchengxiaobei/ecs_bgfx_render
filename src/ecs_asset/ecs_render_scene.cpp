@@ -4,6 +4,8 @@
 #include "ecs_asset/scene_streaming.h"
 #include "ecs_lighting/lightmap.h"
 
+#include <array>
+#include <cstddef>
 #include <utility>
 
 namespace hbg::ecs_asset {
@@ -14,6 +16,39 @@ bool setError(std::string* error, std::string message) {
         *error = std::move(message);
     }
     return false;
+}
+
+void fillApvVolumeMetadata(render::ApvGpuVolume& gpu,
+                           const ecs_lighting::ApvHeader& header,
+                           const std::vector<ecs_lighting::ApvCellDesc>& cells,
+                           const std::vector<ecs_lighting::ApvBrick>& bricks) {
+    gpu.min = header.min;
+    gpu.cellCounts[0] = header.cellCounts[0];
+    gpu.cellCounts[1] = header.cellCounts[1];
+    gpu.cellCounts[2] = header.cellCounts[2];
+    gpu.simplificationLevels = header.simplificationLevels;
+    gpu.shBands = header.shBands;
+    gpu.minDistanceBetweenProbes = header.minDistanceBetweenProbes;
+    gpu.skyOcclusion = (header.flags & ecs_lighting::ApvFlagHasSkyOcclusion) != 0;
+    gpu.cells.reserve(cells.size());
+    for (const ecs_lighting::ApvCellDesc& cell : cells) {
+        render::ApvGpuCell gpuCell;
+        gpuCell.coord[0] = cell.coord[0];
+        gpuCell.coord[1] = cell.coord[1];
+        gpuCell.coord[2] = cell.coord[2];
+        gpuCell.brickStart = cell.brickStart;
+        gpuCell.brickCount = cell.brickCount;
+        gpu.cells.push_back(gpuCell);
+    }
+    gpu.bricks.reserve(bricks.size());
+    for (const ecs_lighting::ApvBrick& brick : bricks) {
+        render::ApvGpuBrick gpuBrick;
+        gpuBrick.position[0] = brick.position[0];
+        gpuBrick.position[1] = brick.position[1];
+        gpuBrick.position[2] = brick.position[2];
+        gpuBrick.subdivisionLevel = brick.subdivisionLevel;
+        gpu.bricks.push_back(gpuBrick);
+    }
 }
 
 } // namespace
@@ -81,12 +116,150 @@ bool EcsRenderSceneBridge::setLightmapSets(const std::vector<asset::LightmapSet>
     }
     m_scene.lightmaps = {};
     m_scene.lightmapSets = lightmaps;
+    for (asset::LightmapSet& set : m_scene.lightmapSets) {
+        if (!set.valid()) {
+            continue;
+        }
+        if (!set.contentHashValid) {
+            set.refreshContentHash();
+        }
+        if (!set.refreshPackedData()) {
+            return setError(error, "failed to pack the lightmap set for upload");
+        }
+    }
     m_scene.lightmapRevision = revision;
     return true;
 }
 
 bool EcsRenderSceneBridge::syncLightmaps(const SceneStreamer& streamer, std::string* error) {
     return setLightmapSets(streamer.lightmapSets(), streamer.lightmapRevision(), error);
+}
+
+bool EcsRenderSceneBridge::setApvVolumes(const std::vector<ecs_lighting::ApvVolume>& volumes,
+                                         const std::uint64_t revision, std::string* error) {
+    if (error != nullptr) {
+        error->clear();
+    }
+    if (revision != 0 && m_scene.apvRevision == revision) {
+        return true;
+    }
+    for (const ecs_lighting::ApvVolume& volume : volumes) {
+        if (!ecs_lighting::validateApvVolume(volume, error)) {
+            return false;
+        }
+    }
+
+    std::vector<render::ApvGpuVolume> gpuVolumes;
+    gpuVolumes.reserve(volumes.size());
+    for (const ecs_lighting::ApvVolume& volume : volumes) {
+        render::ApvGpuVolume gpu;
+        gpu.name = volume.name;
+        fillApvVolumeMetadata(gpu, volume.header, volume.cells, volume.bricks);
+        gpu.probes.reserve(volume.probes.size());
+        for (const ecs::SHCoefficients& sh : volume.probes) {
+            gpu.probes.push_back({sh.sh[0], sh.sh[1], sh.sh[2]});
+        }
+        gpu.skyOcclusionValues = volume.skyOcclusion;
+        gpu.validity = volume.validity;
+        gpuVolumes.push_back(std::move(gpu));
+    }
+
+    m_scene.apvVolumes = std::move(gpuVolumes);
+    m_scene.apvRevision = revision;
+    return true;
+}
+
+bool EcsRenderSceneBridge::setApvStreamingVolumes(
+    const ecs_lighting::ApvCellStreamer& streamer, const std::uint64_t revision,
+    std::string* error) {
+    if (error != nullptr) {
+        error->clear();
+    }
+    if (revision != 0 && m_scene.apvRevision == revision) {
+        return true;
+    }
+
+    std::vector<render::ApvGpuVolume> gpuVolumes;
+    gpuVolumes.reserve(streamer.volumeCount());
+    for (std::uint32_t volumeIndex = 0; volumeIndex < streamer.volumeCount();
+         ++volumeIndex) {
+        if (!streamer.volumeOpen(volumeIndex)) {
+            continue;
+        }
+        const ecs_lighting::ApvVolumeInfo* info = streamer.volumeInfo(volumeIndex);
+        if (info == nullptr) {
+            return setError(error, "APV streaming volume has no metadata");
+        }
+        if (info->header.cellCount != info->cells.size() ||
+            info->header.brickCount != info->bricks.size()) {
+            return setError(error, "APV streaming metadata counts do not match the header");
+        }
+        if (info->header.probeCount !=
+            static_cast<std::uint64_t>(info->bricks.size()) *
+                ecs_lighting::kApvProbesPerBrick) {
+            return setError(error, "APV streaming probe count does not match bricks");
+        }
+
+        render::ApvGpuVolume gpu;
+        gpu.name = streamer.volumeName(volumeIndex);
+        fillApvVolumeMetadata(gpu, info->header, info->cells, info->bricks);
+        const std::size_t probeCount =
+            info->bricks.size() * static_cast<std::size_t>(ecs_lighting::kApvProbesPerBrick);
+        gpu.probes.assign(probeCount, std::array<Vec4, 3>{});
+        gpu.validity.assign(probeCount, 0);
+        if (gpu.skyOcclusion) {
+            gpu.skyOcclusionValues.assign(probeCount, Vec4{});
+        }
+        gpu.cellResident.assign(info->cells.size(), 0);
+
+        for (std::uint32_t cellIndex = 0; cellIndex < info->cells.size(); ++cellIndex) {
+            const ecs_lighting::ApvVolume* payload =
+                streamer.loadedCellPayload(volumeIndex, cellIndex);
+            if (payload == nullptr) {
+                continue;
+            }
+            const ecs_lighting::ApvCellDesc& cell = info->cells[cellIndex];
+            const std::size_t localProbeCount =
+                static_cast<std::size_t>(cell.brickCount) *
+                ecs_lighting::kApvProbesPerBrick;
+            if (cell.brickStart > info->bricks.size() ||
+                cell.brickCount > info->bricks.size() - cell.brickStart) {
+                return setError(error, "APV streaming cell has an invalid brick range");
+            }
+            if (payload->bricks.size() != cell.brickCount ||
+                payload->probes.size() != localProbeCount ||
+                payload->validity.size() != localProbeCount ||
+                (gpu.skyOcclusion && payload->skyOcclusion.size() != localProbeCount)) {
+                return setError(error, "APV streaming cell payload is inconsistent");
+            }
+            for (std::uint32_t localBrick = 0; localBrick < cell.brickCount; ++localBrick) {
+                const std::size_t globalBrick =
+                    static_cast<std::size_t>(cell.brickStart) + localBrick;
+                for (std::uint32_t probe = 0; probe < ecs_lighting::kApvProbesPerBrick;
+                     ++probe) {
+                    const std::size_t sourceIndex =
+                        static_cast<std::size_t>(localBrick) *
+                            ecs_lighting::kApvProbesPerBrick +
+                        probe;
+                    const std::size_t targetIndex =
+                        globalBrick * ecs_lighting::kApvProbesPerBrick + probe;
+                    const ecs::SHCoefficients& source = payload->probes[sourceIndex];
+                    gpu.probes[targetIndex] = {source.sh[0], source.sh[1], source.sh[2]};
+                    gpu.validity[targetIndex] = payload->validity[sourceIndex];
+                    if (gpu.skyOcclusion) {
+                        gpu.skyOcclusionValues[targetIndex] =
+                            payload->skyOcclusion[sourceIndex];
+                    }
+                }
+            }
+            gpu.cellResident[cellIndex] = 1;
+        }
+        gpuVolumes.push_back(std::move(gpu));
+    }
+
+    m_scene.apvVolumes = std::move(gpuVolumes);
+    m_scene.apvRevision = revision;
+    return true;
 }
 
 bool EcsRenderSceneBridge::syncAssets(const AssetRegistry& assets) {

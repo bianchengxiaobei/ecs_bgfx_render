@@ -168,6 +168,7 @@ static_assert(instancePropertyVariant(MaterialVariantNormalMap | MaterialVariant
 
 constexpr uint64_t kLightListBufferProgramKey = 1ull << 63;
 constexpr uint64_t kLightLayersProgramKey = 1ull << 62;
+constexpr uint64_t kApvProgramKey = 1ull << 61;
 constexpr uint32_t kMaterialVariantCount = 16;
 
 struct ProgramKey {

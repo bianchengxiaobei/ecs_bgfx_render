@@ -96,8 +96,11 @@ else()
 endif()
 
 add_library(ecs_assets STATIC
+    ecs_lighting/apv.cpp
+    ecs_lighting/apv_bake.cpp
     ecs_lighting/lightmap.cpp
     ecs_lighting/probes.cpp
+    ecs_asset/apv_bake_input.cpp
     ecs_asset/asset_registry.cpp
     ecs_asset/ecs_render_scene.cpp
     ecs_asset/instance_blob.cpp
@@ -154,5 +157,3 @@ if(MSVC)
 else()
     target_compile_options(ecs_draw PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-
-

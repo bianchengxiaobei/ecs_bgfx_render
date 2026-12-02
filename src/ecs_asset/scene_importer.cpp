@@ -194,7 +194,8 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                          std::string* error, const ecs_lighting::ProbeSet* probes,
                          std::vector<entt::entity>* importedEntities,
                          const std::vector<ecs_lighting::LightProbeVolume>* probeVolumes,
-                         const InstanceLOD* lod) {
+                         const InstanceLOD* lod,
+                         const std::vector<ecs_lighting::ApvVolume>* apvVolumes) {
     if (group.probeUsage == ecs_lighting::ProbeUsage::Custom && !group.hasCustomSH) {
         return setError(error, "custom probe instance group requires sh");
     }
@@ -207,7 +208,7 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
         return setError(error, "instance group references an unknown material: " + group.material);
     }
     return importInstanceGroup(world, assets, group, blob, meshHandle, materialHandle, error,
-                               probes, importedEntities, probeVolumes, lod);
+                               probes, importedEntities, probeVolumes, lod, apvVolumes);
 }
 
 bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
@@ -216,7 +217,8 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                          std::string* error, const ecs_lighting::ProbeSet* probes,
                          std::vector<entt::entity>* importedEntities,
                          const std::vector<ecs_lighting::LightProbeVolume>* probeVolumes,
-                         const InstanceLOD* lod) {
+                         const InstanceLOD* lod,
+                         const std::vector<ecs_lighting::ApvVolume>* apvVolumes) {
     if (!meshHandle.valid()) {
         return setError(error, "instance group references an unknown mesh: " + group.mesh);
     }
@@ -257,6 +259,30 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
             static_cast<std::uint32_t>(std::distance(probeVolumes->begin(), it));
         proxyVolume = &*it;
         if (!ecs_lighting::validateLightProbeVolume(*proxyVolume, error)) {
+            return false;
+        }
+    }
+    const ecs_lighting::ApvVolume* apvVolume = nullptr;
+    std::uint32_t apvVolumeIndex = 0;
+    if (group.probeUsage == ecs_lighting::ProbeUsage::AdaptiveProbeVolume) {
+        if (group.probeVolume.empty()) {
+            return setError(error, "APV probe instance group requires volume");
+        }
+        if (apvVolumes == nullptr || apvVolumes->empty()) {
+            return setError(error, "APV probe instance group requires APV volumes");
+        }
+        const auto it = std::find_if(
+            apvVolumes->begin(), apvVolumes->end(),
+            [&group](const ecs_lighting::ApvVolume& volume) {
+                return volume.name == group.probeVolume;
+            });
+        if (it == apvVolumes->end()) {
+            return setError(error, "instance group references an unknown APV volume: " +
+                                       group.probeVolume);
+        }
+        apvVolumeIndex = static_cast<std::uint32_t>(std::distance(apvVolumes->begin(), it));
+        apvVolume = &*it;
+        if (!ecs_lighting::validateApvVolume(*apvVolume, error)) {
             return false;
         }
     }
@@ -374,6 +400,20 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                 entity, ecs::BuiltinMaterialPropertyUnity_SHCoefficients{sh});
             break;
         }
+        case ecs_lighting::ProbeUsage::AdaptiveProbeVolume: {
+            registry.emplace<ecs::ApvProbeTag>(
+                entity, ecs::ApvProbeTag{apvVolumeIndex});
+            const Vec3 position(localToWorld.value.values[12],
+                                localToWorld.value.values[13],
+                                localToWorld.value.values[14]);
+            ecs::SHCoefficients sh;
+            if (!ecs_lighting::sampleApvVolumeSH(*apvVolume, position, sh, error)) {
+                return false;
+            }
+            registry.emplace<ecs::BuiltinMaterialPropertyUnity_SHCoefficients>(
+                entity, ecs::BuiltinMaterialPropertyUnity_SHCoefficients{sh});
+            break;
+        }
         }
 
         if (!blob.previousTransforms.empty()) {
@@ -410,6 +450,24 @@ bool importEcsSidecar(ecs::World& world, const AssetRegistry& assets,
     if (!ecs_lighting::loadLightmapSet(sidecar.lightmaps, sidecarPath.parent_path(),
                                        loadedLightmaps, error)) {
         return false;
+    }
+
+    std::vector<ecs_lighting::ApvVolume> apvVolumes;
+    apvVolumes.reserve(sidecar.apvVolumes.size());
+    for (const ecs_lighting::ApvVolumeDesc& desc : sidecar.apvVolumes) {
+        const std::filesystem::path path =
+            desc.data.is_absolute() ? desc.data : sidecarPath.parent_path() / desc.data;
+        ecs_lighting::ApvVolume volume;
+        if (!ecs_lighting::loadApvVolume(path, volume, error)) {
+            return false;
+        }
+        if (!ecs_lighting::validateApvVolumeDesc(desc, volume, error)) {
+            return false;
+        }
+        volume.name = desc.name;
+        volume.fallback = desc.fallback;
+        volume.fallbackVolumeName = desc.fallbackVolume;
+        apvVolumes.push_back(std::move(volume));
     }
 
     std::vector<entt::entity> importedEntities;
@@ -455,7 +513,8 @@ bool importEcsSidecar(ecs::World& world, const AssetRegistry& assets,
         const auto importLevel = [&](const InstanceGroup& levelGroup,
                                      const InstanceLOD* lod) {
             if (!importInstanceGroup(world, assets, levelGroup, blob, error, &sidecar.probes,
-                                     &importedEntities, &sidecar.probeVolumes, lod)) {
+                                     &importedEntities, &sidecar.probeVolumes, lod,
+                                     &apvVolumes)) {
                 return false;
             }
             if (stats != nullptr) {
@@ -507,6 +566,12 @@ bool importEcsSidecar(ecs::World& world, const AssetRegistry& assets,
         stats->probeVolumes = sidecar.probeVolumes.size();
         for (const ecs_lighting::LightProbeVolume& volume : sidecar.probeVolumes) {
             stats->probeVolumeProbes += volume.sh.size();
+        }
+        stats->apvVolumes = apvVolumes.size();
+        for (const ecs_lighting::ApvVolume& volume : apvVolumes) {
+            stats->apvCells += volume.cells.size();
+            stats->apvBricks += volume.bricks.size();
+            stats->apvProbes += volume.probes.size();
         }
     }
     if (lightmaps != nullptr) {

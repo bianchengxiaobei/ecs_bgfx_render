@@ -4,10 +4,23 @@ $input v_texcoord0, v_color0, v_texcoord1, v_worldPos
 
 SAMPLER2D(s_baseColorMap, 0);
 SAMPLER2D(s_depthSource, 1);
+SAMPLER2D(s_secondary0, 2);
+SAMPLER2D(s_secondary1, 3);
+SAMPLER2D(s_secondary2, 4);
+SAMPLER2D(s_secondary3, 5);
+SAMPLER2D(s_secondary4, 6);
+SAMPLER2D(s_secondary5, 7);
+SAMPLER2D(s_secondary6, 8);
+SAMPLER2D(s_secondary7, 9);
 
 void main()
 {
     vec4 color = texture2D(s_baseColorMap, v_texcoord0) * v_color0;
+    const float secondaryMask = mod(floor(v_texcoord1.w + 0.5), 2.0);
+    if (secondaryMask > 0.5)
+    {
+        color.a *= texture2D(s_secondary0, v_texcoord0).r;
+    }
     if (v_texcoord1.y > 0.5 && color.a < v_texcoord1.x)
     {
         discard;

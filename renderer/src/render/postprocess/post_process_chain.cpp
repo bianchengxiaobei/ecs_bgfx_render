@@ -1425,7 +1425,7 @@ void PostProcessChain::updateUberUniforms() {
 
 bool PostProcessChain::addFinalPass(RenderGraph& graph, RenderGraphTextureHandle ldrColor,
                                     RenderGraphBufferHandle fullscreen, uint16_t targetWidth,
-                                    uint16_t targetHeight) {
+                                    uint16_t targetHeight, gfx::TextureHandle target) {
     if (!m_initialized || m_shaderLibrary == nullptr || !ldrColor.valid() || !fullscreen.valid() ||
         !m_ldrSampler.valid()) {
         return false;
@@ -1437,15 +1437,23 @@ bool PostProcessChain::addFinalPass(RenderGraph& graph, RenderGraphTextureHandle
         return false;
     }
 
+    RenderGraphTextureHandle targetHandle;
+    if (target.valid()) {
+        targetHandle = graph.importTexture(target, "PostProcess Target");
+    }
     RenderGraphBuilder pass = graph.addRasterPass("PostProcess Final");
     pass.readTexture(ldrColor);
     pass.readBuffer(fullscreen);
-    pass.writeBackbuffer();
+    if (targetHandle.valid()) {
+        pass.setColorAttachment(targetHandle);
+    } else {
+        pass.writeBackbuffer();
+    }
     pass.allowCulling(false);
     pass.setRenderFunc([this, program, ldrColor, fullscreen, targetWidth, targetHeight](RenderGraphContext& context) {
         gfx::Encoder& encoder = context.encoder();
         encoder.setViewRect(context.viewId(), 0, 0, targetWidth, targetHeight);
-        encoder.setViewFrameBuffer(context.viewId(), {});
+        encoder.setViewFrameBuffer(context.viewId(), context.frameBuffer());
         encoder.setViewClear(context.viewId(), BGFX_CLEAR_COLOR, 0x000000ff, 1.0f, 0);
         encoder.touch(context.viewId());
         encoder.setState(gfx::state::kFullscreen);

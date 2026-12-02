@@ -18,6 +18,7 @@ enum class ProbeUsage : std::uint8_t {
     Custom = 2,
     Blend = 3,
     ProxyVolume = 4,
+    AdaptiveProbeVolume = 5,
 };
 
 struct ProbeSample {

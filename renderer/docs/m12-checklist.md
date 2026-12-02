@@ -110,7 +110,7 @@ M12 的第一个任务不是新功能，而是 **M12.0：把构建、fixtures、
 | **C01** | DXR / RT shadows / RTGI / RTAO / path tracing | bgfx 不暴露 DXR/Vulkan RT；HDRP `useScreenSpaceShadows` 本身是 ray tracing only | 冻结；不写 TODO；需要时换后端/自写平台层 |
 | **C02** | Async compute / async light-list | bgfx 单队列；`--async-gpu-light-list` 只能 experimental | 冻结；不计入性能门禁 |
 | **C03** | HDR output / swapchain sRGB | bgfx/GLFW 无标准 HDR swapchain 路径 | 冻结 |
-| **C04** | Lightmap / shadow mask / APV / Unity Volume / DecalProjector 资产 | 依赖 Unity 编辑器/烘焙/Lightmap 数据；glTF 无对应数据 | 冻结；用 sidecar 表达可表达的部分 |
+| **C04** | Unity Lightmap / shadow mask / APV / Volume / DecalProjector 资产导入 | 依赖 Unity 编辑器/烘焙/Lightmap 数据；glTF 无对应数据 | 冻结 Unity 资产导入；APV 改为项目自有 `.apv` 格式/烘焙（Phase A/B/C/D/E/F 已接，含 resident-only GPU residency/slot 复用，D120，见 [17-apv-plan.md](../../docs/17-apv-plan.md)） |
 | **C05** | bindless / descriptor indexing / mesh shader / VRS / D3D12 | bgfx 抽象不提供；D3D11 为当前后端 | 冻结 |
 | **C06** | Disc real-time LTC | HDRP jobs 中 disc 亦标注 real-time unsupported | 冻结；sidecar 标 unsupported/近似 |
 | **C07** | GPU shadow atlas packing | HDRP 本身没有 GPU atlas packing；本项目 CPU atlas 已对齐语义 | 冻结，不作为差距 |
@@ -278,7 +278,7 @@ M12 的第一个任务不是新功能，而是 **M12.0：把构建、fixtures、
 | **M12.5** | GPU-driven / Hi-Z / Depth Pyramid | A07、A09 | D3D11 固定 draw + GPU instanceCount；Vulkan indirectCount；Hi-Z/depth pyramid 语义一致 |
 | **M12.6** | 后处理/透明/动态分辨率 | B05、B09、B11 | 每项独立开关；TAA/后处理尺寸正确；off 0 diff |
 | **M12.7** | 256 lights 研究 | B08 | 128 稳定；256 压力场景；不默认 |
-| **M13** | Probe/Volumetric/Decal/Sky v2 | A04、A05、B02、B04、B06 | 按子项验收；APV/lightmap 仍冻结 |
+| **M13** | Probe/Volumetric/Decal/Sky v2 | A04、A05、B02、B04、B06 | 按子项验收；Unity APV/lightmap 资产导入仍冻结；APV Phase A/B/C/D/E/F 自有格式/placement/光照/sky occlusion/动态/fallback/CPU cell streaming/deferred per-pixel/resident-only GPU residency/slot 复用/基础 forward per-pixel（buffer/nearest，兼容变体回退）已接，后续阶段见 [17-apv-plan.md](../../docs/17-apv-plan.md) |
 
 顺序理由：
 

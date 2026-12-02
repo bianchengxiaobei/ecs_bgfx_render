@@ -79,7 +79,14 @@ uint64_t materialDependencyKey(const RenderScene& scene, const asset::Material& 
         const std::uint64_t imageId =
             reference.valid() ? sceneImageId(scene, static_cast<std::size_t>(reference.imageIndex))
                               : 0;
+        const std::size_t imageIndex =
+            reference.valid() ? static_cast<std::size_t>(reference.imageIndex) : 0;
+        const std::uint64_t imageRevision =
+            reference.valid() && imageIndex < scene.imageRevisions.size()
+                ? scene.imageRevisions[imageIndex]
+                : 0;
         hash = hashCombine(hash, imageId);
+        hash = hashCombine(hash, imageRevision);
         hash = hashCombine(hash, role);
         hash = hashCombine(hash, static_cast<std::uint64_t>(reference.uvSet));
     };
@@ -222,14 +229,30 @@ bool MaterialSystem::sync(gfx::ResourceManager& resources, const RenderScene& sc
     for (std::size_t index = 0; index < scene.images.size(); ++index) {
         newImageIds.push_back(idAt(scene.imageIds, index));
     }
-    const bool imagesChanged = newImageIds != m_imageIds;
+    std::vector<std::uint64_t> newImageRevisions;
+    newImageRevisions.reserve(scene.images.size());
+    for (std::size_t index = 0; index < scene.images.size(); ++index) {
+        newImageRevisions.push_back(
+            index < scene.imageRevisions.size() ? scene.imageRevisions[index] : 0);
+    }
+    const bool imagesChanged = newImageIds != m_imageIds || newImageRevisions != m_imageRevisions;
     const std::unordered_set<std::uint64_t> newImageSet(newImageIds.begin(), newImageIds.end());
     for (const std::uint64_t oldId : m_imageIds) {
         if (!newImageSet.contains(oldId)) {
             releaseTexturesForImage(resources, oldId);
         }
     }
+    const std::size_t revisionCount = std::min(newImageRevisions.size(), m_imageRevisions.size());
+    for (std::size_t index = 0; index < revisionCount; ++index) {
+        if (newImageRevisions[index] != m_imageRevisions[index]) {
+            const std::uint64_t oldId = index < m_imageIds.size() ? m_imageIds[index] : 0;
+            if (oldId != 0 && newImageSet.contains(oldId)) {
+                releaseTexturesForImage(resources, oldId);
+            }
+        }
+    }
     m_imageIds = newImageIds;
+    m_imageRevisions = std::move(newImageRevisions);
 
     const gfx::VertexLayout layout = meshVertexLayout();
     const auto destroyMesh = [&resources](GpuMesh& mesh) {

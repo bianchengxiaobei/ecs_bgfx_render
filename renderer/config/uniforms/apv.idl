@@ -1,0 +1,8 @@
+block Apv {
+    vec4 params;            # enabled, volume count, pool slot count x, pool slot count y
+    vec4 params2;           # pool slot count z, pool width, pool height, pool depth
+    vec4 volumeMin[8];      # xyz = volume min, w = min distance between probes
+    vec4 cellCounts[8];     # xyz = cell counts, w = simplification levels
+    vec4 rootDims[8];       # xyz = root indirection dimensions, w = root entry offset
+    vec4 volumeParams[8];   # x = cell size, y = sky occlusion, z = sh bands
+}

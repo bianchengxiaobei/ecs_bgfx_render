@@ -37,6 +37,8 @@ class ResourceManager {
     bgfx::TextureHandle native(TextureHandle handle) const;
     bool updateTexture(TextureHandle handle, const void* data, uint32_t size, uint16_t width, uint16_t height,
                        uint16_t pitch, uint16_t layer = 0, uint8_t mip = 0, uint16_t x = 0, uint16_t y = 0);
+    bool updateTexture3D(TextureHandle handle, const void* data, uint32_t size, uint16_t width, uint16_t height,
+                         uint16_t depth, uint8_t mip = 0, uint16_t x = 0, uint16_t y = 0, uint16_t z = 0);
 
     BufferHandle createBuffer(const BufferDesc& desc);
     bool updateBuffer(BufferHandle handle, const void* data, uint32_t size, uint32_t offset = 0);
@@ -46,6 +48,7 @@ class ResourceManager {
     bgfx::BufferHandle native(BufferHandle handle) const;
 
     UniformHandle createUniform(const UniformDesc& desc);
+    UniformHandle uniformHandle(std::string_view name) const;
     void destroyUniform(UniformHandle handle);
     Uniform* uniform(UniformHandle handle);
     const Uniform* uniform(UniformHandle handle) const;

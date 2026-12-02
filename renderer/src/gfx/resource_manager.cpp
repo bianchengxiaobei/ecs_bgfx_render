@@ -93,6 +93,17 @@ bool ResourceManager::updateTexture(TextureHandle handle, const void* data, uint
     return texture->update(data, size, width, height, pitch, layer, mip, x, y);
 }
 
+bool ResourceManager::updateTexture3D(TextureHandle handle, const void* data, uint32_t size, uint16_t width,
+                                      uint16_t height, uint16_t depth, uint8_t mip, uint16_t x, uint16_t y,
+                                      uint16_t z) {
+    Texture* texture = m_textures.get(handle);
+    if (texture == nullptr) {
+        HBG_LOGW("ResourceManager::updateTexture3D received an invalid handle");
+        return false;
+    }
+    return texture->update3D(data, size, width, height, depth, mip, x, y, z);
+}
+
 BufferHandle ResourceManager::createBuffer(const BufferDesc& desc) {
     if (!m_initialized) {
         HBG_LOGE("ResourceManager::createBuffer called before init");
@@ -168,6 +179,11 @@ UniformHandle ResourceManager::createUniform(const UniformDesc& desc) {
     const UniformHandle handle = m_uniforms.add(std::move(uniform));
     m_uniformsByName.emplace(desc.name, handle);
     return handle;
+}
+
+UniformHandle ResourceManager::uniformHandle(std::string_view name) const {
+    const auto iterator = m_uniformsByName.find(std::string(name));
+    return iterator != m_uniformsByName.end() ? iterator->second : UniformHandle{};
 }
 
 void ResourceManager::destroyUniform(UniformHandle handle) {

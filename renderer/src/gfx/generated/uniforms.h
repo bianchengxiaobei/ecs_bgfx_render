@@ -102,13 +102,15 @@ struct PassUniforms {
     Vec4 lightScreenSize;
     Vec4 cookieAtlasParams;
     Vec4 lightmapParams;
+    std::array<Vec4, 8> lightmapSetParams;
+    Vec4 lightmapGroupParams;
 };
 
 class PassUniformBinder {
   public:
     static constexpr std::string_view kPrefix = "u_pass_";
 
-    inline static const std::array<UniformDesc, 13> kDescriptors = {
+    inline static const std::array<UniformDesc, 15> kDescriptors = {
         UniformDesc{"u_pass_shadowMatrix", UniformType::Mat4, 1},
         UniformDesc{"u_pass_shadowViewProj", UniformType::Mat4, 1},
         UniformDesc{"u_pass_shadowParams", UniformType::Vec4, 1},
@@ -122,6 +124,8 @@ class PassUniformBinder {
         UniformDesc{"u_pass_lightScreenSize", UniformType::Vec4, 1},
         UniformDesc{"u_pass_cookieAtlasParams", UniformType::Vec4, 1},
         UniformDesc{"u_pass_lightmapParams", UniformType::Vec4, 1},
+        UniformDesc{"u_pass_lightmapSetParams", UniformType::Vec4, 8},
+        UniformDesc{"u_pass_lightmapGroupParams", UniformType::Vec4, 1},
     };
 
     bool init(ResourceManager& resources) { return m_block.init(resources, kDescriptors, kPrefix); }
@@ -143,6 +147,8 @@ class PassUniformBinder {
         m_block.set(10, uniforms.lightScreenSize);
         m_block.set(11, uniforms.cookieAtlasParams);
         m_block.set(12, uniforms.lightmapParams);
+        m_block.setArray(13, uniforms.lightmapSetParams.data(), 8);
+        m_block.set(14, uniforms.lightmapGroupParams);
     }
 
   private:
@@ -417,6 +423,46 @@ class ContactUniformBinder {
         m_block.set(1, uniforms.params2);
         m_block.set(2, uniforms.params3);
         m_block.set(3, uniforms.params4);
+    }
+
+  private:
+    UniformBlock m_block;
+};
+
+struct ApvUniforms {
+    Vec4 params;
+    Vec4 params2;
+    std::array<Vec4, 8> volumeMin;
+    std::array<Vec4, 8> cellCounts;
+    std::array<Vec4, 8> rootDims;
+    std::array<Vec4, 8> volumeParams;
+};
+
+class ApvUniformBinder {
+  public:
+    static constexpr std::string_view kPrefix = "u_apv_";
+
+    inline static const std::array<UniformDesc, 6> kDescriptors = {
+        UniformDesc{"u_apv_params", UniformType::Vec4, 1},
+        UniformDesc{"u_apv_params2", UniformType::Vec4, 1},
+        UniformDesc{"u_apv_volumeMin", UniformType::Vec4, 8},
+        UniformDesc{"u_apv_cellCounts", UniformType::Vec4, 8},
+        UniformDesc{"u_apv_rootDims", UniformType::Vec4, 8},
+        UniformDesc{"u_apv_volumeParams", UniformType::Vec4, 8},
+    };
+
+    bool init(ResourceManager& resources) { return m_block.init(resources, kDescriptors, kPrefix); }
+    void shutdown(ResourceManager& resources) { m_block.shutdown(resources); }
+    bool valid() const { return m_block.valid(); }
+    void validateShader(bgfx::ShaderHandle shader) const { m_block.validateShader(shader); }
+
+    void upload(const ApvUniforms& uniforms) const {
+        m_block.set(0, uniforms.params);
+        m_block.set(1, uniforms.params2);
+        m_block.setArray(2, uniforms.volumeMin.data(), 8);
+        m_block.setArray(3, uniforms.cellCounts.data(), 8);
+        m_block.setArray(4, uniforms.rootDims.data(), 8);
+        m_block.setArray(5, uniforms.volumeParams.data(), 8);
     }
 
   private:

@@ -1,13 +1,13 @@
 # 16 T2 Backlog
 
-> 状态：2026-11-22 初版；2026-11-23 回填 T2-02 LPPV Phase 1；2026-11-24 回填 T2-06 Inspector/材质覆盖编辑；2026-11-25 回填 T2-03 Phase 6/7/8 与 A04 Phase 1/2/3/4A/4B/4C/4D/4E；2026-11-26 回填 A04 Phase 5A/5B/5C/5D/5E/6A。
+> 状态：2026-11-22 初版；2026-11-23 回填 T2-02 LPPV Phase 1；2026-11-24 回填 T2-06 Inspector/材质覆盖编辑；2026-11-25 回填 T2-03 Phase 6/7/8 与 A04 Phase 1/2/3/4A/4B/4C/4D/4E；2026-11-26 回填 A04 Phase 5A/5B/5C/5D/5E/6A；2026-12-01 回填 APV 自有格式/烘焙规划与 Phase A（D120、`17-apv-plan.md`），同日回填 APV Phase B placement/`apv_bake`、Phase C 光照烘焙与 Phase D sky occlusion/动态/fallback；同日回填 T2-05 lightmap asset-side 预打包（D121）、动态驻留 Phase 1（D122）、LRU 驻留（D123）、驻留感知上传（D124）、驻留恢复分帧（D125）、恢复预算/LRU 顺序（D126）、恢复字节预算（D127）、fit 场景分帧恢复（D128）、恢复增量上传（D129）与恢复无进展退避（D130）、驻留字节统计（D131）、驻留总字节上限（D132）、LRU 滞回窗口（D133）、滞回超时驱逐（D134）、重排时驻留状态按内容迁移（D135）与重复内容 GPU alias（D136）；2026-12-02 补 D136 手动 alias smoke。
 > 范围：T2 = 第一年（M0–M12）之后的功能与边界行为；不阻塞 M12 Gate，也不把冻结项写成 TODO。
 > 来源：`00-scope.md` §4 T2、`renderer/docs/m12-checklist.md` 的 A/B/C/D 台账、`14-risks-decisions.md` 与 README 已知限制。
 
 ## 1. 使用规则
 
 - 优先级：**P0** = 用户可见语义缺口或数据契约缺口；**P1** = 质量/规模增强；**P2** = 研究或边缘对齐。
-- 状态：`open` 未开始；`blocked` 依赖未满足；`verify` 已有实现待复测；`frozen` 平台/数据模型不可行。
+- 状态：`open` 未开始；`in-progress` 已开始；`blocked` 依赖未满足；`verify` 已有实现待复测；`frozen` 平台/数据模型不可行。
 - 每个 T2 项实施前必须重新阅读原实现与 HDRP 对应源码，补实际 `file:line`；不得用本清单替代源码。
 - 新增开关默认关闭；关闭时对 M12 基线 0 diff。验收至少覆盖 D3D11/Vulkan、forward/deferred（适用时）、资源泄漏与 `git diff --check`。
 - T2 不改变 M12 的 1M/100k 性能门禁；若某项引入常驻开销，必须单独记录预算和 fallback。
@@ -17,10 +17,10 @@
 | ID | 项目 | 当前状态 | 优先级 | 目标 | 依赖 |
 |---|---|---|---|---|---|
 | **T2-01** | 超大实例属性集（>32 vec4 / 512B 的完整纹理 fallback） | `done`；Phase 1/2a/2b 已支持单 layout 16MiB / 1,048,576 自定义 vec4（纹理 1,048,592 texels）；单页 512MiB，按纹理高度约束 batch capacity；超限拒绝 | P0 | M13 | 属性布局/采样器预算 |
-| **T2-02** | Probe Volume / APV / Light Probe Proxy Volume | `done`（LPPV Phase 1）；sidecar AABB/SH 网格 + 三线性采样 + 动态更新已接；APV 仍 `blocked`（C04 烘焙数据冻结） | P1 | M13+ | A04、资产管线、C04 解冻 |
+| **T2-02** | Probe Volume / APV / Light Probe Proxy Volume | `in-progress`（LPPV Phase 1 已完成；APV Phase A 已完成：自有 `.apv` 格式/loader/validator/采样、sidecar、导入、单测与 smoke；APV Phase B 已完成：BVH/静态几何/自适应 placement/去重/validity/dilation/virtual offset/`.apv` 序列化/`apv_bake` CLI；APV Phase C 已完成：直接光 NEE/间接光路径追踪/常量天空/材质 albedo+emissive/SH 与 CLI；APV Phase D 已完成：sky occlusion 烘焙/static SH+当前天空组合/动态实体重采样/fallback/stats；APV Phase E 已完成：CPU cell 异步加载/卸载、引用计数、相机优先级、cell 偏移读取、卸载 fallback/重载重采样；APV Phase F 核心已完成：`gfx::Texture3D`、GPU brick pool/root indirection、deferred per-pixel SH ambient、`FrameSettings::AdaptiveProbeVolume` opt-in；resident-only GPU cell residency streaming 已接（`ApvCellStreamer`→`setApvStreamingVolumes`、`cellResident`、同 layout 增量上传/卸载/重载、free-list slot 复用/紧凑重建、`--apv-streaming` smoke）与基础 forward per-pixel（`updateForwardBuffer`/`apv_buffer.sc`/stage 13/nearest probe、兼容变体回退、`--apv-forward` smoke），forward trilinear/更多材质变体与 Phase G 待做，Unity APV 资产导入仍冻结；见 [17-apv-plan.md](17-apv-plan.md)） | P1 | M13+ | A04、资产管线、C04 重决策（自有 APV） |
 | **T2-03** | Picking include/exclude 完整语义、SelectionOutline 边界 | `done`；slot/entity index include/exclude、compute/CPU 蒙皮拾取/轮廓、框选、逐 submesh 轮廓、alpha-clip 点选/框选与可选 GPU ID instancing 已接；picking/selection-outline 空 include 语义已对齐，层级展开由调用方负责 | P0 | M13 | 无 |
 | **T2-04** | Sparse skinning、任意 influence、CPU skinning fallback | `done`；dense1/2/4 + variable sparse（含 >8）与 CPU fallback 已接，双后端逐字节一致；默认 vertex-LBS 仍只读前 4；变形 bounds 由 T2-07 可选处理 | P0 | M13 | 变形 buffer/资产管线 |
-| **T2-05** | 场景流式加载、SubScene 式分块加载 | `done`（Phase 1 + 2A/2B/2C/2D/2E/2F/2G/2H/2I/2J/2K/2L）；实例 manifest/异步/chunk 引用计数、AssetRegistry lease、chunk-owned glTF、运行时追加、最后引用自动归还 pack owner、稳定 asset/view ID 增量 GPU 同步、source/signature（含外部 glTF 依赖）缓存失效、pack GPU 回收 smoke、chunk-owned `lodGroups`、chunk-owned per-`LightMaps` 多数组、异步优先级/取消池与 refcount 0 句柄精确 unregister 已接 | P1 | M13+ | 资产管线、句柄生命周期 |
+| **T2-05** | 场景流式加载、SubScene 式分块加载 | `done`（Phase 1 + 2A/2B/2C/2D/2E/2F/2G/2H/2I/2J/2K/2L/2M + D114/D115/D116/D117/D118/D119/D121/D122/D123/D124/D125/D126/D127/D128/D129/D130/D131/D132/D133/D134/D135/D136）；实例 manifest/异步/chunk 引用计数、AssetRegistry lease、chunk-owned glTF、运行时追加、最后引用自动归还 pack owner、稳定 asset/view ID 增量 GPU 同步、source/signature（含外部 glTF 依赖）缓存失效、pack GPU 回收 smoke、chunk-owned `lodGroups`、chunk-owned per-`LightMaps` 多数组、内容 hash 去重/预计算与 asset-side 像素预打包、per-set layout、超过 8 个 active set 的 per-array 分组采样、GPU set cache/原位更新/LRU 动态驻留/驻留感知上传/驻留恢复分帧/恢复预算与 LRU 顺序/恢复字节预算/全量 fit 分帧/恢复增量上传/恢复无进展退避/驻留字节统计/驻留总字节上限/LRU 滞回与超时驱逐/重排内容迁移/重复内容 GPU alias、deferred 空组裁剪、异步优先级/取消池与 refcount 0 句柄精确 unregister 已接 | P1 | M13+ | 资产管线、句柄生命周期 |
 | **T2-06** | 完整 Inspector / 材质覆盖编辑 UI | `done`（应用内 DebugUI；不做 Unity Editor）；可编辑 Transform/Filter/Rendering/内建与已注册自定义属性，校验/undo/redo/JSON round-trip 已完成 | P1 | M13+ | D52、D60 |
 | **T2-07** | 变形后 bounds 更新 | `done`；可选 CPU 精确重算，默认关闭；GPU readback 未做 | P1 | M13 | T2-04 |
 | **T2-08** | 更细的 EG 边界行为（场景视图 draw modes 等） | `frozen`；Unity SceneView/Editor 不在本项目范围；只做应用内等价项 | P2 | 按需 | 无 Unity Editor |
@@ -58,8 +58,8 @@
 
 **缺口**
 
-- 当前只有 per-instance SH + ambient/blend/custom；T2-02 Phase 1 已补 LPPV AABB/SH 网格，但没有 Unity 烘焙 APV 数据。
-- `C04` 已冻结 Unity Lightmap/APV/Volume 资产；要接 APV，必须先解冻并定义 sidecar 数据格式。
+- 当前只有 per-instance SH + ambient/blend/custom；T2-02 Phase 1 已补 LPPV AABB/SH 网格，但没有 APV 数据。
+- `C04` 冻结的是 Unity Lightmap/APV/Volume 资产导入；APV 改为项目自有格式与自有烘焙后不再依赖 Unity 烘焙数据。格式、烘焙、per-instance/per-pixel 和 sky occlusion 的规划见 [17-apv-plan.md](17-apv-plan.md)。
 
 **参考**
 
@@ -75,15 +75,27 @@
 - 不新增 `unity_ProbeVolumeSH` 3D texture/sampler，复用现有 SH texel 7–14；现有 SH/lightmap texel 布局与关闭路径的基线 hash 不变。
 - 单测覆盖 AABB 三线性/clamp、错误 SH 数量、动态更新、sidecar 解析、`importInstanceGroup`/`importEcsSidecar` volume 传递；`ecs_graphics_tests` **254/16603**。
 
+**规划与实现（2026-12-01，APV 项目自有格式/烘焙）**
+
+- 新增 [17-apv-plan.md](17-apv-plan.md)：`.apv` header/cell/brick/probe 二进制、sidecar `ecs.apvVolumes[]`、`ProbeUsage::AdaptiveProbeVolume`、`apv_bake` 工具。
+- Phase A 已完成：`src/ecs_lighting/apv.{h,cpp}`、`writeApvVolume` fixture、`sampleApvVolumeSH`、`updateApvProbeEntities`、sidecar/导入/`ApvProbeTag`、`tests/ecs_lighting/test_apv.cpp`、`--probe=apv` smoke。
+- Phase B 已完成：`src/ecs_lighting/apv_bake.{h,cpp}`（`ApvBvh`、自适应 3×3×3 细分、probe 去重、validity/dilation、可选 virtual offset、常数 SH）、`src/ecs_asset/apv_bake_input.{h,cpp}`（静态 instanceGroups/mesh→三角形/闭合检测）、`tools/apv_bake.cpp`（`--scene/--sidecar/--volume/--force/--validate-only/--constant-sh`）与 `tests/ecs_lighting/test_apv_bake.cpp`。
+- Phase C 已完成：`ApvBvh::intersectRay/occluded`、directional/point/spot NEE、area 8 点近似、间接光固定 bounce path tracing、常量天空、材质 albedo/emissive、L1/L2 SH、CLI `--samples/--bounces/--sky-color/--sky-intensity` 与 `tests/ecs_lighting/test_apv_light.cpp`；`--constant-sh` 保留 Phase B 回归路径。
+- Phase D 已完成：`sky=occlusion` 烘焙 visibility L0/L1、static SH 排除天空、`sampleApvVolumeSHWithSky`/`combineApvSkyOcclusion`、`ApvSkyLighting.revision`/`moveEpsilon` 驱动的 `updateApvProbeEntities`、`ApvProbeTag` 缓存、APV→LPPV→ambient fallback、`ApvUpdateStats` 与 CLI `skyOcclusionRays/skyOcclusionProbes`。
+- 结构对齐 Unity APV 的 3×3×3 brick / 4×4×4 probe、`3^S` cell、自适应细分、validity/dilation、virtual offset；不导入 Unity 资产，不追求二进制兼容。
+- 运行时两种采样模式：`instance`（Phase A 已接，CPU 实体原点采样，复用 per-instance SH）和 `pixel`（Phase F，GPU 3D texture/brick pool + per-pixel shader；`gfx::Texture3D`、resident-only cell residency 与基础 forward per-pixel 已补，forward trilinear/更多变体未接）。
+- 天空两种模式：`baked`（Phase A/C 支持常量天空进 SH）和 `occlusion`（存 static SH + sky occlusion，Phase D 运行时组合）。
+- 建议顺序：格式/采样（Phase A 完成）→ placement 烘焙（Phase B 完成）→ 光照烘焙（Phase C 完成）→ per-instance + sky occlusion + 动态实体（Phase D 完成）→ cell streaming（Phase E 完成）→ per-pixel。
+
 **限制**
 
 - LPPV 只在实体原点采样，不是 HDRP 的逐像素 3D volume；大物体内部的 SH 梯度被压平。
 - volume 只支持轴对齐 AABB，不支持局部旋转/transform；动态 volume 表仍是导入时数组，chunk 内 LPPV 仅供静态采样，跨 chunk 动态更新需要后续全局 volume registry。
-- APV/Probe Volume 仍未实现，C04 冻结与资产格式未变。
+- APV Phase A/B/C/D/E 已实现格式/采样/导入、placement/`apv_bake`、per-instance SH、光照烘焙、sky occlusion/动态/fallback 与 CPU cell streaming；Phase F 已实现 deferred per-pixel、GPU brick pool/root indirection 与 resident-only cell residency streaming（上传/卸载/重载、free-list slot 复用/defrag、空 resident 释放）与基础 forward per-pixel（buffer/nearest probe、兼容变体回退），forward trilinear/更多变体尚未实现；Unity APV 资产导入仍冻结。Phase C/D 使用常量天空作为 sky SH 输入，环境贴图/denoise/Russian roulette 未做；开放 mesh 只按表面距离判 invalid，不识别实体内部。
 
 **关闭条件**
 
-- [x] LPPV 可用 sidecar AABB/系数表达并双后端验证；[ ] APV 只有在资产格式、采样 fallback 和 C04 决策更新后才开始。
+- [x] LPPV 可用 sidecar AABB/系数表达并双后端验证；[x] APV Phase A（格式/loader/采样/sidecar/导入/单测/smoke）；[x] APV Phase B（placement/`apv_bake`/常数 SH 单测与 CLI）；[x] APV Phase C（直接光/间接光/常量天空/材质/SH 单测与 CLI）；[x] APV Phase D（sky occlusion/动态实体/fallback 单测与 CLI）；[x] APV Phase E（CPU cell streaming/卸载 fallback/重载重采样/相机优先级单测）；[x] APV Phase F（deferred per-pixel/Texture3D/GPU brick pool/root indirection/FrameSettings opt-in/resident-only GPU cell residency/free-list slot 复用/defrag/基础 forward per-pixel）；[ ] forward trilinear/更多材质变体、Phase G（质量与扩展）。
 - [x] 不改变现有 SH texel 7–14 布局；关闭时现有 SH 基线 0 diff。
 
 ### T2-03 Picking include/exclude 与轮廓边界
@@ -170,7 +182,7 @@
 - `SceneStreamer` 支持 sync `load`/`loadFile`、async `requestLoad` + `poll`、`release` 引用计数；同一块重复 acquire 不重复导入；异步 worker 只读 sidecar/`.ecsinst`，提交在拥有 ECS World 的线程完成。
 - 失败回滚：`importInstanceGroup` 增加可选 imported entities 输出；chunk 内任一 group 导入失败时销毁本 chunk 已创建实体，异步解析失败/取消不留下实体；修复后同一 name 可重试。
 - 卸载销毁 chunk 实体；`DirtyObserver`/`extractDirty` 走既有 removal → `RetiredBatchSlot` → `BatchBuilder` release/复用路径。单测把 `RenderWorld` free-slot 复用与 `BatchTable` release 组合验证。
-- 限制：无 `assetPacks` 时 mesh/material/texture 仍由场景级 `AssetRegistry` 共享且不按 chunk 释放；`lodGroups` 已在 Phase 2H、chunk lightmap 已在 Phase 2I/2L 以 per-chunk `LightmapSet` 接入 chunk 流式；后台优先级/取消任务池已由 Phase 2J 补齐。
+- 限制：无 `assetPacks` 时 mesh/material/texture 仍由场景级 `AssetRegistry` 共享且不按 chunk 释放；`lodGroups` 已在 Phase 2H、chunk lightmap 已在 Phase 2I/2L/2M + D114/D115/D116/D117/D118/D119/D121/D122/D123/D124/D125/D126/D127/D128/D129/D130/D131/D132/D133/D134/D135/D136 以 per-chunk `LightmapSet` + 内容 hash 去重/预计算/像素预打包 + per-set layout + per-array 分组 + GPU set cache/原位更新/LRU 动态驻留/驻留感知上传/驻留恢复分帧/恢复预算与 LRU 顺序/恢复字节预算/全量 fit 分帧/恢复增量上传/恢复无进展退避/驻留字节统计/驻留总字节上限/LRU 滞回与超时驱逐/重排内容迁移/重复内容 GPU alias + deferred 空组裁剪接入 chunk 流式；后台优先级/取消任务池已由 Phase 2J 补齐。
 - 关闭条件满足：重复加载/卸载、异步失败回滚、1M 切换后 `resource-live live=0`。
 
 **已做（2026-11-24，Phase 2A：AssetRegistry 句柄引用计数）**
@@ -235,15 +247,37 @@
 - 限制：只支持单层 LOD group，`parentGroup` 为空，不实现 deep HLOD（EG 也对 deep HLOD 抛 `NotImplementedException`）；每级距离使用 sidecar `size`，不乘 group transform scale；流式批处理没有 group 层级变换，因此实例 LOD 距离使用每个实例的平移参考点，而不是 EG 的共享 group world reference。所有 LOD 级资源随 chunk 加载/卸载，不做“只驻留当前级”。
 - 单测覆盖 sidecar size/referencePoint/material 解析、重复/未知/递减校验、`createLODGroupEntity` 距离、`importEcsSidecar` 逐级实体和 `SceneStreamer` 逐级实体、mask/range/material 映射、卸载销毁 group/子实体与 lease 归还。
 
-**已做（2026-11-24/12-01，Phase 2I/2L：chunk-owned lightmap per-`LightMaps` 多数组）**
+**已做（2026-11-24/12-01，Phase 2I/2L/2M + D114/D115/D116/D117/D118/D119/D121/D122/D123/D124/D125/D126/D127/D128/D129/D130/D131/D132/D133/D134/D135/D136：chunk-owned lightmap per-`LightMaps` 多数组 + 内容去重/预计算/像素预打包 + per-set layout + >8 active set + GPU set cache/原位更新/LRU 动态驻留/驻留感知上传/驻留恢复分帧/恢复预算与 LRU 顺序/恢复字节预算/全量 fit 分帧/恢复增量上传/恢复无进展退避/驻留字节统计/驻留总字节上限/LRU 滞回与超时驱逐/重排内容迁移/重复内容 GPU alias + deferred 空组裁剪）**
 
-- 参考 EG `LightMaps.cs:13-114`：一个 `LightMaps` 按 color/direction/shadowMask 组合数组；`RenderMeshBakingContext.cs:128-187` 按内容 hash 去重并为 renderer 分配 lightmap index。本项目采用 per-chunk `LightmapSet`，不跨 chunk 去重。
+- 参考 EG `LightMaps.cs:13-114`：一个 `LightMaps` 按 color/direction/shadowMask 组合数组；`RenderMeshBakingContext.cs:31-71/128-187` 用 `LightMapKey` 内容 hash 命中 `m_LightMapArrayCache`。D113 对 `LightmapSet` 的尺寸、格式与像素做 64-bit hash 并逐层比较，重复 chunk 共享 set。
+- D114 参考 EG `GetLightMappedMaterial` 的 per-`LightMaps` flags：Pass 增加 `lightmapSetParams[8]`（stride/hasDirections/hasShadowMask），DeferredLightmap 按像素 set 选择；Forward/GBuffer 为每个 item 上传对应 set 参数，因此不同 set 可有不同 direction/shadowMask 布局；streamer 不再拒绝 layout 不同的 chunk。deferred shader 单独重编，forward/GBuffer 二进制保持原布局。
 - `SceneChunk` 增加 `asset::LightmapSet lightmaps`；`loadSceneChunkFile` 在异步 worker 内按 chunk sidecar 目录执行 `loadLightmapSet`，移除“chunk 不允许 lightmap”的旧限制。
-- `SceneStreamer` 每个 chunk 保留独立 set，记录 `Entry.lightmapSet/lightmapLayerCount`；只要求 direction/shadowMask 布局一致，允许不同尺寸/格式；最多 8 个 active set，超出时整块失败并回滚。实例 `lightmapSet` 指向 chunk set、`lightmapIndex` 保持 chunk 内层号。
-- 卸载/失败/取消时 `removeChunkLightmaps` 删除对应 set，并对仍存活且 `lightmapSet > removed` 的实体执行 `LightmapIndex.y -= 1` + `registry.patch`；`DirtyObserver` 的 lightmap ST/index 监听确保属性纹理重传。
-- `SceneStreamerStats` 增加 `lightmapChunks/lightmapSets/lightmapLayers/lightmapDirectionLayers/lightmapShadowMaskLayers`；暴露 `SceneStreamer::lightmapSets()/lightmapRevision()`。
-- `EcsRenderSceneBridge::setLightmapSets/syncLightmaps` 把 per-chunk sets 与 revision 写入 `RenderScene.lightmapSets`；`ForwardRenderer::render` 在 `lightmapRevision` 变化时逐 set 重建 packed Texture2DArray。chunk 变更后调用方必须执行 `syncLightmaps`。
-- 限制：最多 8 个 active set；所有 set 仍需同 direction/shadowMask 布局；不实现 EG per-array 材质变体；卸载压缩会遍历仍存活 chunk 实体并 patch set index，适合低频 chunk 切换，不是逐帧路径。
+- D115 参考 EG `LightMaps.cs:13-49` 与 `RenderMeshBakingContext.cs:131-187/200-253`：renderer 保留全部 active set，Forward/GBuffer 按 item/batch 绑定，DeferredLightmap 每 8 个 set 一组，`u_pass_lightmapGroupParams` 记录 base/count/total，超过一组时重复 additive fullscreen pass；G-buffer alpha 改为 `0.5`（SH）或 `1+set`（lightmap），不再受 `1+set/16` 的 16-set 上限。
+- D116 为 packed lightmap 纹理增加跨 revision 内容缓存：`ensureLightmapTexture` 按 color/direction/shadowMask 内容 hash 匹配上一版仍有效的 Texture2DArray，命中则复用；只有新增/变更 set 重新打包上传，删除或重排 set 时释放未被复用的旧纹理并按新顺序更新 `lightmapSetLayouts`。`FrameDiagnostics` 增加 `lightmapTextureCreates/Reuses/Releases`；失败路径清理新旧纹理，避免半更新。
+- D117 裁剪 deferred lightmap 的空组：`addDeferredLightmapPass` 扫描本帧 `m_gbufferDrawList`，只有带 lightmap property 且使用 instance-property texture 的 item 所在 `set/8` 组才调度 additive pass；`FrameDiagnostics` 增加 `lightmapActiveGroups`，`lightmapGroups` 仍表示总组数。
+- D118 预计算 lightmap 内容 hash：`asset::computeLightmapSetContentHash` 成为唯一实现，`LightmapSet` 保存 `contentHash/contentHashValid`；`loadLightmapSet`、streamer 和 bridge 在加载/同步时填充，renderer 的 D116 缓存不再每次 revision 扫描全部像素，仅在未预计算时回退。`FrameDiagnostics` 增加 `lightmapHashComputes/lightmapHashReuses`。
+- D119 changed set 原位更新：D116 的 exact-reuse 先预留旧 handle，再对未复用且尺寸/层数/格式相同、行 pitch 可上传的旧 Texture2DArray 逐 layer `updateTexture`，避免 changed set 销毁/重建；无匹配才 create。`FrameDiagnostics` 增加 `lightmapTextureUpdates`，smoke 新增 `--lightmap-update-test`。
+- D121 asset-side 预打包：`LightmapSet` 携带共享 `packed` 数据，`loadLightmapSet` 在流式 worker 内完成 color/direction/shadowMask 合并与 RGBA8/RGBA32F 转换；streamer/bridge 为未预打包 set 补齐，renderer 直接上传 packed 像素，仅对缺失/格式不匹配 set 回退同步打包。`FrameDiagnostics` 增加 `lightmapPackComputes/lightmapPackReuses`，GPU 上传仍在渲染线程。
+- D122 动态驻留 Phase 1：默认 resident set budget=32；draw list 完成后统计 gbuffer/transparent 实际采样 set，总量超预算时释放 inactive set 的 GPU Texture2DArray、保留 CPU `packed` 数据，槽位留空；active 集合变化后按 packed 数据重建。`FrameDiagnostics` 增加 `lightmapResidentSets/lightmapResidentSetBudget`，smoke 新增 `--lightmap-residency-test`。
+- D123 LRU 驻留：在 D122 基础上保留 `budget - activeCount` 个最近活跃的 inactive set（`m_lightmapLastActiveFrame`），只释放更旧的 inactive set；默认 budget 仍 32。smoke 新增 `--lightmap-residency-lru-test`，9-set/active1/budget3 输出 `resident=3`。
+- D124 驻留感知上传：init 和 revision 变化不再先上传全部 `lightmapSets`；budget>0 时只置 dirty，build draw list 后按 active+LRU 选择 resident set 并只创建/更新这些 Texture2DArray。budget=0 保持全量上传，legacy `scene.lightmaps` 仍即时上传。9-set 首帧 budget=1/3 分别 `creates=1/3`、`releases=0`；smoke 新增 `lightmap_resident_uploads` 校验。
+- D125 驻留恢复分帧：active set 和已有有效纹理立即上传；目标 resident 中缺失的非 active texture 每帧最多恢复 2 个，其余保持空并在后续帧继续；`m_lightmapResidentSetMask` 记录目标集合，`FrameDiagnostics.lightmapResidentPendingSets` 报告待恢复数。smoke 新增 `--lightmap-residency-restore-test`：budget4/frames1 输出 `resident=3 pending=1 creates=3`，frames4 后补齐为 `resident=4 pending=0 creates=4`。
+- D126 恢复预算与 LRU 顺序：`m_lightmapResidentUploadBudget` 默认 2（0 表示不限），可通过 `setLightmapResidentUploadBudget` / `--lightmap-restore-budget=N` 配置；缺失非 active resident 按 `m_lightmapLastActiveFrame` 从新到旧恢复。restore budget=1 时 budget4/frames1 输出 `resident=2 pending=2 creates=2`，diagnostics 增加 `lightmapResidentUploadBudget`。
+- D127 恢复字节预算：`asset::lightmapSetUploadByteSize` 用 packed 实际大小或 width×height×layers×texelBytes 估算；`m_lightmapResidentUploadByteBudget` 默认 64 MiB（0 不限），恢复候选同时受 set 数和字节预算限制。smoke 新增 `--lightmap-restore-bytes=N`；`--lightmap-restore-budget=0 --lightmap-restore-bytes=1` 时 budget4/frames1 输出 `resident=1 pending=3 creates=1`，默认预算下既有输出不变；diagnostics 增加 `lightmapResidentUploadByteBudget`。
+- D128 fit 场景分帧：移除 `totalSets <= residentBudget` 的全量首帧上传捷径；所有 set 数都统一走 active 立即上传 + 非 active resident 按预算/LRU/字节分帧恢复。新增 `--lightmap-residency-restore-fit-test`（4-set/active1/budget4）：frames1 输出 `resident=3 pending=1 creates=3`，frames4 输出 `resident=4 pending=0 creates=4`；D122/D123/D125/D126/D127 输出及 cache/update 计数不变。
+- D129 恢复增量上传：pending restore 帧在非 dirty、数组尺寸匹配且没有待释放旧纹理时，只创建缺失的 Texture2DArray 并原位更新 `m_lightmapTextures/layouts/hashes`，不再每帧全量重建；随后重算 `m_lightmapParams`。完整 ensure 仍负责 revision/cache、淘汰和失败回退。smoke 新增 `lightmap_resident_incremental uploads=N`；fit frames4 输出 `creates=4 incremental=1 pending=0`，9-set budget1 frames4 输出 `creates=4 incremental=2`；D122/D123/cache/update 输出与截图 hash 不变。
+- D130 恢复无进展退避：没有 active 缺失、没有可恢复候选且没有待释放旧纹理时，只更新 active mask 并置 stall；后续 dirty/active/mask 不变时提前返回，避免 bytes 预算永远装不下候选时每帧重复排序和增量调用。`FrameDiagnostics` 增加 `lightmapResidentRestoreStalled`，smoke pending 行追加 `restore_stalled=N`；bytes=1 frames1 `stalled=0`，frames4 `resident=1 pending=3 incremental=0 stalled=1`。
+- D131 驻留字节统计：`updateLightmapResidencyByteStats` 按 `lightmapSetUploadByteSize` 汇总 resident 纹理字节和 pending 字节；smoke 输出 `lightmap_resident_bytes resident=N pending=N`。fit frames1 为 `6720/1936`，fit frames4 为 `8656/0`，bytes=1 为 `1024/7632`；按 set 逻辑大小累计，不扣除共享纹理。
+- D132 驻留总字节上限：新增 `m_lightmapResidentByteBudget`（默认 0 不限）、`--lightmap-resident-bytes=N` 与 diagnostics。resident 选择在 set 数预算外累计 active+LRU 候选字节，超限候选跳过；9-set/budget4/cap3000/frames1 为 `resident=2 resident_bytes=2624 pending=0`，cap5000 为 `resident=3/4560`，cap1000 仅 active `1024`。active 超限仍驻留；按逻辑 set bytes 估算。
+- D133 LRU 滞回窗口：参考 HDRP `TextureCache` 的帧龄 LRU，`m_lightmapLastActiveFrame` 用 `UINT64_MAX` 表示从未 active；`setLightmapResidentRetentionFrames` 默认 0，重算 resident 时最近 N 帧内 inactive 的 set 可在 set budget 外保留，仍受总字节上限约束。`--lightmap-residency-switch-test` 9-set/budget1/frames6 交替 set0/1：retention=2 为 `resident=2 creates=2 releases=0`，retention=0 为 `resident=1 creates=6 releases=5`。
+- D134 滞回超时驱逐：active 长期不变时，D133 的 grace set 可能一直超预算；每帧在 resident 数大于 `max(activeCount, setBudget)` 时检查 inactive resident 帧龄，超过 retention 即强制重算并淘汰过期 grace。新增 `--lightmap-residency-retention-expiry-test`：active 序列 0/1/0/1/1/1，frames6、retention2 时最终 `resident=1 creates=2 releases=1 pending=0`；D133 持续交替仍 `resident=2 creates=2 releases=0`。
+- D135 重排时驻留状态按内容迁移：`lightmapRevision` 变化时用旧 `m_lightmapSetHashes` 与新 `contentHash` 映射，迁移 `lastActive`/resident/active mask，避免 set 重排把 grace 状态错误落到新 index；纹理复用仍由 D116 hash cache 完成。`--lightmap-residency-reorder-test`：4-set/budget1/retention2，active 2→1 后帧2重排 `[2,1,3,0]`，最终 `resident=2 creates=2 releases=0 pending=0`。仅迁移 `contentHashValid` 的 set。该用例同时暴露并修正 D133 排序器 never-active 误比较索引的问题。
+- D136 重复内容 GPU alias：参考 EG `LightMapKey`/`m_LightMapArrayCache` 对相同内容复用同一 `LightMaps`，renderer 的 `ensureLightmapTexture` 与 incremental 恢复路径按 hash+尺寸+层数+格式+layout 复用已解析 GPU handle，避免重复 set 再创建 Texture2DArray；旧纹理释放按 handle 去重，仅销毁不再被新 set 引用的纹理。`--lightmap-alias-test`：3-set 中 set1 复制 set0，帧1 裁到单 set，D3D11/Vulkan 输出 `lightmap_gpu_alias sets=1 creates=2 aliases=1 releases=1`、`resource-live live=0 leaked=0`。仍不是 GPU atlas。
+- `SceneStreamer` 每个 chunk 保留独立 set，记录 `Entry.lightmapSet/lightmapLayerCount`；允许不同尺寸/格式/direction/shadowMask 布局；D115 起不再限制唯一 active set 数，相同内容仍共享。实例 `lightmapSet` 指向共享 set、`lightmapIndex` 保持 chunk 内层号。
+- `m_lightmapSetRefs` 维护共享 set 引用；重复 chunk 卸载不减 GPU 数组；最后一个引用释放才删除 set，并对仍存活且 `lightmapSet > removed` 的实体执行 `LightmapIndex.y -= 1` + `registry.patch`。`DirtyObserver` 的 lightmap ST/index 监听确保属性纹理重传。
+- `SceneStreamerStats` 增加 `lightmapChunks/lightmapSets/lightmapLayers/lightmapDirectionLayers/lightmapShadowMaskLayers`；`lightmapSets/lightmapLayers` 为唯一 set 统计，`lightmapChunks` 为使用 lightmap 的 chunk 数。
+- `EcsRenderSceneBridge::setLightmapSets/syncLightmaps` 把 per-chunk sets 与 revision 写入 `RenderScene.lightmapSets`；`ForwardRenderer::render` 在 `lightmapRevision` 变化时复用未变化 set，只为新增/变更 set 重建 packed Texture2DArray。chunk 变更后调用方必须执行 `syncLightmaps`。
+- 限制：D115 已解除唯一 active set 数上限；D114 的 per-set metadata 支持不同 direction/shadowMask 布局；D116 避免 revision 全量重建，D117 跳过无可见 lightmap 的 deferred 组，D118 在加载/同步时预计算内容 hash，renderer 仅在未预计算时回退扫描，D119 对同 shape 的 changed set 原位更新纹理，D121 在资产加载/同步时预打包 CPU 像素，D122 按 active set 动态驻留 GPU 纹理，D123 用 LRU 保留最近活跃 inactive set（默认 budget 32，active 超预算仍全部驻留），D124 首帧/Revision 只上传 resident set，D125 非 active resident 恢复每帧最多 2 个，D126 恢复预算可配置并按 LRU 顺序，D127 增加 64 MiB 恢复字节预算，D128 让 fit 场景也分帧恢复，D129 恢复帧只增量上传缺失纹理，D130 对无法推进的恢复做无进展退避，D131 提供 resident/pending 字节统计，D132 提供驻留总字节上限，D133 提供重算时的 LRU 滞回窗口（默认 0，可配置），D134 提供超时驱逐（仅在 resident 超正常预算时检查，无后台 timer），D135 在 revision/reorder 时按内容 hash 迁移驻留状态，D136 为重复内容 set 共享同一 GPU texture handle（按 handle 去重释放）；但仍未做 GPU atlas；外部直接改像素后必须 `refreshContentHash()`；GPU 上传仍在渲染线程，未做异步上传；组内仍有可见 set 时整组 additive pass 照常执行；卸载压缩会遍历仍存活 chunk 实体并 patch set index，适合低频 chunk 切换，不是逐帧路径。
 
 **已做（2026-11-24，Phase 2J：异步优先级/取消任务池）**
 
@@ -264,18 +298,26 @@
 
 **验证**
 
-- `ecs_graphics_tests` 新增 manifest 解析/重复名拒绝、chunk 引用计数与 slot/BatchTable 复用、异步成功/失败 group 回滚/重试、AssetRegistry acquire/release/stats/稳定 ID、chunk asset lease、失败不改变引用、析构归还；另覆盖 sidecar assetPacks 解析/重复名、glTF pack 加载、本地 mesh/material 名覆盖场景资产、release 后 refs 归零与 bridge 压缩、同句柄重载复用、同路径 glTF 版本变化/同名 chunk 换 source/外部 `.bin` 变化的缓存失效、bridge 初始化后资产追加、最后引用释放后自动压缩与 material 重映射、压缩后稳定 image/material/mesh ID 保持、chunk-owned LOD group 逐级导入/销毁与租约归还、chunk lightmap sidecar 加载/per-chunk set/卸载重映射/布局不兼容拒绝/8-set 上限/bridge revision、priority task pool 高优先级/FIFO/重排/取消、SceneStreamer async 优先级/cancel/reload/release-cancel、AssetRegistry 按句柄 unregister 与 evict/invalidation/析构退休；本次相关 lightmap/SceneStreamer **32/710**（未重跑全量）。
+- `ecs_graphics_tests` 新增 manifest 解析/重复名拒绝、chunk 引用计数与 slot/BatchTable 复用、异步成功/失败 group 回滚/重试、AssetRegistry acquire/release/stats/稳定 ID、chunk asset lease、失败不改变引用、析构归还；另覆盖 sidecar assetPacks 解析/重复名、glTF pack 加载、本地 mesh/material 名覆盖场景资产、release 后 refs 归零与 bridge 压缩、同句柄重载复用、同路径 glTF 版本变化/同名 chunk 换 source/外部 `.bin` 变化的缓存失效、bridge 初始化后资产追加、最后引用释放后自动压缩与 material 重映射、压缩后稳定 image/material/mesh ID 保持、chunk-owned LOD group 逐级导入/销毁与租约归还、chunk lightmap sidecar 加载/per-chunk set/内容 hash 去重与预计算/像素预打包/引用计数/卸载重映射/per-set layout/超过 8 个 active set/bridge revision、priority task pool 高优先级/FIFO/重排/取消、SceneStreamer async 优先级/cancel/reload/release-cancel、AssetRegistry 按句柄 unregister 与 evict/invalidation/析构退休；本次相关 lightmap/SceneStreamer **36/846**（D113 时 33/753，D114 时 33/786，D117 时 33/811，D118 时 34/819；未重跑全量）。
 - smoke `--stream-test=N`：alpha → beta 两块各 N 实例；输出 `stream_switch chunks=2 instances=1000000 live_slots=1000000 batch_live=1000000`、`stream_assets leases=2 mesh_refs=2 material_refs=2`、`stream_cleanup entities=0 live_slots=0`、`stream_cleanup_assets leases=0 mesh_refs=1 material_refs=1`；D3D11/Vulkan 1M 均 `resource-live live=0 leaked=0`。
 - smoke `--stream-pack-test=N`：alpha/beta 使用 chunk-owned glTF pack（含外部 TGA 纹理），cleanup 输出 `stream_cleanup_gpu mesh_uploads=2 mesh_releases=2 material_releases=2 texture_releases=2`，随后 `resource-live live=0 leaked=0`。
-- smoke `--stream-test=N --stream-lightmap`：alpha 8×8 与 beta 16×16 作为两个 per-chunk set，beta 加载后释放 alpha，压缩 set 数组并把 beta `LightmapIndex.y` 从 1 重映射到 0；输出 `stream_lightmap chunks=1 sets=1 color_layers=1`、`stream_cleanup_lightmaps sets=0 color_layers=0`、`resource-live live=0 leaked=0`。
-- CI 新增 `stream-switch-1m-d3d11`/`stream-switch-1m-vulkan`、`stream-pack-d3d11`/`stream-pack-vulkan`、`stream-lightmap-d3d11`/`stream-lightmap-vulkan`，并校验上述 asset lease/GPU 回收/lightmap 行。
+- smoke `--stream-test=N --stream-lightmap`：alpha 8×8 与 beta 16×16 作为两个 per-chunk set，beta 加载后释放 alpha，压缩 set 数组并把 beta `LightmapIndex.y` 从 1 重映射到 0；输出 `stream_lightmap chunks=1 sets=1 color_layers=1`、`stream_cleanup_lightmaps sets=0 color_layers=0`、`resource-live live=0 leaked=0`。`--stream-lightmap-layout` 再让 alpha 为 color-only stride=1、beta 为 color+direction+mask stride=3，forward/deferred 与 D3D11/Vulkan 均通过。
+- smoke `--lightmap-sets=9 --shadows`（非流式 template scene，set 8 用于 default group）：D3D11/Vulkan、forward/deferred 均输出 `lightmap_sets=9 lightmap_groups=2`、`resource-live live=0 leaked=0`；deferred 正常为 `lightmap_active_groups=2`、pass order 含 `Deferred Lightmap 0/1`。
+- smoke `--lightmap-sets=9 --lightmap-sparse --deferred`：所有可见实例只引用 set0，D3D11/Vulkan 均输出 `lightmap_sets=9 lightmap_groups=2 lightmap_active_groups=1`，pass order 只含 `Deferred Lightmap 0`、`resource-live live=0 leaked=0`，验证空组不调度。
+- smoke `--lightmap-cache-test`：3 个 set 初始后 append 第 4 个 set，再删除 set0；D3D11/Vulkan 均输出 `lightmap_gpu_cache sets=3 creates=4 reuses=6 releases=1`、`lightmap_hash computes=0 reuses=10`、`lightmap_pack computes=0 reuses=4`、`resource-live live=0 leaked=0`，验证未变化 set 跨 revision 复用、内容 hash/像素预打包、删除后索引重排和旧纹理释放。
+- smoke `--lightmap-update-test`：frame 1 修改 set1 像素并 bump revision，set0/set2 exact reuse，set1 原位更新；D3D11/Vulkan 均输出 `lightmap_gpu_update sets=3 creates=3 updates=1 reuses=2 releases=0`、`lightmap_pack computes=0 reuses=4`、`resource-live live=0 leaked=0`，验证 D116 cache 输出不变。
+- smoke `--lightmap-alias-test`：3-set 中 set1 复制 set0；帧1 裁到单 set 后保留 set0 的共享 texture，并释放 set2 的独立 texture；D3D11/Vulkan 均输出 `lightmap_gpu_alias sets=1 creates=2 aliases=1 releases=1`、`resource-live live=0 leaked=0`，验证 D136 重复内容 handle alias 与按 handle 去重释放。
+- smoke `--lightmap-residency-test`：9 个 set、仅 set0 被可见实例采样、resident budget=1；D3D11/Vulkan 均输出 `lightmap_resident sets=9 resident=1 budget=1`、`lightmap_resident_uploads creates=1 releases=0`、`lightmap_resident_pending pending=0`、`lightmap_sets=9 lightmap_groups=2 lightmap_active_groups=1`、`resource-live live=0 leaked=0`，验证首帧只上传 active set、cleanup 不泄漏。
+- smoke `--lightmap-residency-lru-test`：同一场景 budget=3，D123 保留 active set0 和 2 个最近活跃 inactive set；D3D11/Vulkan 均输出 `lightmap_resident sets=9 resident=3 budget=3`、`lightmap_resident_uploads creates=3 releases=0`、`lightmap_resident_pending pending=0`、`resource-live live=0 leaked=0`，D124 验证首帧不再上传全部 9 个 set。
+- smoke `--lightmap-residency-restore-test`：9-set/active1/budget4；frames1 时只恢复 active + 2 个 LRU inactive，D3D11/Vulkan 输出 `resident=3 pending=1 restore_budget=2 creates=3 releases=0`；frames4 后输出 `resident=4 pending=0 creates=4 releases=0`，验证 D125 分帧补齐。加 `--lightmap-restore-budget=1` 时输出 `resident=2 pending=2 creates=2`，验证 D126 恢复预算和 LRU 顺序；加 `--lightmap-restore-budget=0 --lightmap-restore-bytes=1` 时输出 `resident=1 pending=3 creates=1`，验证 D127 字节预算；该组合 frames4 输出 `incremental=0 restore_stalled=1`，验证 D130 无进展退避；`--lightmap-residency-restore-fit-test` 用 4-set/active1/budget4 验证 D128：frames1 输出 `resident=3 pending=1 creates=3`，frames4 输出 `resident=4 pending=0 creates=4 incremental=1`；`--lightmap-resident-bytes=3000` 输出 `resident=2 resident_bytes=2624 pending=0`，验证 D132 总字节上限；`--lightmap-residency-switch-test` 交替 set0/1，retention=2 输出 `resident=2 creates=2 releases=0`，`--lightmap-resident-retention=0` 输出 `resident=1 creates=6 releases=5`，验证 D133 滞回；`--lightmap-residency-retention-expiry-test` 输出 `resident=1 creates=2 releases=1`，验证 D134 超时驱逐；`--lightmap-residency-reorder-test` 在帧2重排 `[2,1,3,0]`，输出 `resident=2 creates=2 releases=0`，验证 D135 内容迁移。
+- CI 新增 `stream-switch-1m-d3d11`/`stream-switch-1m-vulkan`、`stream-pack-d3d11`/`stream-pack-vulkan`、`stream-lightmap-d3d11`/`stream-lightmap-vulkan`、`stream-lightmap-layout-*` 四条 per-set layout 用例、`lightmap-sets-9-*`/`deferred-lightmap-sets-9-*` 四条 >8 set 用例、`lightmap-gpu-cache-*` 两条缓存/hash/预打包用例、`lightmap-gpu-update-*` 两条原位更新/预打包用例、`lightmap-gpu-alias-*` 两条重复内容 GPU alias 用例、`lightmap-residency-*` 二十六条驻留/LRU/上传数/分帧恢复/恢复预算/字节预算/fit 分帧/增量上传/无进展退避/字节统计/总字节上限/滞回窗口/超时驱逐/重排内容迁移用例及 `deferred-lightmap-sparse-groups-*` 两条空组裁剪用例，并校验上述 asset lease/GPU 回收/lightmap 行。
 
 **关闭条件**
 
 - 支持分块加载/卸载、重复加载同一块、异步加载失败回滚；1M 实例流式切换后 `resource-live live=0`。
 - 异步请求支持 priority/FIFO 调度、pending 取消与 active 结果丢弃；取消/失败不提交实体、资产 lease 或 lightmap。`SceneStreamer` 析构取消 pending 并 join active worker。
 - 卸载不触发 use-after-free；batch/slot 回收与 `BatchTable` 稳定性测试组合通过。
-- Phase 2 后续：Phase 2E/2F/2G 已让同名 chunk 在 source/signature（含外部 glTF 依赖）变化时替换 cache，最后引用释放时自动降到 dormant，并基于稳定 asset/view ID 增量释放/复用 GPU 资源；Phase 2H 已让 chunk-owned `lodGroups` 随 chunk 加载/卸载并生成 per-instance mask/range；Phase 2I/2L 已让 chunk-owned lightmap 使用 per-chunk set、卸载时压缩 set 并重映射 `LightmapIndex.y`；Phase 2J 已提供异步优先级/取消池；Phase 2K 已补 refcount 0 句柄的精确 unregister。槽位数组不压缩、不复用，保留旧句柄失效语义。
+- Phase 2 后续：Phase 2E/2F/2G 已让同名 chunk 在 source/signature（含外部 glTF 依赖）变化时替换 cache，最后引用释放时自动降到 dormant，并基于稳定 asset/view ID 增量释放/复用 GPU 资源；Phase 2H 已让 chunk-owned `lodGroups` 随 chunk 加载/卸载并生成 per-instance mask/range；Phase 2I/2L/2M 已让 chunk-owned lightmap 使用 per-chunk set、按内容 hash 去重共享、卸载时压缩 set 并重映射 `LightmapIndex.y`，D114 增加 per-set layout，D115 增加 per-array 分组并解除 8-set 上限，D116 让 GPU packed set 跨 revision 复用，D117 跳过无可见 lightmap 的 deferred 组，D118 预计算并复用 set 内容 hash，D119 对 changed set 原位更新纹理，D121 在资产加载/同步时预打包 CPU 像素，D122 按 active set 动态驻留 GPU 纹理，D123 用 LRU 保留最近活跃 inactive set，D124 首帧/Revision 只上传 resident set，D125 非 active resident 恢复分帧，D126 恢复预算可配置并按 LRU 顺序，D127 恢复字节预算，D128 fit 场景分帧恢复，D129 恢复增量上传，D130 恢复无进展退避，D131 驻留字节统计，D132 驻留总字节上限，D133 重算时 LRU 滞回窗口，D134 滞回超时驱逐，D135 重排时驻留状态按内容迁移，D136 重复内容 set 共享 GPU texture handle；Phase 2J 已提供异步优先级/取消池；Phase 2K 已补 refcount 0 句柄的精确 unregister。槽位数组不压缩、不复用，保留旧句柄失效语义。
 
 ### T2-06 完整 Inspector / 材质覆盖编辑 UI
 
@@ -385,7 +427,7 @@
 | C01 | DXR / RT shadows / RTGI / RTAO / path tracing | bgfx 不暴露 DXR/Vulkan RT |
 | C02 | Async compute / async light-list | bgfx 单队列 |
 | C03 | HDR output / swapchain sRGB | bgfx/GLFW 无标准路径 |
-| C04 | Unity Lightmap/APV/Volume/DecalProjector 资产与烘焙 | 依赖 Unity 编辑器/烘焙 |
+| C04 | Unity Lightmap/APV/Volume/DecalProjector 资产与烘焙 | 依赖 Unity 编辑器/烘焙；APV 已改为项目自有 `.apv` 格式/烘焙（D120/[17-apv-plan.md](17-apv-plan.md)），C04 只冻结 Unity 资产导入 |
 | C05 | bindless / descriptor indexing / mesh shader / VRS / D3D12 | bgfx 抽象不提供 |
 | C06 | Disc real-time LTC | HDRP 亦标注 real-time unsupported |
 | C07 | GPU shadow atlas packing | HDRP 本身没有 GPU atlas packing |
@@ -396,8 +438,8 @@
 1. **T2-01**：Phase 1/2a/2b 已完成，单 layout 上限 16MiB / 1,048,576 自定义 vec4，单页 512MiB；后续只在需要超过 512MiB/batch 时再评估多纹理。
 2. **T2-03**：slot/entity index include/exclude、蒙皮拾取/轮廓、框选、逐 submesh、alpha-clip 拾取、可选 GPU ID instancing 与 picking/selection-outline 空 include 语义已接；层级展开由调用方负责。
 3. **T2-04**：dense + variable sparse（含 >8）+ CPU fallback 已接；T2-07 可选 deformed bounds 已接。
-4. **T2-02**：LPPV Phase 1 已接（AABB/SH 网格、三线性采样、动态更新）；APV 继续等待 C04 重新决策。
-5. **T2-06**：应用内 Inspector 与材质覆盖编辑已完成（内建/自定义属性、校验、undo/redo、增量迁移、清除 0 diff）；T2-05 Phase 2A/2B/2C/2D/2E/2F/2G/2H/2I/2J/2K/2L 已接 AssetRegistry 句柄引用计数、chunk-owned glTF assetPacks、运行时资产追加、最后引用自动归还 pack owner、稳定 asset/view ID 增量 GPU 同步、source/signature（含外部 glTF 依赖）缓存失效、dormant cache 重载、GPU 回收 smoke、chunk-owned `lodGroups`、chunk-owned per-`LightMaps` 多数组、异步优先级/取消池与 refcount 0 句柄精确 unregister；T2-08 按内容制作/工具需求继续排期。
+4. **T2-02**：LPPV Phase 1 已接（AABB/SH 网格、三线性采样、动态更新）；APV Phase A/B/C/D/E 已完成（自有格式/loader/采样/导入、placement/`apv_bake`/常数 SH、直接光/间接光/常量天空/材质 SH、sky occlusion/动态实体/fallback、CPU cell streaming/卸载 fallback/重载重采样单测与 CLI）；Phase F 已接 deferred per-pixel GPU pool、resident-only cell residency/slot 复用/defrag 与基础 forward per-pixel（buffer/nearest probe），后续按 [17-apv-plan.md](17-apv-plan.md) 补 forward trilinear/更多材质变体。
+5. **T2-06**：应用内 Inspector 与材质覆盖编辑已完成（内建/自定义属性、校验、undo/redo、增量迁移、清除 0 diff）；T2-05 Phase 2A/2B/2C/2D/2E/2F/2G/2H/2I/2J/2K/2L/2M 已接 AssetRegistry 句柄引用计数、chunk-owned glTF assetPacks、运行时资产追加、最后引用自动归还 pack owner、稳定 asset/view ID 增量 GPU 同步、source/signature（含外部 glTF 依赖）缓存失效、dormant cache 重载、GPU 回收 smoke、chunk-owned `lodGroups`、chunk-owned per-`LightMaps` 多数组、内容 hash 去重、D114 per-set layout、D115 per-array 分组、D116 GPU set cache、D117 deferred 空组裁剪、D118 内容 hash 预计算、D119 changed set 原位更新、D121 asset-side CPU 预打包、D122 动态驻留、D123 LRU 驻留、D124 驻留感知上传、D125 驻留恢复分帧、D126 恢复预算与 LRU 顺序、D127 恢复字节预算、D128 fit 场景分帧恢复、D129 恢复增量上传、D130 恢复无进展退避、D131 驻留字节统计、D132 驻留总字节上限、D133 LRU 滞回窗口、D134 滞回超时驱逐、D135 重排内容迁移、D136 重复内容 GPU alias、异步优先级/取消池与 refcount 0 句柄精确 unregister；T2-08 按内容制作/工具需求继续排期。
 
 ## 7. DoD
 

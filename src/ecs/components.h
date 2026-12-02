@@ -167,6 +167,16 @@ struct AmbientProbeTag {};
 struct ProxyVolumeProbeTag {
     std::uint32_t volumeIndex = 0;
 };
+struct ApvProbeTag {
+    std::uint32_t volumeIndex = 0;
+    Vec3 lastPosition{};
+    bool hasLastPosition = false;
+    std::uint64_t lastSkyRevision = 0;
+    bool hasLastSkyRevision = false;
+    std::uint32_t lastCellIndex = 0;
+    std::uint64_t lastCellRevision = 0;
+    bool hasLastCell = false;
+};
 
 struct DeformedEntity {
     entt::entity value = entt::null;

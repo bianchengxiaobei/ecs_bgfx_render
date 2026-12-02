@@ -533,6 +533,10 @@ gfx::TextureHandle DebugUI::textureFor(uint64_t id) const {
     if (id == 0) {
         return {};
     }
+    const auto external = m_externalTextures.find(id);
+    if (external != m_externalTextures.end()) {
+        return external->second;
+    }
     const std::size_t index = static_cast<std::size_t>(id - 1);
     return index < m_textures.size() ? m_textures[index] : gfx::TextureHandle{};
 }

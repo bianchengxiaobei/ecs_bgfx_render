@@ -7,6 +7,7 @@
 #include "core/bounds.h"
 #include "core/math.h"
 #include "render/atmosphere/local_fog_volume.h"
+#include "render/lighting/apv_gpu.h"
 #include "render/scene/decal.h"
 #include "render/scene/light.h"
 #include "render/scene/reflection_probe.h"
@@ -42,6 +43,7 @@ struct RenderScene {
     std::vector<std::uint64_t> materialIds;
     std::vector<asset::ImageAsset> images;
     std::vector<std::uint64_t> imageIds;
+    std::vector<std::uint64_t> imageRevisions;
     std::vector<RenderObject> objects;
     std::vector<Sprite> sprites;
     std::vector<Light> lights;
@@ -51,9 +53,11 @@ struct RenderScene {
     std::vector<Camera> cameras;
     asset::LightmapSet lightmaps;
     std::vector<asset::LightmapSet> lightmapSets;
+    std::vector<ApvGpuVolume> apvVolumes;
     Bounds bounds;
     std::uint64_t assetRevision = 0;
     std::uint64_t lightmapRevision = 0;
+    std::uint64_t apvRevision = 0;
 
     void recomputeBounds();
 };

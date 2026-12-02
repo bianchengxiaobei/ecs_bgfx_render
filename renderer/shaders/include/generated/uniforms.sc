@@ -37,6 +37,8 @@ uniform vec4 u_pass_lightListParams2;
 uniform vec4 u_pass_lightScreenSize;
 uniform vec4 u_pass_cookieAtlasParams;
 uniform vec4 u_pass_lightmapParams;
+uniform vec4 u_pass_lightmapSetParams[8];
+uniform vec4 u_pass_lightmapGroupParams;
 
 // Cluster
 uniform vec4 u_cluster_params;
@@ -91,6 +93,14 @@ uniform vec4 u_contact_params;
 uniform vec4 u_contact_params2;
 uniform vec4 u_contact_params3;
 uniform vec4 u_contact_params4;
+
+// Apv
+uniform vec4 u_apv_params;
+uniform vec4 u_apv_params2;
+uniform vec4 u_apv_volumeMin[8];
+uniform vec4 u_apv_cellCounts[8];
+uniform vec4 u_apv_rootDims[8];
+uniform vec4 u_apv_volumeParams[8];
 
 // Debug
 uniform vec4 u_debug_depthParams;

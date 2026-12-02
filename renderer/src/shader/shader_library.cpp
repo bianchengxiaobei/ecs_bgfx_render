@@ -24,7 +24,8 @@ std::string backendKey(bgfx::RendererType::Enum type) {
 }
 
 uint64_t cacheKey(PassId pass, uint32_t variant, uint64_t pipelineKey) {
-    return (pipelineKey & (kLightListBufferProgramKey | kLightLayersProgramKey)) |
+    return (pipelineKey &
+            (kLightListBufferProgramKey | kLightLayersProgramKey | kApvProgramKey)) |
            (static_cast<uint64_t>(pass) << 32) | variant;
 }
 
@@ -111,6 +112,22 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
                 for (const auto& fragment : *bufferFragments) {
                     if (fragment.is_string()) {
                         files.bufferFragments.push_back(fragment.get<std::string>());
+                    }
+                }
+            }
+            const auto apvFragments = object.find("apvFragments");
+            if (apvFragments != object.end() && apvFragments->is_array()) {
+                for (const auto& fragment : *apvFragments) {
+                    if (fragment.is_string()) {
+                        files.apvFragments.push_back(fragment.get<std::string>());
+                    }
+                }
+            }
+            const auto apvBufferFragments = object.find("apvBufferFragments");
+            if (apvBufferFragments != object.end() && apvBufferFragments->is_array()) {
+                for (const auto& fragment : *apvBufferFragments) {
+                    if (fragment.is_string()) {
+                        files.apvBufferFragments.push_back(fragment.get<std::string>());
                     }
                 }
             }
@@ -666,12 +683,18 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     return m_valid;
 }
 
-gfx::ProgramHandle ShaderLibrary::createProgram(const PassFiles& files, uint32_t variant, bool bufferPath,
-                                                             bool lightLayers) {
+gfx::ProgramHandle ShaderLibrary::createProgram(const PassFiles& files, uint32_t variant,
+                                                bool bufferPath, bool lightLayers,
+                                                bool apvPath) {
     if (m_resources == nullptr) {
         return {};
     }
-    const std::vector<std::string>& fragments = bufferPath ? files.bufferFragments : files.fragments;
+    const std::vector<std::string>& apvFragments =
+        bufferPath ? files.apvBufferFragments : files.apvFragments;
+    const std::vector<std::string>& fragments =
+        apvPath && !apvFragments.empty()
+            ? apvFragments
+            : (bufferPath ? files.bufferFragments : files.fragments);
     if (lightLayers) {
         variant += kMaterialVariantCount;
     }
@@ -719,6 +742,7 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
 
     const bool bufferPath = (pipelineKey & kLightListBufferProgramKey) != 0;
     const bool lightLayersPath = (pipelineKey & kLightLayersProgramKey) != 0;
+    const bool apvPath = (pipelineKey & kApvProgramKey) != 0;
     bool filesLightLayers = lightLayersPath;
     uint32_t variant = static_cast<uint32_t>(materialKey) & kMaterialVariantMask;
     const PassFiles* files = &m_files.forward;
@@ -1241,7 +1265,8 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
 
     const uint64_t key = cacheKey(pass, variant,
                                     (bufferPath ? kLightListBufferProgramKey : 0) |
-                                        (lightLayersPath ? kLightLayersProgramKey : 0));
+                                        (lightLayersPath ? kLightLayersProgramKey : 0) |
+                                        (apvPath ? kApvProgramKey : 0));
     const auto cached = m_programs.find(key);
     if (cached != m_programs.end()) {
         return cached->second;
@@ -1251,10 +1276,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
     if (!files->compute.empty() || !files->bufferCompute.empty()) {
         program = createComputeProgram(*files, bufferPath);
     } else {
-        program = createProgram(*files, variant, bufferPath, filesLightLayers);
+        program = createProgram(*files, variant, bufferPath, filesLightLayers, apvPath);
         if (!program.valid() && variant != 0 && !bufferPath) {
             HBG_LOGW("falling back to shader variant 0 for pass {}", static_cast<int>(pass));
-            program = createProgram(*files, 0, false, filesLightLayers);
+            program = createProgram(*files, 0, false, filesLightLayers, apvPath);
         }
     }
     if (program.valid()) {

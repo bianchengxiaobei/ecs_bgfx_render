@@ -183,6 +183,11 @@ bool loadLightmapSet(const std::vector<LightmapSource>& sources,
         set = {};
         return false;
     }
+    set.refreshContentHash();
+    if (!set.refreshPackedData()) {
+        set = {};
+        return setError(error, "failed to pack the lightmap set for upload");
+    }
     return true;
 }
 

@@ -15,6 +15,9 @@ add_executable(ecs_graphics_tests
     ecs_asset/test_sidecar.cpp
     ecs_debug/test_stats.cpp
     ecs_deform/test_buffers.cpp
+    ecs_lighting/test_apv.cpp
+    ecs_lighting/test_apv_bake.cpp
+    ecs_lighting/test_apv_light.cpp
     ecs_lighting/test_lightmap.cpp
     ecs_lighting/test_probes.cpp
     ecs_occlusion/test_hi_z.cpp

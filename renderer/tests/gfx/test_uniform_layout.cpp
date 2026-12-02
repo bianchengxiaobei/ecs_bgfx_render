@@ -47,7 +47,9 @@ static_assert(offsetof(PassUniforms, lightListParams2) == 240);
 static_assert(offsetof(PassUniforms, lightScreenSize) == 256);
 static_assert(offsetof(PassUniforms, cookieAtlasParams) == 272);
 static_assert(offsetof(PassUniforms, lightmapParams) == 288);
-static_assert(sizeof(PassUniforms) == 304);
+static_assert(offsetof(PassUniforms, lightmapSetParams) == 304);
+static_assert(offsetof(PassUniforms, lightmapGroupParams) == 432);
+static_assert(sizeof(PassUniforms) == 448);
 static_assert(sizeof(MaterialUniforms) == 48);
 static_assert(std::is_standard_layout_v<ObjectUniforms>);
 static_assert(offsetof(ObjectUniforms, prevModel) == 0);
@@ -171,7 +173,7 @@ TEST_CASE("generated global uniform descriptors match the IDL") {
 
 TEST_CASE("generated pass and material descriptors match the IDL") {
     const auto& pass = PassUniformBinder::kDescriptors;
-    REQUIRE(pass.size() == 13);
+    REQUIRE(pass.size() == 15);
     CHECK(pass[0].name == "u_pass_shadowMatrix");
     CHECK(pass[0].type == UniformType::Mat4);
     CHECK(pass[1].name == "u_pass_shadowViewProj");
@@ -193,6 +195,11 @@ TEST_CASE("generated pass and material descriptors match the IDL") {
     CHECK(pass[11].type == UniformType::Vec4);
     CHECK(pass[12].name == "u_pass_lightmapParams");
     CHECK(pass[12].type == UniformType::Vec4);
+    CHECK(pass[13].name == "u_pass_lightmapSetParams");
+    CHECK(pass[13].type == UniformType::Vec4);
+    CHECK(pass[13].num == 8);
+    CHECK(pass[14].name == "u_pass_lightmapGroupParams");
+    CHECK(pass[14].type == UniformType::Vec4);
 
     const auto& cluster = ClusterUniformBinder::kDescriptors;
     REQUIRE(cluster.size() == 6);

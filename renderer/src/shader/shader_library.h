@@ -34,6 +34,8 @@ class ShaderLibrary {
         std::string vertex;
         std::vector<std::string> fragments;
         std::vector<std::string> bufferFragments;
+        std::vector<std::string> apvFragments;
+        std::vector<std::string> apvBufferFragments;
         std::string compute;
         std::string bufferCompute;
     };
@@ -177,7 +179,8 @@ class ShaderLibrary {
     };
 
     bool loadManifest(const std::filesystem::path& manifestPath);
-    gfx::ProgramHandle createProgram(const PassFiles& files, uint32_t variant, bool bufferPath, bool lightLayers);
+    gfx::ProgramHandle createProgram(const PassFiles& files, uint32_t variant, bool bufferPath,
+                                     bool lightLayers, bool apvPath);
     gfx::ProgramHandle createComputeProgram(const PassFiles& files, bool bufferPath);
 
     gfx::ResourceManager* m_resources = nullptr;

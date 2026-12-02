@@ -85,7 +85,7 @@ class PostProcessChain {
 
     PostProcessOutput record(RenderGraph& graph, const PostProcessInputs& inputs);
     bool addFinalPass(RenderGraph& graph, RenderGraphTextureHandle ldrColor, RenderGraphBufferHandle fullscreen,
-                      uint16_t targetWidth, uint16_t targetHeight);
+                      uint16_t targetWidth, uint16_t targetHeight, gfx::TextureHandle target = {});
     void endFrame();
 
     const PostProcessSettings& settings() const { return m_settings; }

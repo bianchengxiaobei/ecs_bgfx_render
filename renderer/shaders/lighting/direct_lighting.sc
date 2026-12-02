@@ -106,6 +106,30 @@ vec3 hbgEvaluateAmbientSH(SurfaceData surfaceData, vec3 viewWS, vec3 worldPositi
     return result;
 }
 
+vec3 hbgEvaluateAmbientSHFromIrradiance(SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition,
+                                        vec3 irradiance)
+{
+    vec3 N = normalize(surfaceData.normalWS);
+    vec3 V = normalize(viewWS);
+    vec3 f0 = mix(vec3(0.04, 0.04, 0.04), surfaceData.baseColor, surfaceData.metallic);
+    float NdotV = max(dot(N, V), 1.0e-4);
+    vec3 result = surfaceData.baseColor * (1.0 - surfaceData.metallic) *
+                  surfaceData.ambientOcclusion * irradiance;
+
+    const bool skyIblEnabled = u_environment_skyParams.z > 0.5;
+    if (skyIblEnabled || u_probe_global.x > 0.5)
+    {
+        const float perceptualRoughness = surfaceData.perceptualRoughness;
+        const vec3 reflection = reflect(-V, N);
+        const vec2 ab = hbgEnvBRDFApprox(NdotV, perceptualRoughness);
+        float probeWeight = 0.0;
+        const vec3 environmentReflection =
+            hbgSampleReflection(worldPosition, reflection, perceptualRoughness, probeWeight);
+        result += environmentReflection * (f0 * ab.x + ab.y) * surfaceData.ambientOcclusion;
+    }
+    return result;
+}
+
 vec3 hbgEvaluateAmbient(SurfaceData surfaceData, vec3 viewWS, vec3 worldPosition, vec3 ambientColor,
                         float ambientIntensity)
 {

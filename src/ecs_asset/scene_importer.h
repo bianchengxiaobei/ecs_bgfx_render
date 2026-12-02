@@ -30,7 +30,8 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                          std::vector<entt::entity>* importedEntities = nullptr,
                          const std::vector<ecs_lighting::LightProbeVolume>* probeVolumes =
                              nullptr,
-                         const InstanceLOD* lod = nullptr);
+                         const InstanceLOD* lod = nullptr,
+                         const std::vector<ecs_lighting::ApvVolume>* apvVolumes = nullptr);
 
 bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                          const InstanceGroup& group, const InstanceBlob& blob,
@@ -40,7 +41,8 @@ bool importInstanceGroup(ecs::World& world, const AssetRegistry& assets,
                          std::vector<entt::entity>* importedEntities = nullptr,
                          const std::vector<ecs_lighting::LightProbeVolume>* probeVolumes =
                              nullptr,
-                         const InstanceLOD* lod = nullptr);
+                         const InstanceLOD* lod = nullptr,
+                         const std::vector<ecs_lighting::ApvVolume>* apvVolumes = nullptr);
 
 struct EcsSidecarImportStats {
     std::size_t instanceGroups = 0;
@@ -52,6 +54,10 @@ struct EcsSidecarImportStats {
     std::size_t probes = 0;
     std::size_t probeVolumes = 0;
     std::size_t probeVolumeProbes = 0;
+    std::size_t apvVolumes = 0;
+    std::size_t apvCells = 0;
+    std::size_t apvBricks = 0;
+    std::size_t apvProbes = 0;
 };
 
 bool importEcsSidecar(ecs::World& world, const AssetRegistry& assets,

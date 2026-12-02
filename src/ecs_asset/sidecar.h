@@ -2,6 +2,7 @@
 
 #include "asset/lightmap.h"
 #include "ecs/components.h"
+#include "ecs_lighting/apv.h"
 #include "ecs_lighting/probes.h"
 
 #include <cstdint>
@@ -56,6 +57,7 @@ struct EcsSidecar {
     std::vector<asset::LightmapSource> lightmaps;
     ecs_lighting::ProbeSet probes;
     std::vector<ecs_lighting::LightProbeVolume> probeVolumes;
+    std::vector<ecs_lighting::ApvVolumeDesc> apvVolumes;
 };
 
 bool loadEcsSidecar(const std::filesystem::path& path, EcsSidecar& sidecar,

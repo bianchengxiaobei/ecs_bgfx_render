@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -97,6 +98,16 @@ class DebugUI {
     void setDockingEnabled(bool enabled) { m_dockingEnabled = enabled; }
     void setVisible(bool visible) { m_visible = visible; }
     void setInspectorPanel(std::function<void()> panel) { m_inspectorPanel = std::move(panel); }
+    void setExternalTexture(uint64_t id, uint64_t handle) {
+        if (id == 0 || handle == 0) {
+            m_externalTextures.erase(id);
+            return;
+        }
+        m_externalTextures[id] = gfx::TextureHandle{
+            static_cast<uint32_t>(handle & 0xffffffffull),
+            static_cast<uint32_t>(handle >> 32)};
+    }
+    void clearExternalTexture(uint64_t id) { m_externalTextures.erase(id); }
     bool wantsMouseCapture() const { return m_wantsMouseCapture; }
 
     void beginFrame(const WindowInput& input, uint16_t width, uint16_t height, double deltaSeconds);
@@ -113,6 +124,7 @@ class DebugUI {
     gfx::ProgramHandle m_program;
     gfx::UniformHandle m_sampler;
     std::vector<gfx::TextureHandle> m_textures;
+    std::unordered_map<uint64_t, gfx::TextureHandle> m_externalTextures;
 
     render::DebugDisplaySettings m_settings;
     render::ProbeDebugInfo m_probeDebug;

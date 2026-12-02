@@ -46,8 +46,6 @@ struct SceneStreamerOptions {
     unsigned workerCount = 0;
 };
 
-inline constexpr std::size_t kMaxStreamingLightmapSets = 8;
-
 enum class SceneChunkState {
     NotLoaded,
     Loading,
@@ -175,6 +173,8 @@ private:
     std::map<std::string, Entry> m_entries;
     std::map<std::string, AssetPackAssets> m_packCache;
     std::vector<asset::LightmapSet> m_lightmapSets;
+    std::vector<std::uint64_t> m_lightmapSetHashes;
+    std::vector<std::uint32_t> m_lightmapSetRefs;
     std::uint64_t m_lightmapRevision = 0;
     std::uint64_t m_assetGeneration = 0;
     PriorityTaskPool m_loadPool;

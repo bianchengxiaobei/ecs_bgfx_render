@@ -104,6 +104,7 @@ class MaterialSystem {
     std::vector<GpuMaterial> m_materials;
     std::vector<std::uint64_t> m_materialIds;
     std::vector<std::uint64_t> m_imageIds;
+    std::vector<std::uint64_t> m_imageRevisions;
     std::vector<GpuDecalTextures> m_decals;
     std::unordered_map<uint64_t, gfx::TextureHandle> m_textureCache;
     MaterialSamplers m_samplers;

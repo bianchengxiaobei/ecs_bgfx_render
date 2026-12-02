@@ -391,6 +391,269 @@ bool parseProbeVolumes(const json& ecs, EcsSidecar& sidecar, std::string* error)
     return true;
 }
 
+bool parseApvVolumes(const json& ecs, EcsSidecar& sidecar, std::string* error) {
+    const auto volumes = ecs.find("apvVolumes");
+    if (volumes == ecs.end()) {
+        return true;
+    }
+    if (!volumes->is_array()) {
+        return setError(error, "ecs.apvVolumes must be an array");
+    }
+
+    const auto parseVec3 = [&](const json& value, Vec3& result, const std::string& field,
+                               const std::string& name) {
+        if (!value.is_array() || value.size() != 3) {
+            return setError(error, "apvVolumes[]." + field +
+                                       " must contain three numbers for '" + name + "'");
+        }
+        std::array<float*, 3> components{&result.x, &result.y, &result.z};
+        for (std::size_t component = 0; component < 3; ++component) {
+            if (!value[component].is_number()) {
+                return setError(error, "apvVolumes[]." + field +
+                                           " must contain only numbers for '" + name + "'");
+            }
+            *components[component] = value[component].get<float>();
+            if (!std::isfinite(*components[component])) {
+                return setError(error, "apvVolumes[]." + field +
+                                           " must be finite for '" + name + "'");
+            }
+        }
+        return true;
+    };
+
+    for (const json& value : *volumes) {
+        if (!value.is_object()) {
+            return setError(error, "ecs.apvVolumes entries must be objects");
+        }
+
+        ecs_lighting::ApvVolumeDesc desc;
+        const auto name = value.find("name");
+        if (name == value.end() || !name->is_string() ||
+            name->get<std::string>().empty()) {
+            return setError(error, "apvVolumes[] requires a non-empty name");
+        }
+        desc.name = name->get<std::string>();
+
+        const auto data = value.find("data");
+        if (data == value.end() || !data->is_string() ||
+            data->get<std::string>().empty()) {
+            return setError(error, "apvVolumes[] requires a non-empty data path for '" +
+                                       desc.name + "'");
+        }
+        desc.data = std::filesystem::path(data->get<std::string>());
+
+        const auto min = value.find("min");
+        const auto max = value.find("max");
+        const auto minDistance = value.find("minDistanceBetweenProbes");
+        const auto levels = value.find("simplificationLevels");
+        if (min == value.end() || max == value.end() || minDistance == value.end() ||
+            levels == value.end()) {
+            return setError(error, "apvVolumes[] requires min, max, "
+                                   "minDistanceBetweenProbes, and simplificationLevels for '" +
+                                       desc.name + "'");
+        }
+        if (!parseVec3(*min, desc.min, "min", desc.name) ||
+            !parseVec3(*max, desc.max, "max", desc.name)) {
+            return false;
+        }
+        if (desc.max.x <= desc.min.x || desc.max.y <= desc.min.y ||
+            desc.max.z <= desc.min.z) {
+            return setError(error, "apvVolumes[] max must be greater than min on every axis for '" +
+                                       desc.name + "'");
+        }
+        if (!minDistance->is_number()) {
+            return setError(error, "apvVolumes[].minDistanceBetweenProbes must be a number for '" +
+                                       desc.name + "'");
+        }
+        desc.minDistanceBetweenProbes = minDistance->get<float>();
+        if (!std::isfinite(desc.minDistanceBetweenProbes) ||
+            desc.minDistanceBetweenProbes <= 0.0f) {
+            return setError(error, "apvVolumes[].minDistanceBetweenProbes must be finite and "
+                                   "greater than zero for '" +
+                                       desc.name + "'");
+        }
+        if (!levels->is_number_unsigned()) {
+            return setError(error, "apvVolumes[].simplificationLevels must be an unsigned "
+                                   "integer for '" +
+                                       desc.name + "'");
+        }
+        desc.simplificationLevels = levels->get<std::uint32_t>();
+        if (desc.simplificationLevels < 2 || desc.simplificationLevels > 5) {
+            return setError(error, "apvVolumes[].simplificationLevels must be between 2 and 5 "
+                                   "for '" +
+                                       desc.name + "'");
+        }
+
+        if (const auto offset = value.find("probeOffset"); offset != value.end()) {
+            if (!parseVec3(*offset, desc.probeOffset, "probeOffset", desc.name)) {
+                return false;
+            }
+        }
+        if (const auto shBands = value.find("shBands"); shBands != value.end()) {
+            if (!shBands->is_number_unsigned()) {
+                return setError(error, "apvVolumes[].shBands must be an unsigned integer for '" +
+                                           desc.name + "'");
+            }
+            desc.shBands = shBands->get<std::uint32_t>();
+            if (desc.shBands != 1 && desc.shBands != 2) {
+                return setError(error, "apvVolumes[].shBands must be 1 or 2 for '" +
+                                           desc.name + "'");
+            }
+        }
+        if (const auto sampling = value.find("sampling"); sampling != value.end()) {
+            if (!sampling->is_string()) {
+                return setError(error, "apvVolumes[].sampling must be a string for '" +
+                                           desc.name + "'");
+            }
+            const std::string mode = sampling->get<std::string>();
+            if (mode == "instance") {
+                desc.sampling = ecs_lighting::ApvSamplingMode::Instance;
+            } else if (mode == "pixel") {
+                desc.sampling = ecs_lighting::ApvSamplingMode::Pixel;
+            } else {
+                return setError(error, "apvVolumes[].sampling has an unknown value for '" +
+                                           desc.name + "'");
+            }
+        }
+        if (const auto sky = value.find("sky"); sky != value.end()) {
+            if (!sky->is_string()) {
+                return setError(error, "apvVolumes[].sky must be a string for '" +
+                                           desc.name + "'");
+            }
+            const std::string mode = sky->get<std::string>();
+            if (mode == "baked") {
+                desc.sky = ecs_lighting::ApvSkyMode::Baked;
+            } else if (mode == "occlusion") {
+                desc.sky = ecs_lighting::ApvSkyMode::Occlusion;
+            } else {
+                return setError(error, "apvVolumes[].sky has an unknown value for '" +
+                                           desc.name + "'");
+            }
+        }
+        if (const auto bands = value.find("skyOcclusionBands"); bands != value.end()) {
+            if (!bands->is_number_unsigned()) {
+                return setError(error, "apvVolumes[].skyOcclusionBands must be an unsigned "
+                                       "integer for '" +
+                                           desc.name + "'");
+            }
+            desc.skyOcclusionBands = bands->get<std::uint32_t>();
+            if (desc.skyOcclusionBands != 1) {
+                return setError(error, "apvVolumes[].skyOcclusionBands must be 1 for '" +
+                                           desc.name + "'");
+            }
+        }
+        if (const auto fallback = value.find("fallback"); fallback != value.end()) {
+            if (fallback->is_string()) {
+                const std::string mode = fallback->get<std::string>();
+                if (mode == "ambient") {
+                    desc.fallback = ecs_lighting::ApvFallbackMode::Ambient;
+                } else if (mode == "volume") {
+                    desc.fallback = ecs_lighting::ApvFallbackMode::Volume;
+                } else {
+                    return setError(error, "apvVolumes[].fallback has an unknown value for '" +
+                                               desc.name + "'");
+                }
+            } else if (fallback->is_object()) {
+                const auto mode = fallback->find("mode");
+                if (mode == fallback->end() || !mode->is_string()) {
+                    return setError(error, "apvVolumes[].fallback.mode is required for '" +
+                                               desc.name + "'");
+                }
+                const std::string modeValue = mode->get<std::string>();
+                if (modeValue == "ambient") {
+                    desc.fallback = ecs_lighting::ApvFallbackMode::Ambient;
+                } else if (modeValue == "volume") {
+                    desc.fallback = ecs_lighting::ApvFallbackMode::Volume;
+                } else {
+                    return setError(error, "apvVolumes[].fallback.mode has an unknown value for '" +
+                                               desc.name + "'");
+                }
+                if (const auto volume = fallback->find("fallbackVolume");
+                    volume != fallback->end()) {
+                    if (!volume->is_string() || volume->get<std::string>().empty()) {
+                        return setError(error, "apvVolumes[].fallback.fallbackVolume must be a "
+                                               "non-empty string for '" +
+                                                   desc.name + "'");
+                    }
+                    desc.fallbackVolume = volume->get<std::string>();
+                }
+            } else {
+                return setError(error, "apvVolumes[].fallback must be a string or object for '" +
+                                           desc.name + "'");
+            }
+        }
+        if (desc.fallback == ecs_lighting::ApvFallbackMode::Volume &&
+            desc.fallbackVolume.empty()) {
+            return setError(error, "apvVolumes[].fallback requires fallbackVolume for volume mode "
+                                   "for '" +
+                                       desc.name + "'");
+        }
+
+        if (const auto bake = value.find("bake"); bake != value.end()) {
+            if (!bake->is_object()) {
+                return setError(error, "apvVolumes[].bake must be an object for '" +
+                                           desc.name + "'");
+            }
+            const auto parseUnsigned = [&](const char* key, std::uint32_t& destination) {
+                const auto it = bake->find(key);
+                if (it == bake->end()) {
+                    return true;
+                }
+                if (!it->is_number_unsigned()) {
+                    return setError(error, "apvVolumes[].bake." + std::string(key) +
+                                               " must be an unsigned integer for '" +
+                                               desc.name + "'");
+                }
+                destination = it->get<std::uint32_t>();
+                return true;
+            };
+            const auto parseFloat = [&](const char* key, float& destination) {
+                const auto it = bake->find(key);
+                if (it == bake->end()) {
+                    return true;
+                }
+                if (!it->is_number()) {
+                    return setError(error, "apvVolumes[].bake." + std::string(key) +
+                                               " must be a number for '" + desc.name + "'");
+                }
+                destination = it->get<float>();
+                if (!std::isfinite(destination)) {
+                    return setError(error, "apvVolumes[].bake." + std::string(key) +
+                                               " must be finite for '" + desc.name + "'");
+                }
+                return true;
+            };
+            if (!parseUnsigned("samplesPerProbe", desc.bake.samplesPerProbe) ||
+                !parseUnsigned("indirectBounces", desc.bake.indirectBounces) ||
+                !parseFloat("virtualOffsetDistance", desc.bake.virtualOffsetDistance) ||
+                !parseFloat("dilationDistance", desc.bake.dilationDistance) ||
+                !parseUnsigned("maxProbes", desc.bake.maxProbes) ||
+                !parseUnsigned("seed", desc.bake.seed) ||
+                !parseUnsigned("splitTriangleThreshold",
+                               desc.bake.splitTriangleThreshold) ||
+                !parseUnsigned("skyOcclusionSamples", desc.bake.skyOcclusionSamples)) {
+                return false;
+            }
+            if (desc.bake.samplesPerProbe == 0 || desc.bake.maxProbes == 0 ||
+                desc.bake.skyOcclusionSamples == 0) {
+                return setError(error, "apvVolumes[].bake has a zero sample or probe budget for '" +
+                                           desc.name + "'");
+            }
+        }
+
+        const bool duplicate = std::any_of(
+            sidecar.apvVolumes.begin(), sidecar.apvVolumes.end(),
+            [&desc](const ecs_lighting::ApvVolumeDesc& existing) {
+                return existing.name == desc.name;
+            });
+        if (duplicate) {
+            return setError(error, "apvVolumes contains duplicate name: " + desc.name);
+        }
+        sidecar.apvVolumes.push_back(std::move(desc));
+    }
+    return true;
+}
+
 bool parseProbeSet(const json& ecs, EcsSidecar& sidecar, std::string* error) {
     const auto probes = ecs.find("probes");
     if (probes == ecs.end()) {
@@ -481,6 +744,9 @@ bool parseProbeMode(const std::string& value, ecs_lighting::ProbeUsage& mode,
         mode = ecs_lighting::ProbeUsage::Blend;
     } else if (value == "proxyVolume" || value == "proxy_volume" || value == "lppv") {
         mode = ecs_lighting::ProbeUsage::ProxyVolume;
+    } else if (value == "apv" || value == "adaptiveProbeVolume" ||
+               value == "adaptive_probe_volume") {
+        mode = ecs_lighting::ProbeUsage::AdaptiveProbeVolume;
     } else {
         return setError(error, "instanceGroups[].probe.mode has an unknown value");
     }
@@ -513,13 +779,14 @@ bool parseProbeAssignment(const json& value, InstanceGroup& group, std::string* 
         }
         group.probeVolume = volume->get<std::string>();
     }
-    if (group.probeUsage == ecs_lighting::ProbeUsage::ProxyVolume &&
-        group.probeVolume.empty()) {
-        return setError(error, "proxy volume probe instance group requires volume");
+    const bool needsVolume =
+        group.probeUsage == ecs_lighting::ProbeUsage::ProxyVolume ||
+        group.probeUsage == ecs_lighting::ProbeUsage::AdaptiveProbeVolume;
+    if (needsVolume && group.probeVolume.empty()) {
+        return setError(error, "probe volume instance group requires volume");
     }
-    if (group.probeUsage != ecs_lighting::ProbeUsage::ProxyVolume &&
-        !group.probeVolume.empty()) {
-        return setError(error, "instanceGroups[].probe.volume requires proxyVolume mode");
+    if (!needsVolume && !group.probeVolume.empty()) {
+        return setError(error, "instanceGroups[].probe.volume requires proxyVolume or apv mode");
     }
     if (const auto sh = value.find("sh"); sh != value.end()) {
         if (!parseSH(*sh, group.customSH, error, "instanceGroups[].probe.sh")) {
@@ -620,18 +887,31 @@ bool parseInstanceGroups(const json& ecs, EcsSidecar& sidecar, std::string* erro
         if (group.probeUsage == ecs_lighting::ProbeUsage::Custom && !group.hasCustomSH) {
             return setError(error, "custom probe instance group requires sh");
         }
-        if (group.probeUsage == ecs_lighting::ProbeUsage::ProxyVolume) {
+        if (group.probeUsage == ecs_lighting::ProbeUsage::ProxyVolume ||
+            group.probeUsage == ecs_lighting::ProbeUsage::AdaptiveProbeVolume) {
             if (group.probeVolume.empty()) {
-                return setError(error, "proxy volume probe instance group requires volume");
+                return setError(error, "probe volume instance group requires volume");
             }
-            const bool found = std::any_of(
-                sidecar.probeVolumes.begin(), sidecar.probeVolumes.end(),
-                [&group](const ecs_lighting::LightProbeVolume& volume) {
-                    return volume.name == group.probeVolume;
-                });
-            if (!found) {
-                return setError(error, "instanceGroups[].probe.volume references an unknown probe volume: " +
-                                           group.probeVolume);
+            if (group.probeUsage == ecs_lighting::ProbeUsage::ProxyVolume) {
+                const bool found = std::any_of(
+                    sidecar.probeVolumes.begin(), sidecar.probeVolumes.end(),
+                    [&group](const ecs_lighting::LightProbeVolume& volume) {
+                        return volume.name == group.probeVolume;
+                    });
+                if (!found) {
+                    return setError(error, "instanceGroups[].probe.volume references an unknown probe volume: " +
+                                               group.probeVolume);
+                }
+            } else {
+                const bool found = std::any_of(
+                    sidecar.apvVolumes.begin(), sidecar.apvVolumes.end(),
+                    [&group](const ecs_lighting::ApvVolumeDesc& volume) {
+                        return volume.name == group.probeVolume;
+                    });
+                if (!found) {
+                    return setError(error, "instanceGroups[].probe.volume references an unknown APV volume: " +
+                                               group.probeVolume);
+                }
             }
         }
         sidecar.instanceGroups.push_back(std::move(group));
@@ -772,6 +1052,9 @@ bool loadEcsSidecar(const std::filesystem::path& path, EcsSidecar& sidecar, std:
         return false;
     }
     if (!parseProbeVolumes(*ecs, sidecar, error)) {
+        return false;
+    }
+    if (!parseApvVolumes(*ecs, sidecar, error)) {
         return false;
     }
     if (!parseLightmaps(*ecs, sidecar, error)) {

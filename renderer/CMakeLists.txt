@@ -187,6 +187,7 @@ add_library(hbg_app STATIC
     src/render/debug/debug_display.cpp
     src/render/deformation/deformation_buffers.cpp
     src/render/graph/render_graph.cpp
+    src/render/lighting/apv_gpu.cpp
     src/render/lighting/cookie_atlas.cpp
     src/render/lighting/light_builder.cpp
     src/render/lighting/light_list_builder.cpp

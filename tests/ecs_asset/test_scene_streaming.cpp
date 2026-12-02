@@ -138,13 +138,17 @@ void writeTga(const std::filesystem::path& path, const std::uint8_t r, const std
 }
 
 asset::ImageAsset makeLightmapLayer(std::string name, const std::uint32_t width = 4,
-                                    const std::uint32_t height = 4) {
+                                    const std::uint32_t height = 4,
+                                    const std::uint8_t seed = 0) {
     asset::ImageAsset image;
     image.name = std::move(name);
     image.width = width;
     image.height = height;
     image.format = gfx::TextureFormat::RGBA32F;
     image.pixels.resize(static_cast<std::size_t>(width) * height * sizeof(float) * 4u);
+    if (!image.pixels.empty()) {
+        image.pixels[0] = seed;
+    }
     return image;
 }
 
@@ -997,8 +1001,48 @@ TEST_CASE("loadSceneChunkFile loads chunk-owned lightmaps") {
     CHECK(chunk.lightmaps.colors[0].name == "lm0");
     CHECK(chunk.lightmaps.colors[0].width == 1);
     CHECK(chunk.lightmaps.colors[0].height == 1);
+    REQUIRE(chunk.lightmaps.packed);
+    CHECK(chunk.lightmaps.packed->valid);
+    CHECK(chunk.lightmaps.packed->contentHash == chunk.lightmaps.contentHash);
     REQUIRE(chunk.instanceGroups.size() == 1);
     CHECK(chunk.instanceGroups[0].hasLightmap);
+}
+
+TEST_CASE("SceneStreamer async load prepacks chunk lightmaps") {
+    const std::filesystem::path directory = testDirectory();
+    writeInstanceBlob(directory / "async_lightmap.ecsinst", 1);
+    writeTga(directory / "async_lm0.tga", 32, 64, 96, 255);
+    writeText(directory / "async_lightmap.ecs.json", R"({
+        "ecs": {
+            "lightmaps": [{ "name": "async_lm0", "file": "async_lm0.tga" }],
+            "instanceGroups": [{
+                "name": "async_lightmap",
+                "mesh": "cube",
+                "material": "default",
+                "count": 1,
+                "transforms": "async_lightmap.ecsinst",
+                "static": true,
+                "lightmap": { "index": 0, "st": [1, 1, 0, 0] }
+            }]
+        }
+    })");
+
+    World world;
+    AssetRegistry assets;
+    assets.addMesh("cube", makeCube());
+    assets.addMaterial("default", asset::Material{});
+    SceneStreamer streamer(world, assets);
+    std::string error;
+    REQUIRE(streamer.requestLoad(
+        SceneChunkDesc{"async_lightmap", directory / "async_lightmap.ecs.json"},
+        &error));
+    REQUIRE(waitForSettled(streamer, "async_lightmap", &error));
+    REQUIRE(streamer.state("async_lightmap") == SceneChunkState::Loaded);
+    REQUIRE(streamer.lightmapSets().size() == 1);
+    REQUIRE(streamer.lightmapSets()[0].packed);
+    CHECK(streamer.lightmapSets()[0].packed->valid);
+    CHECK(streamer.lightmapSets()[0].packed->contentHash ==
+          streamer.lightmapSets()[0].contentHash);
 }
 
 TEST_CASE("SceneStreamer keeps chunk lightmaps as per-LightMaps arrays and remaps set indices") {
@@ -1014,8 +1058,15 @@ TEST_CASE("SceneStreamer keeps chunk lightmaps as per-LightMaps arrays and remap
     alpha.instanceGroups[0].lightmapIndex = 0;
     alpha.lightmaps.colors.push_back(makeLightmapLayer("alpha_lm", 4, 4));
     REQUIRE(streamer.load(std::move(alpha), &error));
-    REQUIRE(streamer.lightmapSets().size() == 1);
+REQUIRE(streamer.lightmapSets().size() == 1);
     CHECK(streamer.lightmapSets()[0].colors[0].name == "alpha_lm");
+    CHECK(streamer.lightmapSets()[0].contentHashValid);
+    CHECK(streamer.lightmapSets()[0].contentHash ==
+          asset::computeLightmapSetContentHash(streamer.lightmapSets()[0]));
+    REQUIRE(streamer.lightmapSets()[0].packed);
+    CHECK(streamer.lightmapSets()[0].packed->valid);
+    CHECK(streamer.lightmapSets()[0].packed->contentHash ==
+          streamer.lightmapSets()[0].contentHash);
     CHECK(streamer.stats().lightmapChunks == 1);
     CHECK(streamer.stats().lightmapSets == 1);
     CHECK(streamer.stats().lightmapLayers == 1);
@@ -1060,8 +1111,16 @@ TEST_CASE("SceneStreamer keeps chunk lightmaps as per-LightMaps arrays and remap
     REQUIRE(bridge.init(assets, nullptr, &error));
     REQUIRE(bridge.syncLightmaps(streamer, &error));
     REQUIRE(bridge.scene().lightmapSets.size() == 2);
-    CHECK(bridge.scene().lightmapSets[0].colors[0].name == "alpha_lm");
+CHECK(bridge.scene().lightmapSets[0].colors[0].name == "alpha_lm");
     CHECK(bridge.scene().lightmapSets[1].colors[0].name == "beta_lm");
+    CHECK(bridge.scene().lightmapSets[0].contentHashValid);
+    CHECK(bridge.scene().lightmapSets[1].contentHashValid);
+    CHECK(bridge.scene().lightmapSets[0].packed ==
+          streamer.lightmapSets()[0].packed);
+    CHECK(bridge.scene().lightmapSets[1].packed ==
+          streamer.lightmapSets()[1].packed);
+    CHECK(bridge.scene().lightmapSets[0].packed->valid);
+    CHECK(bridge.scene().lightmapSets[1].packed->valid);
     CHECK(bridge.scene().lightmaps.colors.empty());
     CHECK(bridge.scene().lightmapRevision == streamer.lightmapRevision());
     asset::LightmapSet incompatible;
@@ -1097,7 +1156,97 @@ TEST_CASE("SceneStreamer keeps chunk lightmaps as per-LightMaps arrays and remap
     CHECK(bridge.scene().lightmapSets.empty());
 }
 
-TEST_CASE("SceneStreamer rejects incompatible chunk lightmap layouts") {
+TEST_CASE("SceneStreamer deduplicates identical chunk lightmaps by content") {
+    World world;
+    AssetRegistry assets;
+    assets.addMesh("cube", makeCube());
+    assets.addMaterial("default", asset::Material{});
+    SceneStreamer streamer(world, assets);
+    std::string error;
+
+    SceneChunk alpha = makeChunk("alpha", assets, 2);
+    alpha.instanceGroups[0].hasLightmap = true;
+    alpha.instanceGroups[0].lightmapIndex = 0;
+    alpha.lightmaps.colors.push_back(makeLightmapLayer("alpha_lm", 4, 4, 7));
+    REQUIRE(streamer.load(std::move(alpha), &error));
+    REQUIRE(streamer.lightmapSets().size() == 1);
+    const std::uint64_t initialRevision = streamer.lightmapRevision();
+
+    SceneChunk beta = makeChunk("beta", assets, 3);
+    beta.instanceGroups[0].hasLightmap = true;
+    beta.instanceGroups[0].lightmapIndex = 0;
+    beta.lightmaps.colors.push_back(makeLightmapLayer("beta_lm", 4, 4, 7));
+    REQUIRE(streamer.load(std::move(beta), &error));
+    REQUIRE(streamer.lightmapSets().size() == 1);
+CHECK(streamer.lightmapRevision() == initialRevision);
+    CHECK(streamer.lightmapSets()[0].colors[0].name == "alpha_lm");
+    CHECK(streamer.lightmapSets()[0].contentHashValid);
+    CHECK(streamer.stats().lightmapChunks == 2);
+    CHECK(streamer.stats().lightmapSets == 1);
+    CHECK(streamer.stats().lightmapLayers == 1);
+
+    SceneChunk gamma = makeChunk("gamma", assets, 1);
+    gamma.instanceGroups[0].hasLightmap = true;
+    gamma.instanceGroups[0].lightmapIndex = 0;
+    gamma.lightmaps.colors.push_back(makeLightmapLayer("gamma_lm", 4, 4, 9));
+    REQUIRE(streamer.load(std::move(gamma), &error));
+    REQUIRE(streamer.lightmapSets().size() == 2);
+    CHECK(streamer.lightmapSets()[0].colors[0].name == "alpha_lm");
+    CHECK(streamer.lightmapSets()[1].colors[0].name == "gamma_lm");
+    CHECK(streamer.stats().lightmapChunks == 3);
+    CHECK(streamer.stats().lightmapSets == 2);
+    CHECK(streamer.stats().lightmapLayers == 2);
+
+    EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets, nullptr, &error));
+    REQUIRE(bridge.syncLightmaps(streamer, &error));
+    REQUIRE(bridge.scene().lightmapSets.size() == 2);
+
+    std::size_t sharedCount = 0;
+    std::size_t gammaCount = 0;
+    for (const entt::entity entity :
+         world.registry().view<BuiltinMaterialPropertyUnity_LightmapIndex>()) {
+        const auto& index =
+            world.registry().get<BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
+        if (index.value.y == doctest::Approx(0.0f)) {
+            ++sharedCount;
+        } else if (index.value.y == doctest::Approx(1.0f)) {
+            ++gammaCount;
+        }
+    }
+    CHECK(sharedCount == 5);
+    CHECK(gammaCount == 1);
+
+    const std::uint64_t sharedRevision = streamer.lightmapRevision();
+    REQUIRE(streamer.release("alpha", &error));
+    CHECK(streamer.lightmapRevision() == sharedRevision);
+    REQUIRE(streamer.lightmapSets().size() == 2);
+    CHECK(streamer.stats().lightmapChunks == 2);
+    CHECK(streamer.lightmapSets()[1].colors[0].name == "gamma_lm");
+
+    REQUIRE(streamer.release("beta", &error));
+    REQUIRE(streamer.lightmapSets().size() == 1);
+    CHECK(streamer.lightmapSets()[0].colors[0].name == "gamma_lm");
+    CHECK(streamer.stats().lightmapChunks == 1);
+    CHECK(streamer.stats().lightmapSets == 1);
+    CHECK(streamer.stats().lightmapLayers == 1);
+    for (const entt::entity entity :
+         world.registry().view<BuiltinMaterialPropertyUnity_LightmapIndex>()) {
+        const auto& index =
+            world.registry().get<BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
+        CHECK(index.value.x == doctest::Approx(0.0f));
+        CHECK(index.value.y == doctest::Approx(0.0f));
+    }
+    REQUIRE(bridge.syncLightmaps(streamer, &error));
+    REQUIRE(bridge.scene().lightmapSets.size() == 1);
+    CHECK(bridge.scene().lightmapSets[0].colors[0].name == "gamma_lm");
+
+    REQUIRE(streamer.release("gamma", &error));
+    CHECK(streamer.lightmapSets().empty());
+    CHECK(streamer.stats().lightmapSets == 0);
+}
+
+TEST_CASE("SceneStreamer accepts per-set chunk lightmap layouts") {
     World world;
     AssetRegistry assets;
     assets.addMesh("cube", makeCube());
@@ -1110,19 +1259,74 @@ TEST_CASE("SceneStreamer rejects incompatible chunk lightmap layouts") {
     alpha.lightmaps.colors.push_back(makeLightmapLayer("alpha_lm", 4, 4));
     REQUIRE(streamer.load(std::move(alpha), &error));
 
-    SceneChunk beta = makeChunk("beta", assets, 1);
+    SceneChunk beta = makeChunk("beta", assets, 2);
     beta.instanceGroups[0].hasLightmap = true;
     beta.lightmaps.colors.push_back(makeLightmapLayer("beta_lm", 8, 4));
+    beta.lightmaps.directions.push_back(makeLightmapLayer("beta_direction", 8, 4));
     beta.lightmaps.shadowMasks.push_back(makeLightmapLayer("beta_mask", 8, 4));
-    CHECK_FALSE(streamer.load(std::move(beta), &error));
-    CHECK(error.find("layout") != std::string::npos);
-    CHECK(streamer.state("beta") == SceneChunkState::Failed);
+    REQUIRE(streamer.load(std::move(beta), &error));
+    CHECK(streamer.state("beta") == SceneChunkState::Loaded);
+    REQUIRE(streamer.lightmapSets().size() == 2);
+    CHECK_FALSE(streamer.lightmapSets()[0].hasDirections());
+    CHECK_FALSE(streamer.lightmapSets()[0].hasShadowMask());
+    CHECK(streamer.lightmapSets()[1].colors[0].name == "beta_lm");
+    CHECK(streamer.lightmapSets()[1].hasDirections());
+    CHECK(streamer.lightmapSets()[1].hasShadowMask());
+    CHECK(streamer.lightmapSets()[1].layerStride() == 3);
+    CHECK(streamer.stats().lightmapChunks == 2);
+    CHECK(streamer.stats().lightmapSets == 2);
+    CHECK(streamer.stats().lightmapLayers == 2);
+    CHECK(streamer.stats().lightmapDirectionLayers == 1);
+    CHECK(streamer.stats().lightmapShadowMaskLayers == 1);
+    CHECK(world.size() == 3);
+
+    std::size_t alphaCount = 0;
+    std::size_t betaCount = 0;
+    for (const entt::entity entity :
+         world.registry().view<BuiltinMaterialPropertyUnity_LightmapIndex>()) {
+        const auto& index =
+            world.registry().get<BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
+        if (index.value.y == doctest::Approx(0.0f)) {
+            ++alphaCount;
+        } else if (index.value.y == doctest::Approx(1.0f)) {
+            ++betaCount;
+        }
+    }
+    CHECK(alphaCount == 1);
+    CHECK(betaCount == 2);
+
+    EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets, nullptr, &error));
+    REQUIRE(bridge.syncLightmaps(streamer, &error));
+    REQUIRE(bridge.scene().lightmapSets.size() == 2);
+    CHECK_FALSE(bridge.scene().lightmapSets[0].hasDirections());
+    CHECK(bridge.scene().lightmapSets[1].hasDirections());
+    CHECK(bridge.scene().lightmapSets[1].hasShadowMask());
+
+    REQUIRE(streamer.release("alpha", &error));
     REQUIRE(streamer.lightmapSets().size() == 1);
-    CHECK(streamer.lightmapSets()[0].colors[0].name == "alpha_lm");
-    CHECK(world.size() == 1);
+    CHECK(streamer.lightmapSets()[0].colors[0].name == "beta_lm");
+    CHECK(streamer.lightmapSets()[0].hasDirections());
+    CHECK(streamer.lightmapSets()[0].layerStride() == 3);
+    CHECK(streamer.stats().lightmapChunks == 1);
+    CHECK(streamer.stats().lightmapSets == 1);
+    CHECK(streamer.stats().lightmapDirectionLayers == 1);
+    CHECK(streamer.stats().lightmapShadowMaskLayers == 1);
+    CHECK(world.size() == 2);
+    for (const entt::entity entity :
+         world.registry().view<BuiltinMaterialPropertyUnity_LightmapIndex>()) {
+        const auto& index =
+            world.registry().get<BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
+        CHECK(index.value.y == doctest::Approx(0.0f));
+    }
+
+    REQUIRE(bridge.syncLightmaps(streamer, &error));
+    REQUIRE(bridge.scene().lightmapSets.size() == 1);
+    CHECK(bridge.scene().lightmapSets[0].colors[0].name == "beta_lm");
+    CHECK(bridge.scene().lightmapSets[0].hasDirections());
 }
 
-TEST_CASE("SceneStreamer caps the number of active chunk lightmap sets") {
+TEST_CASE("SceneStreamer supports more than eight active chunk lightmap sets") {
     World world;
     AssetRegistry assets;
     assets.addMesh("cube", makeCube());
@@ -1130,23 +1334,42 @@ TEST_CASE("SceneStreamer caps the number of active chunk lightmap sets") {
     SceneStreamer streamer(world, assets);
     std::string error;
 
-    for (std::size_t index = 0; index < kMaxStreamingLightmapSets; ++index) {
+    constexpr std::size_t kSetCount = 10;
+    for (std::size_t index = 0; index < kSetCount; ++index) {
         SceneChunk chunk = makeChunk("chunk" + std::to_string(index), assets, 1);
         chunk.instanceGroups[0].hasLightmap = true;
-        chunk.lightmaps.colors.push_back(
-            makeLightmapLayer("chunk_lm" + std::to_string(index)));
+        chunk.lightmaps.colors.push_back(makeLightmapLayer(
+            "chunk_lm" + std::to_string(index), 4, 4,
+            static_cast<std::uint8_t>(index + 1)));
         REQUIRE(streamer.load(std::move(chunk), &error));
     }
-    REQUIRE(streamer.lightmapSets().size() == kMaxStreamingLightmapSets);
-    CHECK(streamer.stats().lightmapSets == kMaxStreamingLightmapSets);
+    REQUIRE(streamer.lightmapSets().size() == kSetCount);
+    CHECK(streamer.stats().lightmapSets == kSetCount);
+    CHECK(streamer.stats().lightmapChunks == kSetCount);
 
-    SceneChunk overflow = makeChunk("overflow", assets, 1);
-    overflow.instanceGroups[0].hasLightmap = true;
-    overflow.lightmaps.colors.push_back(makeLightmapLayer("overflow_lm"));
-    CHECK_FALSE(streamer.load(std::move(overflow), &error));
-    CHECK(error.find("limit") != std::string::npos);
-    CHECK(streamer.state("overflow") == SceneChunkState::Failed);
-    CHECK(streamer.lightmapSets().size() == kMaxStreamingLightmapSets);
+    EcsRenderSceneBridge bridge;
+    REQUIRE(bridge.init(assets, nullptr, &error));
+    REQUIRE(bridge.syncLightmaps(streamer, &error));
+    REQUIRE(bridge.scene().lightmapSets.size() == kSetCount);
+
+    REQUIRE(streamer.release("chunk0", &error));
+    REQUIRE(streamer.lightmapSets().size() == kSetCount - 1);
+    CHECK(streamer.lightmapSets()[0].colors[0].name == "chunk_lm1");
+    CHECK(streamer.stats().lightmapSets == kSetCount - 1);
+    CHECK(streamer.stats().lightmapChunks == kSetCount - 1);
+
+    std::size_t remapped = 0;
+    for (const entt::entity entity :
+         world.registry().view<BuiltinMaterialPropertyUnity_LightmapIndex>()) {
+        const auto& index =
+            world.registry().get<BuiltinMaterialPropertyUnity_LightmapIndex>(entity);
+        CHECK(index.value.y >= -0.5f);
+        CHECK(index.value.y <= static_cast<float>(kSetCount - 2) + 0.5f);
+        ++remapped;
+    }
+    CHECK(remapped == kSetCount - 1);
+    REQUIRE(bridge.syncLightmaps(streamer, &error));
+    REQUIRE(bridge.scene().lightmapSets.size() == kSetCount - 1);
 }
 TEST_CASE("EcsRenderSceneBridge compacts released pack assets and remaps live materials") {
     const std::filesystem::path directory = testDirectory();
