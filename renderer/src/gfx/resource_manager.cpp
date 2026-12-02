@@ -31,6 +31,7 @@ void ResourceManager::shutdown() {
     flushPending(true);
     m_programCache.clear();
     m_uniformsByName.clear();
+    m_uniformRefCounts.clear();
     m_initialized = false;
 }
 
@@ -166,6 +167,7 @@ UniformHandle ResourceManager::createUniform(const UniformDesc& desc) {
             if (uniform->desc().type != desc.type || uniform->desc().num != desc.num) {
                 HBG_LOGW("uniform '{}' already exists with a different type or element count", desc.name);
             }
+            ++m_uniformRefCounts[existing->second.index];
             return existing->second;
         }
         m_uniformsByName.erase(existing);
@@ -178,6 +180,7 @@ UniformHandle ResourceManager::createUniform(const UniformDesc& desc) {
 
     const UniformHandle handle = m_uniforms.add(std::move(uniform));
     m_uniformsByName.emplace(desc.name, handle);
+    m_uniformRefCounts[handle.index] = 1;
     return handle;
 }
 
@@ -193,9 +196,16 @@ void ResourceManager::destroyUniform(UniformHandle handle) {
         return;
     }
 
+    const auto refCount = m_uniformRefCounts.find(handle.index);
+    if (refCount != m_uniformRefCounts.end() && refCount->second > 1) {
+        --refCount->second;
+        return;
+    }
+
     const std::string name = uniform->desc().name;
     const bgfx::UniformHandle native = uniform->takeNative();
     m_uniforms.remove(handle);
+    m_uniformRefCounts.erase(handle.index);
 
     const auto iterator = m_uniformsByName.find(name);
     if (iterator != m_uniformsByName.end() && iterator->second == handle) {
@@ -418,8 +428,10 @@ void ResourceManager::destroyAll() {
     std::vector<UniformHandle> uniforms;
     m_uniforms.forEach([&uniforms](UniformHandle handle, Uniform&) { uniforms.push_back(handle); });
     for (const UniformHandle handle : uniforms) {
+        m_uniformRefCounts[handle.index] = 1;
         destroyUniform(handle);
     }
+    m_uniformRefCounts.clear();
 
     std::vector<TextureHandle> textures;
     m_textures.forEach([&textures](TextureHandle handle, Texture&) { textures.push_back(handle); });

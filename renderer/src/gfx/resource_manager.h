@@ -97,6 +97,7 @@ class ResourceManager {
     Pool<FrameBufferTag, FrameBuffer> m_frameBuffers;
 
     std::unordered_map<std::string, UniformHandle> m_uniformsByName;
+    std::unordered_map<std::uint32_t, std::uint32_t> m_uniformRefCounts;
     FrameBufferCache m_frameBufferCache;
     ProgramCache m_programCache;
     std::vector<PendingDestroy> m_pending;
