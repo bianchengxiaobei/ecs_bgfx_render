@@ -36,6 +36,8 @@ struct Sprite {
     // Slot 0 is the built-in alpha mask; other slots are custom bindings.
     std::array<std::int32_t, kMaxSpriteSecondaryTextures> secondaryImageIndices{-1, -1, -1, -1, -1, -1, -1, -1};
     std::uint32_t secondaryMask = 0;
+    std::int32_t normalImageIndex = -1;
+    float normalMapStrength = 1.0f;
     // CPU-skinned sprites provide four world-space corners. When false the
     // renderer derives corners from world/pivot/size as before.
     bool customGeometry = false;

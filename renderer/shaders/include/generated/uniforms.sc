@@ -102,6 +102,7 @@ uniform vec4 u_apv_cellCounts[8];
 uniform vec4 u_apv_rootDims[8];
 uniform vec4 u_apv_volumeParams[8];
 uniform vec4 u_apv_sampling;
+uniform vec4 u_apv_occlusion;
 
 // Debug
 uniform vec4 u_debug_depthParams;

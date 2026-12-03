@@ -307,6 +307,42 @@ TEST_CASE("APV round-trips sky occlusion data") {
     CHECK(loaded.skyOcclusion[0].w == doctest::Approx(-0.05f));
 }
 
+TEST_CASE("APV round-trips four-channel probe occlusion data") {
+    const std::filesystem::path path = fixturePath("probe_occlusion.apv");
+    ApvVolume volume = makeRootVolume(Vec3(0.2f, 0.4f, 0.6f));
+    volume.probeOcclusion.assign(kApvProbesPerBrick, Vec4(1.0f, 0.5f, 0.25f, 0.0f));
+    volume.probeOcclusion[1] = Vec4(0.1f, 0.2f, 0.3f, 0.4f);
+
+    std::string error;
+    REQUIRE(writeApvVolume(path, volume, &error));
+    ApvVolume loaded;
+    REQUIRE(loadApvVolume(path, loaded, &error));
+    CHECK((loaded.header.flags & ApvFlagHasProbeOcclusion) != 0);
+    CHECK(loaded.header.probeOcclusionOffset != 0);
+    REQUIRE(loaded.probeOcclusion.size() == kApvProbesPerBrick);
+    CHECK(loaded.probeOcclusion[0].x == doctest::Approx(1.0f));
+    CHECK(loaded.probeOcclusion[0].y == doctest::Approx(0.5f).epsilon(0.01f));
+    CHECK(loaded.probeOcclusion[0].z == doctest::Approx(0.25f).epsilon(0.01f));
+    CHECK(loaded.probeOcclusion[0].w == doctest::Approx(0.0f));
+    CHECK(loaded.probeOcclusion[1].x == doctest::Approx(0.1f).epsilon(0.01f));
+    CHECK(loaded.probeOcclusion[1].y == doctest::Approx(0.2f).epsilon(0.01f));
+    CHECK(loaded.probeOcclusion[1].z == doctest::Approx(0.3f).epsilon(0.01f));
+    CHECK(loaded.probeOcclusion[1].w == doctest::Approx(0.4f).epsilon(0.01f));
+}
+
+TEST_CASE("APV samples four-light probe occlusion into per-instance mask") {
+    ApvVolume volume = makeRootVolume(Vec3(0.2f, 0.4f, 0.6f));
+    volume.probeOcclusion.assign(kApvProbesPerBrick, Vec4(1.0f, 0.25f, 0.5f, 0.75f));
+
+    ecs::SHCoefficients sh;
+    std::string error;
+    REQUIRE(sampleApvVolumeSH(volume, Vec3(13.5f, 13.5f, 13.5f), sh, &error));
+    CHECK(sh.sh[7].x == doctest::Approx(1.0f));
+    CHECK(sh.sh[7].y == doctest::Approx(0.25f));
+    CHECK(sh.sh[7].z == doctest::Approx(0.5f));
+    CHECK(sh.sh[7].w == doctest::Approx(0.75f));
+}
+
 TEST_CASE("APV round-trips L2 SH coefficients") {
     const std::filesystem::path path = fixturePath("l2.apv");
     ApvVolume volume = makeRootVolume(Vec3(0.0f, 0.0f, 0.0f));
@@ -462,7 +498,7 @@ TEST_CASE("APV sidecar parses volumes and adaptive probe groups") {
                 "sky": "baked",
                 "skyOcclusionBands": 1,
                 "fallback": { "mode": "ambient" },
-                "bake": { "samplesPerProbe": 128, "maxProbes": 4096, "splitTriangleThreshold": 3 }
+                "bake": { "samplesPerProbe": 128, "maxProbes": 4096, "splitTriangleThreshold": 3, "denoiseIterations": 2, "denoiseDistance": 1.5, "denoiseStrength": 0.75, "probeOcclusion": true }
             }],
             "instanceGroups": [{
                 "name": "rocks",
@@ -486,6 +522,10 @@ TEST_CASE("APV sidecar parses volumes and adaptive probe groups") {
     CHECK(sidecar.apvVolumes[0].bake.samplesPerProbe == 128);
     CHECK(sidecar.apvVolumes[0].bake.maxProbes == 4096);
     CHECK(sidecar.apvVolumes[0].bake.splitTriangleThreshold == 3);
+    CHECK(sidecar.apvVolumes[0].bake.denoiseIterations == 2);
+    CHECK(sidecar.apvVolumes[0].bake.denoiseDistance == doctest::Approx(1.5f));
+    CHECK(sidecar.apvVolumes[0].bake.denoiseStrength == doctest::Approx(0.75f));
+    CHECK(sidecar.apvVolumes[0].bake.probeOcclusion);
     REQUIRE(sidecar.instanceGroups.size() == 1);
     CHECK(sidecar.instanceGroups[0].probeUsage == ProbeUsage::AdaptiveProbeVolume);
     CHECK(sidecar.instanceGroups[0].probeVolume == "main");
@@ -726,6 +766,9 @@ TEST_CASE("APV cell loader reads individual cell offsets") {
     ApvVolume source = makeTwoCellVolume(first, second);
     source.skyOcclusion.assign(2 * kApvProbesPerBrick, Vec4(0.5f, 0.1f, 0.25f, -0.05f));
     source.skyOcclusion[kApvProbesPerBrick] = Vec4(0.25f, -0.1f, 0.5f, 0.05f);
+    source.probeOcclusion.assign(2 * kApvProbesPerBrick,
+                                 Vec4(1.0f, 0.75f, 0.5f, 0.25f));
+    source.probeOcclusion[kApvProbesPerBrick] = Vec4(0.25f, 0.5f, 0.75f, 1.0f);
     source.support.assign(2 * kApvProbesPerBrick, Vec3(0.0f, 0.1f, 0.0f));
     source.support[kApvProbesPerBrick] = Vec3(0.2f, 0.0f, 0.0f);
     REQUIRE(writeApvVolume(path, source, &error));
@@ -745,8 +788,10 @@ TEST_CASE("APV cell loader reads individual cell offsets") {
     CHECK(cell0.cells[0].coord[0] == 0);
     REQUIRE(cell0.bricks.size() == 1);
     REQUIRE(cell0.skyOcclusion.size() == kApvProbesPerBrick);
+    REQUIRE(cell0.probeOcclusion.size() == kApvProbesPerBrick);
     REQUIRE(cell0.support.size() == kApvProbesPerBrick);
     CHECK(cell0.skyOcclusion[0].x == doctest::Approx(0.5f));
+    CHECK(cell0.probeOcclusion[0].y == doctest::Approx(0.75f).epsilon(0.01f));
     CHECK(cell0.support[0].y == doctest::Approx(0.1f));
 
     ecs::SHCoefficients sh;
@@ -765,9 +810,12 @@ TEST_CASE("APV cell loader reads individual cell offsets") {
     REQUIRE(loadApvVolumeCell(path, info, 1, cell1, &error));
     CHECK(cell1.header.min.x == doctest::Approx(27.0f));
     REQUIRE(cell1.skyOcclusion.size() == kApvProbesPerBrick);
+    REQUIRE(cell1.probeOcclusion.size() == kApvProbesPerBrick);
     REQUIRE(cell1.support.size() == kApvProbesPerBrick);
     CHECK(cell1.skyOcclusion[0].x == doctest::Approx(0.25f));
     CHECK(cell1.skyOcclusion[0].y == doctest::Approx(-0.1f));
+    CHECK(cell1.probeOcclusion[0].x == doctest::Approx(0.25f).epsilon(0.01f));
+    CHECK(cell1.probeOcclusion[0].w == doctest::Approx(1.0f));
     CHECK(cell1.support[0].x == doctest::Approx(0.2f));
     REQUIRE(sampleApvVolumeSH(cell1, Vec3(40.5f, 13.5f, 13.5f), sh, &error));
     CHECK(sh.sh[0].w == doctest::Approx(second.x));

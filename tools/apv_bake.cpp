@@ -29,6 +29,16 @@ struct Options {
     std::uint32_t jobs = 1;
     std::uint32_t samples = 0;
     std::uint32_t bounces = 0;
+    std::uint32_t maxProbes = 0;
+    bool setMaxProbes = false;
+    std::uint32_t denoiseIterations = 0;
+    float denoiseDistance = 0.0f;
+    float denoiseStrength = 0.5f;
+    bool setDenoiseIterations = false;
+    bool setDenoiseDistance = false;
+    bool setDenoiseStrength = false;
+    bool probeOcclusion = false;
+    bool setProbeOcclusion = false;
     bool force = false;
     bool validateOnly = false;
     bool useConstant = false;
@@ -41,7 +51,9 @@ void printUsage(const char* executable) {
     std::fprintf(stderr,
                  "usage: %s --scene <scene.gltf> --sidecar <scene.hdrp.json>\n"
                  "          [--volume <name>] [--jobs <N>] [--force] [--validate-only]\n"
-                 "          [--samples <N>] [--bounces <N>]\n"
+                 "          [--samples <N>] [--bounces <N>] [--max-probes <N>]\n"
+                 "          [--denoise-iterations <N>] [--denoise-distance <value>]\n"
+                 "          [--denoise-strength <value>] [--probe-occlusion]\n"
                  "          [--sky-color <r,g,b>] [--sky-intensity <value>]\n"
                  "          [--constant-sh <r,g,b>]\n",
                  executable);
@@ -206,6 +218,7 @@ hbg::ecs_lighting::ApvBakeLight makeApvLight(const hbg::render::Light& light) {
     result.world = light.world;
     result.areaWidth = light.areaWidth;
     result.areaHeight = light.areaHeight;
+    result.occlusionMaskChannel = light.occlusionMaskChannel;
     switch (light.areaShape) {
     case hbg::render::LightAreaShape::Rectangle:
         result.areaShape = hbg::ecs_lighting::ApvBakeAreaShape::Rectangle;
@@ -277,6 +290,50 @@ int main(int argc, char** argv) {
             options.bounces = static_cast<std::uint32_t>(parsed);
             continue;
         }
+        if (takeValue(argc, argv, index, argument, "--max-probes", value)) {
+            const unsigned long parsed = std::strtoul(value.c_str(), nullptr, 10);
+            if (parsed == 0) {
+                std::fprintf(stderr, "--max-probes must be greater than zero\n");
+                return 2;
+            }
+            options.maxProbes = static_cast<std::uint32_t>(parsed);
+            options.setMaxProbes = true;
+            continue;
+        }
+        if (takeValue(argc, argv, index, argument, "--denoise-iterations", value)) {
+            const unsigned long parsed = std::strtoul(value.c_str(), nullptr, 10);
+            if (parsed > 8) {
+                std::fprintf(stderr, "--denoise-iterations must be between 0 and 8\n");
+                return 2;
+            }
+            options.denoiseIterations = static_cast<std::uint32_t>(parsed);
+            options.setDenoiseIterations = true;
+            continue;
+        }
+        if (takeValue(argc, argv, index, argument, "--denoise-distance", value)) {
+            char* end = nullptr;
+            const float parsed = std::strtof(value.c_str(), &end);
+            if (end == value.c_str() || *end != '\0' || !std::isfinite(parsed) ||
+                parsed < 0.0f) {
+                std::fprintf(stderr, "--denoise-distance requires a finite non-negative value\n");
+                return 2;
+            }
+            options.denoiseDistance = parsed;
+            options.setDenoiseDistance = true;
+            continue;
+        }
+        if (takeValue(argc, argv, index, argument, "--denoise-strength", value)) {
+            char* end = nullptr;
+            const float parsed = std::strtof(value.c_str(), &end);
+            if (end == value.c_str() || *end != '\0' || !std::isfinite(parsed) ||
+                parsed < 0.0f || parsed > 1.0f) {
+                std::fprintf(stderr, "--denoise-strength requires a value in [0, 1]\n");
+                return 2;
+            }
+            options.denoiseStrength = parsed;
+            options.setDenoiseStrength = true;
+            continue;
+        }
         if (takeValue(argc, argv, index, argument, "--sky-color", value)) {
             if (!parseColor(value, options.skyColor)) {
                 std::fprintf(stderr, "--sky-color requires three finite values\n");
@@ -301,6 +358,11 @@ int main(int argc, char** argv) {
                 return 2;
             }
             options.useConstant = true;
+            continue;
+        }
+        if (argument == "--probe-occlusion") {
+            options.probeOcclusion = true;
+            options.setProbeOcclusion = true;
             continue;
         }
         if (argument == "--force") {
@@ -457,6 +519,21 @@ int main(int argc, char** argv) {
         if (options.bounces != 0) {
             volumeDesc.bake.indirectBounces = options.bounces;
         }
+        if (options.setMaxProbes) {
+            volumeDesc.bake.maxProbes = options.maxProbes;
+        }
+        if (options.setDenoiseIterations) {
+            volumeDesc.bake.denoiseIterations = options.denoiseIterations;
+        }
+        if (options.setDenoiseDistance) {
+            volumeDesc.bake.denoiseDistance = options.denoiseDistance;
+        }
+        if (options.setDenoiseStrength) {
+            volumeDesc.bake.denoiseStrength = options.denoiseStrength;
+        }
+        if (options.setProbeOcclusion) {
+            volumeDesc.bake.probeOcclusion = options.probeOcclusion;
+        }
         const std::filesystem::path output =
             volumeDesc.data.is_absolute() ? volumeDesc.data
                                           : options.sidecar.parent_path() / volumeDesc.data;
@@ -521,18 +598,22 @@ int main(int argc, char** argv) {
 
         std::printf(
             "apv_bake: baked '%s' cells=%u bricks=%u probes=%u unique=%u valid=%u "
-            "invalid=%u dilated=%u offsets=%u sharedSlots=%u lightSamples=%llu "
+            "invalid=%u dilated=%u denoised=%u denoiseSamples=%llu offsets=%u sharedSlots=%u lightSamples=%llu "
             "pathRays=%llu shadowRays=%llu skyOcclusionRays=%llu skyOcclusionProbes=%u "
+            "probeOcclusionRays=%llu probeOcclusionProbes=%u "
             "emissiveHits=%u bytes=%ju hash=%016llx time_ms=%.1f\n",
             volumeDesc.name.c_str(), bake.stats.cells, bake.stats.bricks, bake.stats.probes,
             bake.stats.uniqueProbes, bake.stats.validProbes, bake.stats.invalidProbes,
-            bake.stats.dilatedProbes, bake.stats.offsetProbes,
+            bake.stats.dilatedProbes, bake.stats.denoisedProbes,
+            static_cast<unsigned long long>(bake.stats.denoiseSamples), bake.stats.offsetProbes,
             bake.stats.sharedProbeSlots,
             static_cast<unsigned long long>(bake.stats.lightSamples),
             static_cast<unsigned long long>(bake.stats.pathRays),
             static_cast<unsigned long long>(bake.stats.shadowRays),
             static_cast<unsigned long long>(bake.stats.skyOcclusionRays),
-            bake.stats.skyOcclusionProbes, bake.stats.emissiveHits,
+            bake.stats.skyOcclusionProbes,
+            static_cast<unsigned long long>(bake.stats.probeOcclusionRays),
+            bake.stats.probeOcclusionProbes, bake.stats.emissiveHits,
             static_cast<std::uintmax_t>(bytes),
             static_cast<unsigned long long>(loaded.header.contentHash), bakeMilliseconds);
         wroteAny = true;

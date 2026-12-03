@@ -224,6 +224,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto debugAlbedo = backend->find("debugAlbedo");
     const auto debugRoughness = backend->find("debugRoughness");
     const auto debugGbuffer = backend->find("debugGbuffer");
+    const auto debugApv = backend->find("debugApv");
     const auto wireframe = backend->find("wireframe");
     const auto sprite = backend->find("sprite");
     const auto spritePlanarNormal = backend->find("spritePlanarNormal");
@@ -346,7 +347,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
         debugNormal == backend->end() || debugMotionVectors == backend->end() ||
         debugDepth == backend->end() || debugDepthPyramid == backend->end() || debugLightCluster == backend->end() ||
         debugShadowAtlas == backend->end() || debugColor == backend->end() || debugAlbedo == backend->end() ||
-        debugRoughness == backend->end() || debugGbuffer == backend->end() || wireframe == backend->end() ||
+        debugRoughness == backend->end() || debugGbuffer == backend->end() || debugApv == backend->end() || wireframe == backend->end() ||
         sprite == backend->end() || spritePlanarNormal == backend->end() ||
         spritePlanarLit == backend->end() || planarLight == backend->end() ||
         planarLightVolume == backend->end() || planarShadow == backend->end() ||
@@ -520,6 +521,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.debugAlbedo = readFiles(*debugAlbedo, true);
     m_files.debugRoughness = readFiles(*debugRoughness, true);
     m_files.debugGbuffer = readFiles(*debugGbuffer, false);
+    m_files.debugApv = readFiles(*debugApv, false);
     m_files.wireframe = readFiles(*wireframe, false);
     m_files.sprite = readFiles(*sprite, false);
     m_files.spritePlanarNormal = readFiles(*spritePlanarNormal, false);
@@ -652,7 +654,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.debugColor.fragments.empty() && !m_files.debugAlbedo.vertex.empty() &&
               !m_files.debugAlbedo.fragments.empty() && !m_files.debugRoughness.vertex.empty() &&
               !m_files.debugRoughness.fragments.empty() && !m_files.debugGbuffer.vertex.empty() &&
-              !m_files.debugGbuffer.fragments.empty() && !m_files.wireframe.vertex.empty() &&
+              !m_files.debugGbuffer.fragments.empty() && !m_files.debugApv.vertex.empty() &&
+              !m_files.debugApv.fragments.empty() && !m_files.wireframe.vertex.empty() &&
               !m_files.wireframe.fragments.empty() && !m_files.sprite.vertex.empty() &&
               !m_files.sprite.fragments.empty() && !m_files.spritePlanarNormal.vertex.empty() &&
               !m_files.spritePlanarNormal.fragments.empty() &&
@@ -1052,6 +1055,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::DebugGBuffer:
         files = &m_files.debugGbuffer;
+        variant = 0;
+        break;
+    case PassId::DebugAPV:
+        files = &m_files.debugApv;
         variant = 0;
         break;
     case PassId::Wireframe:

@@ -111,6 +111,7 @@ class ShaderLibrary {
         PassFiles debugAlbedo;
         PassFiles debugRoughness;
         PassFiles debugGbuffer;
+        PassFiles debugApv;
         PassFiles wireframe;
         PassFiles sprite;
         PassFiles spritePlanarNormal;

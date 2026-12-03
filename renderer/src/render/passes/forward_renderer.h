@@ -50,6 +50,7 @@ struct PlanarLightStylePass;
 
 inline constexpr uint32_t kProbeCaptureMaxMips = 7;
 inline constexpr uint32_t kLightmapSetsPerGroup = 8;
+inline constexpr uint32_t kLightmapAtlasMaxLayers = 256;
 inline constexpr uint32_t kDefaultLightmapResidentSetBudget = 32;
 inline constexpr uint32_t kDefaultLightmapResidentUploadBudget = 2;
 inline constexpr uint64_t kDefaultLightmapResidentUploadByteBudget = 64ull << 20;
@@ -131,6 +132,13 @@ class ForwardRenderer {
         uint64_t lightmapUploadCopied = 0;
         uint64_t lightmapUploadLayers = 0;
         uint64_t lightmapUploadSkippedLayers = 0;
+        bool lightmapAtlasEnabled = false;
+        uint32_t lightmapAtlasCount = 0;
+        uint32_t lightmapAtlasLayers = 0;
+        uint32_t lightmapAtlasCapacity = 0;
+        uint64_t lightmapAtlasUpdates = 0;
+        uint64_t lightmapAtlasUpdatedLayers = 0;
+        uint64_t lightmapAtlasSkippedLayers = 0;
         uint32_t gbufferTargets = 0;
         uint32_t postProcessPasses = 0;
         bool deferred = false;
@@ -245,6 +253,10 @@ class ForwardRenderer {
         uint32_t apvPoolHeight = 0;
         uint32_t apvPoolDepth = 0;
         uint64_t apvPoolBytes = 0;
+        uint64_t apvPoolBudgetBytes = 0;
+        uint32_t apvBrickBudget = 0;
+        bool apvProbeOcclusion = false;
+        double apvUpdateMs = 0.0;
         uint64_t apvSlotReuses = 0;
         uint64_t apvSlotDefrags = 0;
         uint32_t apvForwardDraws = 0;
@@ -385,6 +397,13 @@ class ForwardRenderer {
     uint64_t lightmapTextureCacheByteBudget() const {
         return m_lightmapTextureCacheByteBudget;
     }
+    void setLightmapAtlasEnabled(bool enabled) {
+        if (m_lightmapAtlasEnabled != enabled) {
+            m_lightmapAtlasEnabled = enabled;
+            m_lightmapResidencyDirty = true;
+        }
+    }
+    bool lightmapAtlasEnabled() const { return m_lightmapAtlasEnabled; }
     void setReflectionProbesEnabled(bool enabled) {
         m_frameSettings.setEnabled(FrameSettingsField::ReflectionProbe, enabled);
     }
@@ -482,6 +501,11 @@ class ForwardRenderer {
         bool active = false;
         SortedSprites sortedSprites;
         PlanarLightRuns runs;
+        std::uint32_t missingCookieAssets = 0;
+        std::vector<RenderGraphTextureHandle> normalTextures;
+        std::vector<std::vector<RenderGraphTextureHandle>> shadowTextures;
+        std::vector<std::vector<RenderGraphTextureHandle>> shadowDepthTextures;
+        std::vector<std::vector<std::uint32_t>> shadowLightIndices;
         std::vector<std::array<RenderGraphTextureHandle, kMaxPlanarLightStyles>> styleTextures;
     };
 
@@ -579,6 +603,10 @@ class ForwardRenderer {
     bool ensureLightmapTexture(gfx::ResourceManager& resources, const RenderScene& scene);
     bool ensureLightmapTexture(gfx::ResourceManager& resources,
                                const std::vector<const asset::LightmapSet*>& sets);
+    bool ensureLightmapAtlas(gfx::ResourceManager& resources,
+                             const std::vector<const asset::LightmapSet*>& sets);
+    bool lightmapAtlasEligible(std::size_t setCount) const;
+    void updateLightmapAtlasByteStats(gfx::ResourceManager& resources);
     bool uploadLightmapResidencyIncremental(
         gfx::ResourceManager& resources,
         const std::vector<const asset::LightmapSet*>& sets);
@@ -676,9 +704,24 @@ class ForwardRenderer {
     void addExternalVideoPass(RenderGraph& graph, const FramePassResources& resources);
     void addPlanarLightPasses(RenderGraph& graph, const FramePassResources& resources,
                               const RenderScene& scene);
+    void addPlanarVolumePasses(RenderGraph& graph, const FramePassResources& resources,
+                               const RenderScene& scene);
+    void renderPlanarNormalPass(gfx::Encoder& encoder, bgfx::ViewId view,
+                                gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+                                const SortedSprites& sortedSprites, const PlanarLightRun& run);
+    void renderPlanarShadowPass(gfx::Encoder& encoder, bgfx::ViewId view,
+                                gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+                                const PlanarLight& light, const std::vector<std::uint32_t>& casterIndices,
+                                float coverageScale = 1.0f, bool volumeShadow = false);
+    void renderPlanarLightVolumePass(gfx::Encoder& encoder, bgfx::ViewId view,
+                                     gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+                                     const std::vector<std::uint32_t>& lightIndices,
+                                     const std::vector<gfx::TextureHandle>& shadowTextures);
     void renderPlanarLightPass(gfx::Encoder& encoder, bgfx::ViewId view,
                                gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
-                               const PlanarLightStylePass& stylePass);
+                               const PlanarLightStylePass& stylePass, gfx::TextureHandle normalTexture,
+                               const std::vector<std::uint32_t>& shadowLightIndices,
+                               const std::vector<gfx::TextureHandle>& shadowTextures);
     void addSpritePass(RenderGraph& graph, const FramePassResources& resources,
                        const RenderScene& scene);
     void renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view,
@@ -869,7 +912,24 @@ class ForwardRenderer {
         std::uint64_t bytes = 0;
         std::uint64_t lastUsedFrame = 0;
     };
+    struct LightmapAtlasState {
+        std::uint16_t width = 0;
+        std::uint16_t height = 0;
+        std::uint16_t layers = 0;
+        std::uint16_t capacity = 0;
+        gfx::TextureFormat format = gfx::TextureFormat::RGBA8;
+        std::vector<std::uint32_t> setIndices;
+        std::vector<std::uint32_t> layerBases;
+        std::vector<std::uint16_t> setLayers;
+        std::vector<std::uint64_t> layerHashes;
+        gfx::TextureHandle texture{};
+    };
     std::vector<gfx::TextureHandle> m_lightmapTextures;
+    std::vector<LightmapAtlasState> m_lightmapAtlases;
+    bool m_lightmapAtlasEnabled = false;
+    std::uint64_t m_lightmapAtlasUpdates = 0;
+    std::uint64_t m_lightmapAtlasUpdatedLayers = 0;
+    std::uint64_t m_lightmapAtlasSkippedLayers = 0;
     gfx::TextureHandle m_lightmapFallback;
     gfx::UniformHandle m_lightmapSampler;
     std::array<gfx::UniformHandle, kLightmapSetsPerGroup - 1> m_lightmapSetSamplers{};
@@ -979,6 +1039,14 @@ class ForwardRenderer {
     gfx::UniformHandle m_planarColorUniform;
     gfx::UniformHandle m_planarParamsUniform;
     gfx::UniformHandle m_planarPointUniform;
+    gfx::UniformHandle m_planarPositionUniform;
+    gfx::UniformHandle m_planarNormalParamsUniform;
+    gfx::UniformHandle m_planarNormalSampler;
+    gfx::UniformHandle m_planarCookieUniform;
+    gfx::UniformHandle m_planarCookieParamsUniform;
+    gfx::UniformHandle m_planarCookieSampler;
+    gfx::UniformHandle m_planarShadowParamsUniform;
+    gfx::UniformHandle m_planarShadowSampler;
     gfx::UniformHandle m_planarModelUniform;
     gfx::UniformHandle m_planarWorldToLightUniform;
     std::array<gfx::UniformHandle, kMaxPlanarLightStyles> m_planarStyleSamplers{};
@@ -1009,12 +1077,14 @@ class ForwardRenderer {
     gfx::generated::EnvironmentUniforms m_environmentUniforms;
     gfx::generated::ProbeUniforms m_probeUniforms;
     gfx::generated::ApvUniforms m_apvUniforms;
+    ApvGpuBudget m_apvBudget;
     ApvGpu m_apvGpu;
     std::uint64_t m_apvRevision = std::numeric_limits<std::uint64_t>::max();
     bool m_apvGpuBuilt = false;
     bool m_apvGpuActive = false;
     bool m_apvGpuFailureLogged = false;
     uint32_t m_apvForwardDraws = 0;
+    double m_apvLastUpdateMs = 0.0;
     gfx::generated::PostProcessUniforms m_postProcessUniforms;
     gfx::generated::DebugUniforms m_debugUniforms;
     gfx::generated::FogUniforms m_fogUniforms;

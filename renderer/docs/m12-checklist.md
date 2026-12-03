@@ -278,7 +278,7 @@ M12 的第一个任务不是新功能，而是 **M12.0：把构建、fixtures、
 | **M12.5** | GPU-driven / Hi-Z / Depth Pyramid | A07、A09 | D3D11 固定 draw + GPU instanceCount；Vulkan indirectCount；Hi-Z/depth pyramid 语义一致 |
 | **M12.6** | 后处理/透明/动态分辨率 | B05、B09、B11 | 每项独立开关；TAA/后处理尺寸正确；off 0 diff |
 | **M12.7** | 256 lights 研究 | B08 | 128 稳定；256 压力场景；不默认 |
-| **M13** | Probe/Volumetric/Decal/Sky v2 | A04、A05、B02、B04、B06 | 按子项验收；Unity APV/lightmap 资产导入仍冻结；APV Phase A/B/C/D/E/F 自有格式/placement/光照/sky occlusion/动态/fallback/CPU cell streaming/deferred per-pixel/resident-only GPU residency/slot 复用/基础 forward per-pixel（buffer/4³ probe 8-corner trilinear，base+normal-map 变体、runtime mask/alpha/double-sided、Phase G L2 与 normal/view bias）已接，后续阶段见 [17-apv-plan.md](../../docs/17-apv-plan.md) |
+| **M13** | Probe/Volumetric/Decal/Sky v2 | A04、A05、B02、B04、B06 | 按子项验收；Unity APV/lightmap 资产导入仍冻结；APV Phase A/B/C/D/E/F 自有格式/placement/光照/sky occlusion/动态/fallback/CPU cell streaming/deferred per-pixel/resident-only GPU residency/slot 复用/基础 forward per-pixel（buffer/4³ probe 8-corner trilinear，base+normal-map 变体、runtime mask/alpha/double-sided、Phase G L2、normal/view bias、sky shading direction、cross-brick/level blend、debug view、bake-time denoise 与 4 灯 probe occlusion）已接，GPU maxBricks/maxPoolBytes 预算门禁已接，后续阶段见 [17-apv-plan.md](../../docs/17-apv-plan.md) |
 
 顺序理由：
 

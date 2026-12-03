@@ -1106,6 +1106,10 @@
       "ui": {
         "vertex": "build/dxbc/imgui.vs.bin",
         "fragment": "build/dxbc/imgui.fs.bin"
+      },
+      "debugApv": {
+        "vertex": "build/dxbc/depth_pyramid.vs.bin",
+        "fragment": "build/dxbc/debug_apv.fs.bin"
       }
     },
     "spirv": {
@@ -2211,6 +2215,10 @@
       "ui": {
         "vertex": "build/spirv/imgui.vs.bin",
         "fragment": "build/spirv/imgui.fs.bin"
+      },
+      "debugApv": {
+        "vertex": "build/spirv/depth_pyramid.vs.bin",
+        "fragment": "build/spirv/debug_apv.fs.bin"
       }
     }
   }

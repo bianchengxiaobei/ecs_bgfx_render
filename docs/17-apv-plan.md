@@ -1,6 +1,6 @@
 # 17 APV 自适应探针体积设计与实施计划
 
-> 状态：2026-12-02 规划稿；Phase A（格式/loader/validator/采样/sidecar/导入/smoke）、Phase B（BVH/自适应 placement/去重/validity/dilation/virtual offset/`.apv` 序列化/`apv_bake` CLI）、Phase C（直接光 NEE/间接光路径追踪/常量天空/材质 albedo+emissive/SH 投影）、Phase D（sky occlusion 烘焙/运行时组合/动态实体/fallback/stats）、Phase E（CPU cell streaming/异步加载/引用计数/相机优先级/卸载 fallback）与 Phase F 核心（Texture3D、GPU brick pool、root indirection、deferred per-pixel SH ambient、FrameSettings opt-in）已实现；Phase F 另完成 resident-only GPU cell residency streaming（按 resident bricks 分配 pool slots，free-list 复用、resident 增长/低利用率时紧凑重建、空 resident 释放 pool）与基础 forward per-pixel（base + normal-map material variants/property texture，buffer 采样，8-corner trilinear probe；mask/alpha/double-sided 通过 runtime material flags 支持，property texture 路径也统一使用 runtime normal/mask/double-sided）。Phase G 已开始：L2（`shBands=2`）已接入 per-instance/deferred/forward GPU 路径；normal/view bias 已按 HDRP `ProbeVolume.hlsl` 语义接入 deferred/forward per-pixel（`u_apv_sampling`，默认 normal 0.05 m/view 0.1 m，可选按 `minDistanceBetweenProbes` 缩放；per-instance 仍在实体原点无 bias）；probe occlusion、sky shading direction、跨 brick/level blend、denoise、debug view 仍待做。Phase C 的 `sky=baked` 使用常量天空；Phase D 支持 `sky=occlusion` 的 L0/L1 visibility 与当前全局天空 SH 组合，环境贴图/denoise 仍留后续。
+> 状态：2026-12-03 规划稿；Phase A（格式/loader/validator/采样/sidecar/导入/smoke）、Phase B（BVH/自适应 placement/去重/validity/dilation/virtual offset/`.apv` 序列化/`apv_bake` CLI）、Phase C（直接光 NEE/间接光路径追踪/常量天空/材质 albedo+emissive/SH 投影）、Phase D（sky occlusion 烘焙/运行时组合/动态实体/fallback/stats）、Phase E（CPU cell streaming/异步加载/引用计数/相机优先级/卸载 fallback）与 Phase F 核心（Texture3D、GPU brick pool、root indirection、deferred per-pixel SH ambient、FrameSettings opt-in）已实现；Phase F 另完成 resident-only GPU cell residency streaming（按 resident bricks 分配 pool slots，free-list 复用、resident 增长/低利用率时紧凑重建、空 resident 释放 pool）与基础 forward per-pixel（base + normal-map material variants/property texture，buffer 采样，8-corner trilinear probe；mask/alpha/double-sided 通过 runtime material flags 支持，property texture 路径也统一使用 runtime normal/mask/double-sided）。Phase G 已开始：L2（`shBands=2`）已接入 per-instance/deferred/forward GPU 路径；normal/view bias 已按 HDRP `ProbeVolume.hlsl` 语义接入 deferred/forward per-pixel（`u_apv_sampling`，默认 normal 0.05 m/view 0.1 m，可选按 `minDistanceBetweenProbes` 缩放；per-instance 仍在实体原点无 bias）；sky shading direction 已接入 deferred/forward per-pixel（从插值后 sky occlusion L1 的 `(x,y,z)` 求方向，零长度回退几何法线，`u_apv_sampling.w` 控制）；跨 brick/level blend 已接入 deferred/forward per-pixel（仅 level transition 的最近 brick 面，按 probe spacing 平滑混合；同 level 边界跳过，`volumeParams.w` 控制）；bake-time denoise 已接入（有效 probe 的距离加权空间平滑，默认关闭，`denoiseIterations/denoiseDistance/denoiseStrength` 控制）；bake-time probe occlusion 已接入（最多 4 个 `occlusionMaskChannel` 的 mixed light 逐 probe shadow ray 可见度，swizzle 到 4 通道，`.apv` 可选 section，forward/deferred per-pixel 应用）；APV debug view 已接入。Phase C 的 `sky=baked` 使用常量天空；Phase D 支持 `sky=occlusion` 的 L0/L1 visibility 与当前全局天空 SH 组合，环境贴图仍留后续。
 > 范围：T2-02 APV（Adaptive Probe Volume）；LPPV Phase 1 保留为 fallback。
 > 决策基线：
 > - APV 使用项目自有 `.apv` 二进制格式和自有烘焙器，不导入 Unity APV 资产；C04 的“Unity APV 资产导入”仍冻结。
@@ -14,7 +14,7 @@
 ### 1.1 当前状态
 
 - LPPV Phase 1 已接：`LightProbeVolume` 是 AABB + 均匀 SH 网格，导入时按实体原点三线性采样，写入 `unity_SHCoefficients`；动态实体由 `updateProxyVolumeProbeEntities` 重新采样（`src/ecs_lighting/probes.h/.cpp`）。
-- APV Phase A/B/C/D/E 已接：自有 `.apv` 格式/loader/采样、sidecar/导入、per-instance SH，BVH placement/`apv_bake` 工具，直接光/间接光/常量天空/材质 albedo+emissive 的 SH 烘焙，sky occlusion 烘焙、运行时组合、动态实体重采样和 fallback/stats，以及 CPU cell streaming（cell 级异步加载/卸载、引用计数、相机优先级、cell 偏移读取、卸载 fallback/重载重采样）。Phase F 已接 `gfx::Texture3D`、APV GPU brick pool/root indirection（`renderer/src/render/lighting/apv_gpu.*`）、`apv.sc` deferred per-pixel SH ambient、`FrameSettings::AdaptiveProbeVolume`，以及 `ApvCellStreamer`→bridge→GPU 的 resident-only cell residency streaming（`setApvStreamingVolumes`、`cellResident`、同 layout 增量上传/卸载/重载、free-list slot 复用与按 resident 数紧凑重建）；当前 opt-in，基础 forward APV 已接（base/normal-map variant/property texture，8-corner trilinear；mask/alpha/double-sided 由 runtime material flags 覆盖，property texture 路径同样支持 runtime normal/mask/double-sided/alpha）。Phase G L2 已接：`shBands=2` 时 `ApvGpuVolume` 携带 7 个 SH vec4，deferred 用可选 L2 3D texture（4 段）、forward 用 9 vec4/probe buffer；per-instance、deferred per-pixel 与 forward per-pixel 都使用同一组 L2 系数。Phase G 的 normal/view bias 已接：`u_apv_sampling` 携带 `(normalBias, viewBias, scaleByMinProbeDistance)`，采样位置按 `pos + normal * normalBias + viewDir * viewBias` 偏移（`viewDir` 为 surface→camera），并在 volume/cell/brick 边界判断前应用；默认值与 HDRP `ProbeVolumesOptions` 一致，per-instance CPU 路径不改。原阻塞项是 C04：Unity Lightmap/APV/Volume/DecalProjector 资产与烘焙依赖 Unity Editor，glTF 没有 APV 表示。
+- APV Phase A/B/C/D/E 已接：自有 `.apv` 格式/loader/采样、sidecar/导入、per-instance SH，BVH placement/`apv_bake` 工具，直接光/间接光/常量天空/材质 albedo+emissive 的 SH 烘焙，sky occlusion 烘焙、运行时组合、动态实体重采样和 fallback/stats，以及 CPU cell streaming（cell 级异步加载/卸载、引用计数、相机优先级、cell 偏移读取、卸载 fallback/重载重采样）。Phase F 已接 `gfx::Texture3D`、APV GPU brick pool/root indirection（`renderer/src/render/lighting/apv_gpu.*`）、`apv.sc` deferred per-pixel SH ambient、`FrameSettings::AdaptiveProbeVolume`，以及 `ApvCellStreamer`→bridge→GPU 的 resident-only cell residency streaming（`setApvStreamingVolumes`、`cellResident`、同 layout 增量上传/卸载/重载、free-list slot 复用与按 resident 数紧凑重建）；当前 opt-in，基础 forward APV 已接（base/normal-map variant/property texture，8-corner trilinear；mask/alpha/double-sided 由 runtime material flags 覆盖，property texture 路径同样支持 runtime normal/mask/double-sided/alpha）。Phase G L2 已接：`shBands=2` 时 `ApvGpuVolume` 携带 7 个 SH vec4，deferred 用可选 L2 3D texture（4 段）、forward 用 9 vec4/probe buffer；per-instance、deferred per-pixel 与 forward per-pixel 都使用同一组 L2 系数。Phase G 的 normal/view bias 已接：`u_apv_sampling` 携带 `(normalBias, viewBias, scaleByMinProbeDistance)`，采样位置按 `pos + normal * normalBias + viewDir * viewBias` 偏移（`viewDir` 为 surface→camera），并在 volume/cell/brick 边界判断前应用；默认值与 HDRP `ProbeVolumesOptions` 一致，per-instance CPU 路径不改。Phase G 的 sky shading direction 已接：`PipelineSettings::probeVolumeSkyShadingDirection` 默认 false，`u_apv_sampling.w` 控制；occlusion 仍按几何法线求 visibility，动态天空 SH 改为按 per-probe 方向求值，当前从插值后 sky occlusion L1 的 `(x,y,z)` 归一化得到方向，零长度回退法线；仅 deferred/forward per-pixel，per-instance CPU 不改。Phase G 的跨 brick/level blend 已接：root indirection 使用 cell 全局 finest-brick 坐标，shader 在相邻 brick level 不同的最近面按 `1-smoothstep` 混合当前与相邻 brick 的 irradiance，默认 `probeVolumeBrickBlend=true`，per-instance CPU 不变。Phase G 的 APV debug view 已接：新增 `DebugDisplayMode::ApvBrickLevel/ApvProbeValidity/ApvSkyOcclusion` 与 `debug_apv.fs` 全屏 pass，用深度重建世界位置，采样 root indirection/pool aux，按 brick level/validity/sky occlusion 着色；smoke 用 `--apv-debug=level|validity|sky` 驱动。Phase G 的 probe occlusion 4 灯已接：`bake.probeOcclusion` 对最多 4 个 `occlusionMaskChannel` 做逐 probe shadow ray，按 Unity `LightProbeOcclusion` swizzle 到 `.apv` 可选 unorm8 section；per-instance 写 `SHCoefficients::sh[7]`，forward/deferred per-pixel 写 `SurfaceData.shadowMask`。GPU 预算已接 `ApvGpuBudget`/`PipelineSettings::probeVolumeMaxBricks/probeVolumeMaxPoolBytes` 与 `FrameDiagnostics`。原阻塞项是 C04：Unity Lightmap/APV/Volume/DecalProjector 资产与烘焙依赖 Unity Editor，glTF 没有 APV 表示。
 - 现有渲染路径已经是 per-instance SH texel（`BuiltinMaterialPropertyUnity_SHCoefficients`，shader 读 `unity_SHCoefficients` texel 7–14），所以 per-instance APV 不需要新增 sampler/uniform/shader 变体。
 - `FrameSettingsField::AdaptiveProbeVolume` 和 `NormalizeReflectionProbeWithProbeVolume` 已存在，但 `supportProbeVolume=false` 时被 gate（`renderer/src/render/pipeline/frame_settings.cpp:758-759`）。
 
@@ -32,7 +32,7 @@
 - 不导入 Unity APV 资产、不解析 Unity `ProbeVolumeAsset`/`ProbeVolumeBakingSet` 二进制。
 - 不追求和 Unity APV 二进制兼容；只对齐概念和大致功能。
 - 不做 Unity Editor 集成、不在编辑器里编辑 probe volume。
-- v1 不做 probe adjustment volume、lighting scenario、rendering layer、probe occlusion 四灯、L2 默认烘焙。
+- v1 不做 probe adjustment volume、lighting scenario、rendering layer、L2 默认烘焙；probe occlusion 四灯已在 Phase G 补为可选 bake 输出。
 - per-pixel 不做 Unity 的完整 indirection entry/anti-leak 算法；先实现可验证的最小 per-pixel 采样，再按质量需求补。
 
 ## 2. 运行模式矩阵
@@ -85,7 +85,11 @@
           "dilationDistance": 2.0,
           "maxProbes": 500000,
           "seed": 1234,
-          "splitTriangleThreshold": 1
+          "splitTriangleThreshold": 1,
+          "denoiseIterations": 0,
+          "denoiseDistance": 0.0,
+          "denoiseStrength": 0.5,
+          "probeOcclusion": false
         }
       }
     ],
@@ -172,7 +176,7 @@ struct ApvHeader {
     uint64_t skyOcclusionOffset;     // 0 表示没有
     uint64_t supportOffset;          // 0 表示没有
     uint64_t contentHash;            // FNV-1a，hash 字段自身按 0 计算
-    uint64_t reserved1;
+    uint64_t probeOcclusionOffset;   // 0 表示没有；每 probe unorm8×4
 };
 static_assert(sizeof(ApvHeader) == 128);
 ```
@@ -185,7 +189,8 @@ static_assert(sizeof(ApvHeader) == 128);
 | 1 | `HasSkyOcclusion` | SkyOcclusion section 存在 |
 | 2 | `HalfSH` | 保留，v1 为 0（float32） |
 | 3 | `HasL2` | `shBands=2` 的镜像位，便于快速判断 |
-| 4..31 | reserved | 必须为 0 |
+| 4 | `HasProbeOcclusion` | ProbeOcclusion section 存在（每 probe 4 个 light channel） |
+| 5..31 | reserved | 必须为 0 |
 
 #### CellDesc
 
@@ -358,7 +363,15 @@ SH_final   = SH_static + combine(skyOcclusion, skySH)
 - `skyOcclusionSamples=2048` 默认；空 BVH 直接写 `(1,0,0,0)`，避免采样噪声。
 - 参考 Unity `ProbeVolume.hlsl:705-718`（`EvalSHSkyOcclusion`）和 `ProbeGIBaking.SkyOcclusion.cs`。
 
-### 4.8 序列化与确定性
+### 4.8 Probe occlusion 四灯（Phase G）
+
+- 参考 Unity APV 的 `LightProbeOcclusion`/`occlusionMaskChannel`：每个 probe 存 4 个 `[0,1]` visibility，按 `light.occlusionMaskChannel`（0..3）swizzle；没有 light 占用的 channel 填 1（neutral），避免把未参与 shadow mask 的灯完全压黑。
+- sidecar `bake.probeOcclusion=true` 时启用；bake light 需带 `occlusionMaskChannel`，重复 channel 报错。与 Unity 一致，只对有效 probe 烘焙；invalid probe 通过 dilation 补，未补的保持 neutral。
+- directional/point/spot 从 probe 位置向灯做 BVH shadow ray（point/spot 超 range 或 spot 超 cone 时返回 1）；area 用 8 个面积采样点求可见比例。统计 `probeOcclusionRays/probeOcclusionProbes`；默认关闭，既有 bake 输出不变。
+- `.apv` 新增可选 `ProbeOcclusion` section：每 probe 4×unorm8，`ApvFlagHasProbeOcclusion` + `probeOcclusionOffset`；loader/lod cell streaming/序列化/校验同步支持。
+- GPU forward buffer 每 probe 增加 1 个 vec4（stride 9→10 vec4）；`u_apv_occlusion.x` 表示数据可用。per-instance CPU 采样把 APV occlusion 写入 `SHCoefficients::sh[7]`（Unity `unity_ProbesOcclusion` texel）；forward APV 在 light loop 前写入 `SurfaceData.shadowMask`，deferred 在 `GBufferLightmap` 的 SH 分支写同一 mask，再由 `light_loop.sc` 按 `occlusionMaskChannel` 选择；`--apv-occlusion` smoke 使用 sun channel 2。
+
+### 4.9 序列化与确定性
 
 - cell 按 `coord` 稳定排序（x fastest、再 y、再 z）。
 - brick 按 `level desc, z, y, x` 稳定排序。
@@ -377,7 +390,7 @@ apv_bake --scene <scene.gltf> --sidecar <scene.hdrp.json>
          [--constant-sh <r,g,b>]
 ```
 
-`--validate-only` 只加载并校验已有 `.apv`，不需要 `--scene`；`--force` 覆盖已有输出，否则跳过；`--jobs` 暂为预留；`--samples/--bounces` 覆盖 sidecar `bake`；`--sky-color` 默认 `0.5,0.5,0.5`、`--sky-intensity` 默认 `1`；`--constant-sh` 显式关闭光照烘焙并写常数 SH，用于 Phase B 回归/fixture。
+`--validate-only` 只加载并校验已有 `.apv`，不需要 `--scene`；`--force` 覆盖已有输出，否则跳过；`--jobs` 暂为预留；`--samples/--bounces/--max-probes/--probe-occlusion` 覆盖 sidecar `bake`；`--sky-color` 默认 `0.5,0.5,0.5`、`--sky-intensity` 默认 `1`；`--constant-sh` 显式关闭光照烘焙并写常数 SH，用于 Phase B 回归/fixture。
 
 `bakeApvPlacement` 保留 Phase B 常数路径；Phase C 通过 `bakeApvVolume(desc, bvh, const ApvBakeLighting&, ...)` 接收灯光/常量天空/材质输入。
 
@@ -392,11 +405,15 @@ apv_bake --scene <scene.gltf> --sidecar <scene.hdrp.json>
   "maxProbes": 500000,
   "seed": 1234,
   "splitTriangleThreshold": 1,
-  "skyOcclusionSamples": 2048
+  "skyOcclusionSamples": 2048,
+  "denoiseIterations": 0,
+  "denoiseDistance": 0.0,
+  "denoiseStrength": 0.5,
+  "probeOcclusion": false
 }
 ```
 
-输出 stats：cells/bricks/probes/unique/valid/invalid/dilated/offsets/sharedSlots、bake 秒数、文件字节数、contentHash；`rootBudgetExceeded`/`budgetLimited` 走 stderr warning。
+输出 stats：cells/bricks/probes/unique/valid/invalid/dilated/denoised/denoiseSamples/probeOcclusionRays/probeOcclusionProbes/offsets/sharedSlots、bake 秒数、文件字节数、contentHash；`rootBudgetExceeded`/`budgetLimited` 走 stderr warning。
 
 ## 5. 运行时
 
@@ -461,9 +478,12 @@ Shader / pass：
 - `FrameSettingsField::AdaptiveProbeVolume` + `PipelineSettings::supportProbeVolume` gate；无数据/关闭时绑定 fallback 3D texture，走原 per-instance SH，smoke 对常量 APV 验证 0 diff。
 - `--probe=apv --apv-per-pixel --deferred` 是 deferred opt-in smoke；`--apv-forward` 无 `--deferred` 时驱动 forward APV；`--apv-gradient` 只用于测试体积内梯度，`--apv-l2` 使用 `shBands=2` fixture 驱动 L2，`--apv-streaming` 用真实 3-cell `.apv` 文件驱动连续加载、部分卸载、槽位复用、紧凑重建和空 resident 释放/重载。
 - normal/view bias 参考 HDRP `ProbeVolume.hlsl`：`biasedPosWS = posWS + normalWS * normalBias + viewDirWS * viewBias`，`viewDirWS` 是 surface→camera（本项目的 `viewWS` 归一化）；`PipelineSettings` 新增 `probeVolumeNormalBias`（默认 0.05）、`probeVolumeViewBias`（默认 0.1）与 `probeVolumeScaleBiasWithMinProbeDistance`（默认 false），smoke 可用 `--apv-normal-bias/--apv-view-bias/--apv-bias-scale` 覆盖；只影响 per-pixel GPU 路径，per-instance CPU 采样仍按实体原点。
+- sky shading direction 参考 HDRP `EvaluateOccludedSky`：occlusion 仍按几何法线 `N` 求 visibility，动态天空 SH 改为按 per-probe sky direction 求值；当前从插值后 sky occlusion L1 的 `(x,y,z)` 归一化得到方向，零长度回退 `N`，不引入 bake-time direction index table。`PipelineSettings::probeVolumeSkyShadingDirection` 默认 false，`u_apv_sampling.w` 控制；smoke 用 `--apv-sky` 生成渐变 sky occlusion fixture 和 64×32 synthetic equirect TGA，`--apv-sky-direction` 打开方向求值；只影响 deferred/forward per-pixel。
+- cross-brick/level blend：GPU root indirection 改用 cell 全局 finest-brick 坐标（`cellCoord * 3^S + local`），避免多 cell 采样误读 cell0。per-pixel 在包含点的 brick 最近面附近检测相邻 root brick；仅当 `level/slot` 不同时，按当前 brick 的 probe spacing 用 `1 - smoothstep(0, spacing, distance)` 采样并混合相邻 brick 的 irradiance，结果与当前 irradiance 归一化；同 level/同 slot 边界跳过。`PipelineSettings::probeVolumeBrickBlend` 默认 true，经 `volumeParams.w` 下发；per-instance CPU 采样不变。smoke 新增 `--apv-brick-blend`（53 bricks/3392 probes 混合 level fixture）、`--apv-no-brick-blend` 和 `--apv-multi-cell`（2 cells/128 probes）。
+- APV debug view：新增 `debug_apv.fs` 全屏 pass（`PassId::DebugAPV`），在 presentation 阶段用 depth 重建 world position，绑定 APV pool aux 与 root index buffer；三种模式分别显示 brick subdivision level（按 level 调色 + brick 起始坐标 checker）、probe validity（绿/黄/红）和 sky occlusion（L0 visibility × L1 gradient 调色）。`DebugDisplayMode` 新增 `ApvBrickLevel/ApvProbeValidity/ApvSkyOcclusion` 并出现在 DebugUI 列表中；smoke 用 `--apv-debug=level|validity|sky`，要求 `--probe=apv --apv-per-pixel`。
 - `--apv-streaming` 依次请求 cell0/1/2，卸载 cell0 后重载以复用 free slot，再卸载 cell1/2 触发 defrag，最后卸载全部触发 pool 释放并重载 cell0；D3D11/Vulkan 均得到 `revision=10 loads=5 unloads=4 loadedCells=1 stage=10 residentBricks=1 slots=1 reuses=2 defrags=3`、`resource-live live=0 leaked=0`，最终截图与非流式 per-pixel **0 diff**。
 
-后续项：probe occlusion、sky shading direction、跨 brick/level blend、denoise、debug view、性能预算；L2 已覆盖 per-instance/deferred/forward（APV property texture 与非 APV property texture 路径一致）；normal/view bias 已覆盖 deferred/forward per-pixel（per-instance 仍在实体原点采样）。
+后续项：更大规模性能压测/动态 allocator；probe occlusion 与预算门禁已完成；L2 已覆盖 per-instance/deferred/forward（APV property texture 与非 APV property texture 路径一致）；normal/view bias、sky shading direction 与跨 brick/level blend 已覆盖 deferred/forward per-pixel（per-instance 仍在实体原点采样，sky direction 当前是 L1 方向近似而非 HDRP bake-time direction table）；APV debug view 走独立 fullscreen pass，显示 brick level/probe validity/sky occlusion。
 
 ### 5.3 Fallback 链
 
@@ -507,7 +527,7 @@ fallback 必须可观测：`ApvUpdateStats` 记录 `sampled / fallbacks / invali
 | per-pixel GPU pool | `renderer/src/render/lighting/apv_gpu.h/.cpp`、`render_scene.h`、`ecs_render_scene.*` | brick pool、root indirection、volume DTO、`setApvVolumes` |
 | per-pixel shader | `renderer/shaders/lighting/apv.sc`、`deferred_sh_ambient.fs.sc`、`direct_lighting.sc` | APV irradiance、sky occlusion 组合、deferred SH ambient |
 | per-pixel uniforms | `renderer/config/uniforms/apv.idl` | pool/indirection/volume 参数 |
-| 配置 | `renderer/src/render/pipeline/pipeline_settings.*`、`frame_settings.*`、`renderer/config/pipeline.json` | `supportProbeVolume`、`AdaptiveProbeVolume` |
+| 配置 | `renderer/src/render/pipeline/pipeline_settings.*`、`frame_settings.*`、`renderer/config/pipeline.json` | `supportProbeVolume`、`AdaptiveProbeVolume`、`probeVolumeBrickBlend`、`probeVolumeSkyShadingDirection` |
 | 测试 | `tests/ecs_lighting/test_apv.cpp`、`tests/ecs_lighting/test_apv_bake.cpp`、`tests/ecs_lighting/test_apv_light.cpp`、`tools/ecs_render_smoke.cpp`、`tools/ci_regression.ps1` | 单测/smoke/CI |
 
 ## 7. 阶段计划
@@ -577,7 +597,8 @@ Phase A/C 完成时只消费 `sky=baked` 的静态 SH；Phase D 已补齐 `sky=o
 
 - 空 BVH 且无光源时使用常量天空快路径，不产生 path ray。
 - 方向光 SH 是近似投影：L1 峰值约 `0.75L`，L2 约 `1.06L` 且背向有 ringing；验收使用容差，不把 SH 当作精确 clamped-cosine。
-- 环境贴图、denoise、Russian roulette 暂不实现；间接光固定采样数/bounce 数保证确定性。
+- 环境贴图、Russian roulette 暂不实现；间接光固定采样数/bounce 数保证确定性。
+- bake-time denoise 已在 Phase G 实现：对有效 unique probes 按 26 邻域/距离加权平滑 SH 与 sky occlusion，常数场保持不变；`denoiseIterations=0` 默认关闭，`denoiseDistance=0` 时按 `3 * minDistanceBetweenProbes` 自动取邻域半径，`denoiseStrength` 限制在 `[0,1]`。
 - CPU 烘焙目前单线程，`--jobs` 仍预留。
 
 验收（已通过）：
@@ -639,7 +660,8 @@ Phase A/C 完成时只消费 `sky=baked` 的静态 SH；Phase D 已补齐 `sky=o
 - 接入 `Deferred SH Ambient`；`FrameSettingsField::AdaptiveProbeVolume` gate；
 - `ApvCellStreamer::volumeInfo/volumeName/loadedCellPayload` 与 `EcsRenderSceneBridge::setApvStreamingVolumes`；`ApvGpuVolume::cellResident` 表达 cell 驻留；
 - `ApvGpu` 同 layout 时复用 pool，按 resident cell 增量上传 3D texture 与 root entry，卸载清零 root，重载恢复；
-- `ApvGpu` pool 只按 resident bricks 分配 slots；卸载释放 free slot，重载复用；resident 超出容量或利用率 ≤25% 时按 resident 数紧凑重建，空 resident 释放 pool；`ApvGpuStats`/`FrameDiagnostics` 增加 `residentBricks/slotCapacity/slotReuses/slotDefrags`；
+- GPU 预算门禁：`ApvGpuBudget` 默认 maxVolumes=8、maxBricks=8192、maxRootEntries=4M、maxPoolBytes=256 MiB；`PipelineSettings::probeVolumeMaxBricks/probeVolumeMaxPoolBytes` 下发，`ApvGpu::setBudget` 变更时强制重建；超预算返回明确错误并释放 pool，`FrameDiagnostics` 输出实际/预算字节、brick budget、occlusion 与 `apvUpdateMs`。bake 侧 `maxProbes` 已作为 probe 预算，CLI `--max-probes` 可覆盖。`--apv-max-pool-bytes=1` smoke 验证拒绝路径。
+- ApvGpu pool 只按 resident bricks 分配 slots；卸载释放 free slot，重载复用；resident 超出容量或利用率 ≤25% 时按 resident 数紧凑重建，空 resident 释放 pool；`ApvGpuStats`/`FrameDiagnostics` 增加 `residentBricks/slotCapacity/slotReuses/slotDefrags`；
 - `EcsRenderSceneBridge::setApvVolumes` 与 smoke `--probe=apv --apv-per-pixel --deferred`；无数据/常量 APV 回退 0 diff，D3D11/Vulkan 截图 0 diff；
 - forward APV：`ApvGpu::updateForwardBuffer` root+probe data buffer、`apv_buffer.sc` 4³ probe 8-corner trilinear、`--apv-forward` smoke；D3D11/Vulkan 常量 APV 0 diff，梯度 APV forward 相对 deferred 442 px / max1 / mean0.002645、相对 per-instance 1506 px / max1 / mean0.010527，`apvForwardDraws=1`；
 - smoke `--apv-streaming` 使用 3-cell `.apv` 文件，异步加载 cell0/1/2 → 卸载/重载 cell0 → 卸载 cell1/2 触发 defrag → 释放全部并重载 cell0。
@@ -648,24 +670,29 @@ Phase A/C 完成时只消费 `sky=baked` 的静态 SH；Phase D 已补齐 `sky=o
 
 - 常数 APV：per-instance vs per-pixel D3D11/Vulkan **0 diff**；梯度 APV smoke 有像素差异（当前 fixture 物体很小，差异有限）；无 APV/关闭 FrameSettings 回退 0 diff；
 - `--apv-streaming`：3-cell 流式最终与非流式 per-pixel **0 diff**；D3D11/Vulkan 均 `revision=10 loads=5 unloads=4 loadedCells=1 stage=10 residentBricks=1 slots=1 reuses=2 defrags=3`、`resource-live live=0 leaked=0`；中途 resident=0 时 pool 释放，重载恢复 `resident=1`；
-- Forward APV 当前覆盖 base 与 normal-map material variant/property texture 的 opaque lit 对象，采样为 **4³ probe 8-corner trilinear**；mask map、alpha clip、double-sided 通过 `u_object_lightLayerMask.z` runtime flags（normal bit=2、double-sided bit=1）覆盖，property texture 的 APV 与非 APV 路径都支持 runtime normal/mask/double-sided/alpha；lightmap、unlit、transparent 回退 per-instance。contact shadow 已在 APV forward 变体接线，PCSS/point raw sampler 仍关闭；当前 APV smoke fixture 的 contact on/off 仍为 0 diff（fixture 没有产生非零 contact mask），仅证明资源/define 管线可运行；L2 已接入 per-instance/deferred/forward；normal/view bias 已接入 deferred/forward per-pixel（HDRP 默认值与可选 min-distance scale），per-instance 仍在实体原点采样；跨 brick/level blend、GPU allocator 的碎片/预算策略仍待做；
+- Forward APV 当前覆盖 base 与 normal-map material variant/property texture 的 opaque lit 对象，采样为 **4³ probe 8-corner trilinear**；mask map、alpha clip、double-sided 通过 `u_object_lightLayerMask.z` runtime flags（normal bit=2、double-sided bit=1）覆盖，property texture 的 APV 与非 APV 路径都支持 runtime normal/mask/double-sided/alpha；lightmap、unlit、transparent 回退 per-instance。contact shadow 已在 APV forward 变体接线，PCSS/point raw sampler 仍关闭；当前 APV smoke fixture 的 contact on/off 仍为 0 diff（fixture 没有产生非零 contact mask），仅证明资源/define 管线可运行；L2 已接入 per-instance/deferred/forward；normal/view bias 已接入 deferred/forward per-pixel（HDRP 默认值与可选 min-distance scale），sky shading direction 与跨 brick/level blend 已接入 deferred/forward per-pixel（前者从 sky occlusion L1 派生方向，后者只在相邻 brick level 不同的最近面混合），per-instance 仍在实体原点采样；GPU allocator 已补 `maxBricks`/`maxPoolBytes` 预算拒绝与诊断，完整动态 allocator/碎片策略仍待做；
 - Forward APV 验证：D3D11/Vulkan 常量 APV **0 diff**、D3D11/Vulkan forward 梯度 **0 diff**；梯度 forward 相对 deferred 442 px / max1 / mean0.002645，相对 per-instance 1506 px / max1 / mean0.010527；`apvForwardDraws=1`；`--apv-forward --apv-streaming` 最终与非流式 **0 diff**，`resource-live live=0 leaked=0`；D3D11/Vulkan 下 mask/alpha/double-sided/mask+alpha/mask+double 及 property texture 的 base/normal/mask/alpha/double 组合 APV vs per-instance 均 **0 diff**；新增 smoke `--contact-shadows` 仅用于打开 contact 路径；
 - Forward APV normal-map：D3D11/Vulkan normal-map gradient **0 diff**，normal-map APV 相对 base APV 均 **2990 px / max3 / mean0.103495**，相对 per-instance **2990 px / max3 / mean0.109589**；`forwardDraws=1`；normal-map 常量 APV D3D11/Vulkan **0 diff**，normal-map streaming 最终与非流式 **0 diff**；
 - Phase G L2：D3D11/Vulkan `--apv-l2` 常数 per-instance vs forward/deferred per-pixel **0 diff**；L2 property texture/alpha 与 normal-map 路径通过；L2 streaming 最终与非流式 **0 diff**；梯度 fixture L1/L2 有像素差异（D3D/VK 均 1834 px / max1 / mean0.013131 forward，deferred 2125 px / max1 / mean0.015249）；L2 normal-map instance/pixel 仅 763 px / max1 精度差异；`apv_gpu ... bytes=9216`、`resource-live live=0 leaked=0`；
 - Phase G normal/view bias：D3D11/Vulkan 梯度 forward default bias vs zero **597 px / max1 / mean0.010365**；default vs strong(1,1) **2990 px / max2 / mean0.059392**；strong D3D11/Vulkan **0 diff**；normal-map strong 与 property+alpha L2 strong 双后端 **0 diff**；常数 L2 per-instance/forward/deferred 仍 **0 diff**；`--apv-bias-scale` 与按 fixture minDistance=0.5 手算值输出 **0 diff**；`resource-live live=0 leaked=0`；
-- 当前最多 8 volumes/8192 bricks；未跑 1080p 60fps/1M 压力。
-- 回归：`ecs_graphics_tests` **306 cases / 32,226 assertions**、`hbg_tests` **283 cases / 40,743 assertions**、shader manifest 当前 876/876；APV 子集 **37 cases / 15,368 assertions**。D3D forward APV DXBC 编译受本机 shaderc/fxc 慢速影响，增量 APV 8 个输出（jobs=3）约 1507 秒，L2 重编 APV 8 个输出约 1575 秒，property base/alpha 单文件约 656/555 秒，buffer 约 476/208 秒。
+- Phase G sky shading direction：D3D11/Vulkan 梯度 forward off/on **2175 px / max1 / mean0.037760**，deferred **2279 px / max1 / mean0.039566**；direction on 与 off 均双后端 **0 diff**，`resource-live live=0 leaked=0`；fixture 使用 synthetic 64×32 equirect TGA（intensity=4）和渐变 sky occlusion；per-instance CPU 未启用该路径；
+- Phase G cross-brick/level blend：D3D11 forward blend on/off **735 px / max5 / mean5.778**，deferred **730 px / max5 / mean5.596**；blend on 与 off 均分别通过 D3D11/Vulkan **0 diff**；multi-cell（2 cells/2 bricks/128 probes）D3D11/Vulkan per-pixel **0 diff**；`resource-live live=0 leaked=0`。`forward_apv` 16 个输出约 1666s，`deferred_sh_ambient` 2 个输出约 10s；只跑 APV 定向 smoke，未跑全量。
+- Phase G APV debug view（320×180，5 帧）：`--apv-debug=level/validity/sky` 在 D3D11 均输出 **2990** 个非黑 APV 像素，`apv_debug view=0/1/2`；level 模式 D3D11/Vulkan **0 diff**；validity/sky 的 D3D11 输出分别覆盖 2990 个 APV 像素；`resource-live live=0 leaked=0`。新增 `debug_apv` shader 2 个输出，manifest **878/878**，`build.zip` **882 entries**；hobi render lane **118/120** 通过，2 个失败为既有 `hbn.render.planar_volume_*` golden 缺失（非 APV）。
+- Phase G bake-time denoise：常数 APV 场在 2 次迭代/强度 0.75 下保持原值（误差 <1e-5）；点光+cube 场景 `denoisedProbes>0`、`denoiseSamples>0` 且邻域 probe 亮度 variation 下降；sidecar 解析 `denoiseIterations/denoiseDistance/denoiseStrength`；APV 单测 **39 cases / 17,433 assertions** 通过。默认 `denoiseIterations=0`，未改变既有 bake 输出。
+- Phase G probe occlusion 4 灯（320×180，5 帧）：D3D11 forward `--apv-occlusion` on/off **2990 px / max16 / mean0.726736**，deferred **2990 px / max16 / mean0.744039**；D3D11/Vulkan on 截图 **0 diff**，property path D3D11/Vulkan **0 diff**，均 `resource-live live=0 leaked=0`。bake/format/sidecar 单测覆盖 4 channel swizzle、rainbow wall shadow、unorm8 round-trip；`--apv-max-pool-bytes=1` 验证超预算输出 `APV GPU pool exceeds the byte budget` 且 `apv_gpu active=0`。
+- 默认预算 8 volumes/8192 bricks/256 MiB pool（可经 PipelineSettings 调整）；未跑 1080p 60fps/1M 压力。
+- 回归：本轮只跑相关测试，未跑全量 smoke：APV 子集 **43 cases / 40,942 assertions**；`hbg_tests` 的 `PipelineSettings APV*` **1/23** 与 `ApvGpu rejects invalid budgets` **1/4**；`gbuffer_lightmap` 4 个变体 2.8s，`forward_apv` 16 个变体（7 编译/9 缓存）1158.8s；manifest **878/878**，`build.zip` **882 entries / 0 empty**。D3D forward APV DXBC 编译受本机 shaderc/fxc 慢速影响：上轮 16 个输出 jobs=8 约 1666 秒，本轮约 1159 秒；deferred 2 个输出约 10 秒。
 
 ### Phase G：质量与扩展
 
 - L2（`shBands=2`）——已完成：per-instance/deferred/forward GPU、property texture/alpha、streaming；
 - normal/view bias——已完成（HDRP `ProbeVolume.hlsl` 语义，deferred/forward per-pixel；`u_apv_sampling`；默认 0.05/0.1，可选按 min probe distance 缩放）；
-- probe occlusion 4 灯；
-- sky shading direction；
-- cross-level/邻接 brick 边界 blend；
-- denoise；
-- debug view：cell/brick/probe/sky occlusion；
-- 更大 `maxProbes`/预算策略。
+- sky shading direction——已完成（deferred/forward per-pixel；occlusion 按 N，sky SH 按插值后 sky occlusion L1 方向求值；`u_apv_sampling.w`；当前为 L1 近似）；
+- probe occlusion 4 灯——已完成（bake 逐 probe 4 channel visibility；`.apv` 可选 section；forward/deferred per-pixel；`--probe-occlusion`/`--apv-occlusion`）；
+- cross-level/邻接 brick 边界 blend——已完成（最近面单邻居混合）；
+- denoise——已完成（bake-time，有效 unique probe 的距离加权 SH/sky occlusion 平滑；默认关闭；`--denoise-iterations/--denoise-distance/--denoise-strength`）；
+- debug view——已完成：APV brick level / probe validity / sky occlusion 三个全屏模式；
+- 预算策略——已完成：bake `maxProbes`/`--max-probes`；GPU `probeVolumeMaxBricks`/`probeVolumeMaxPoolBytes`、`ApvGpuBudget`、超预算拒绝与 `FrameDiagnostics` 字节/砖数/更新耗时；更大规模性能压测仍待做。
 
 ## 8. 测试与验收
 
@@ -675,7 +702,7 @@ Phase A/C 完成时只消费 `sky=baked` 的静态 SH；Phase D 已补齐 `sky=o
 - `validateApvVolume`：cellCounts、probeCount、brick 覆盖/重叠/level、SH finite、hash；
 - `sampleApvVolumeSH`：常数、线性梯度、brick 边界、cell 边界、invalid fallback、越界；
 - `updateApvProbeEntities`：移动/静止/天空变化 patch 计数；Phase D 已覆盖 `moveEpsilon`/sky revision/ambient+LPPV fallback；
-- `apv_bake`：细分、去重、determinism、dilation、virtual offset（Phase B）、sky occlusion/static SH 分离与 baked 对照（Phase D）。
+- `apv_bake`：细分、去重、determinism、dilation、virtual offset（Phase B）、sky occlusion/static SH 分离与 baked 对照（Phase D）、denoise 常数保持/统计与几何邻域平滑、probe occlusion 4 灯 swizzle/墙面遮挡/序列化（Phase G）。
 
 ### 8.2 渲染/smoke
 
@@ -703,6 +730,7 @@ Phase A/C 完成时只消费 `sky=baked` 的静态 SH；Phase D 已补齐 `sky=o
 | per-pixel 需要 Texture3D | gfx 层当前不支持 | Phase F 已补 Texture3D；当前用 2 张 packed 3D texture（SH 3 段/aux 2 段），L2 额外按需一张 4 段 3D texture |
 | per-pixel shader/perf | 1080p 60fps 风险 | 先 per-instance；per-pixel 单独性能门禁 |
 | sky occlusion 组合是近似 | 与 Unity 有差异 | Phase D 已用 L0/L1 moments；常量天空精确，非恒定 sky SH 用固定方向采样投影；用 baked 对照 |
+| sky shading direction 是 L1 近似 | 与 HDRP bake-time direction index 有差异 | 当前从插值后 SkyOcclusion `(x,y,z)` 归一化，零长度回退法线；先只覆盖 per-pixel，后续可补 bake-time direction section 与 CPU 路径 |
 | `.apv` 数据量大 | 大场景内存/IO | L1 默认、half/压缩、Phase E CPU cell streaming 与 Phase F resident-only GPU residency/slot 复用已接；unique probe table/GPU 预算后续 |
 | CPU per-instance 采样 | 1M 动态实体开销 | 只更新移动实体；空间索引；批处理 |
 | 大物体无梯度 | per-instance 质量限制 | 静态用 lightmap；动态拆实例；per-pixel opt-in |
@@ -718,7 +746,7 @@ Phase A/C 完成时只消费 `sky=baked` 的静态 SH；Phase D 已补齐 `sky=o
 5. per-pixel 用 Texture3D 还是 structured buffer？Phase F deferred 用 2 张 packed Texture3D（L2 另有按需 4 段 texture）+ `Buffer<uint>` root；forward 用 `Buffer<float>` root+probe data，并按 4³ probe 网格做 8-corner trilinear。
 6. `.apv` 是否支持 inline JSON（小场景/单测）还是只支持二进制？建议二进制 + 测试工具生成。
 7. 是否把 APV cell 作为 chunk-owned 资产？建议 Phase E 先全局 volume，Phase F/后续再 chunk-owned。
-8. L2/probe occlusion/sky shading direction 的优先级。
+8. probe occlusion 已落 bake-time 四 channel 与 forward/deferred per-pixel；最大 4 灯由 shadow mask channel 约束；denoise 已落 bake-time，运行时 denoise/时间滤波仍待评估。
 
 ## 10. 文档/决策同步状态
 
@@ -747,4 +775,4 @@ Phase A 已完成，对应第一个切片：
 4. `ProbeUsage::AdaptiveProbeVolume` + sidecar 解析 + 导入写 SH；已完成。
 5. 单测 + `--probe=apv` smoke；已完成。
 
-Phase A 把“格式、采样、per-instance SH、fallback”闭环；Phase B 已把 fixture 替换为真实 placement 烘焙输出；Phase C 已把常数 SH 替换为直接光/间接光/常量天空/材质的 SH；Phase D 已补 sky occlusion/动态实体/fallback；Phase E 已补 CPU cell streaming/卸载 fallback；Phase F 已补 deferred per-pixel GPU pool、resident-only GPU cell residency、slot free-list 复用与紧凑重建/defrag，以及基础 forward per-pixel（buffer、4³ probe 8-corner trilinear、base+normal-map 变体、runtime mask/alpha/double-sided；property texture 与非 APV property texture 路径一致）；Phase G 已补 L2 的 per-instance/deferred/forward/property/streaming 路径，以及 normal/view bias（deferred/forward per-pixel）。
+Phase A 把“格式、采样、per-instance SH、fallback”闭环；Phase B 已把 fixture 替换为真实 placement 烘焙输出；Phase C 已把常数 SH 替换为直接光/间接光/常量天空/材质的 SH；Phase D 已补 sky occlusion/动态实体/fallback；Phase E 已补 CPU cell streaming/卸载 fallback；Phase F 已补 deferred per-pixel GPU pool、resident-only GPU cell residency、slot free-list 复用与紧凑重建/defrag，以及基础 forward per-pixel（buffer、4³ probe 8-corner trilinear、base+normal-map 变体、runtime mask/alpha/double-sided；property texture 与非 APV property texture 路径一致）；Phase G 已补 L2 的 per-instance/deferred/forward/property/streaming 路径、normal/view bias 与 sky shading direction（后两者 deferred/forward per-pixel）。

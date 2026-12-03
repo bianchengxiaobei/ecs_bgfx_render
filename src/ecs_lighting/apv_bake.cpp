@@ -316,6 +316,135 @@ ecs::SHCoefficients weightedAverageSH(
     return result;
 }
 
+void denoiseUniqueProbes(const std::vector<Vec3>& positions,
+                         const std::vector<std::uint8_t>& validity,
+                         std::vector<ecs::SHCoefficients>& sh,
+                         std::vector<Vec4>* skyOcclusion, const float distance,
+                         const std::uint32_t iterations, const float strength,
+                         ApvBakeStats& stats) {
+    if (iterations == 0 || distance <= 0.0f || sh.empty()) {
+        return;
+    }
+    const float cellSize = std::max(distance, 1.0e-4f);
+    std::unordered_map<ProbeKey, std::vector<std::uint32_t>, ProbeKeyHash> cells;
+    cells.reserve(sh.size());
+    for (std::size_t index = 0; index < positions.size(); ++index) {
+        if (validity[index] == 0) {
+            continue;
+        }
+        const Vec3& position = positions[index];
+        const ProbeKey key{floorCellValue(position.x, cellSize),
+                           floorCellValue(position.y, cellSize),
+                           floorCellValue(position.z, cellSize)};
+        cells[key].push_back(static_cast<std::uint32_t>(index));
+    }
+
+    std::vector<ecs::SHCoefficients> previousSH = sh;
+    std::vector<std::uint8_t> touched(sh.size(), 0);
+    std::vector<Vec4> previousSky;
+    if (skyOcclusion != nullptr) {
+        previousSky = *skyOcclusion;
+    }
+    for (std::uint32_t iteration = 0; iteration < iterations; ++iteration) {
+        bool changed = false;
+        for (std::size_t index = 0; index < positions.size(); ++index) {
+            if (validity[index] == 0) {
+                continue;
+            }
+            const Vec3& position = positions[index];
+            const ProbeKey center{floorCellValue(position.x, cellSize),
+                                  floorCellValue(position.y, cellSize),
+                                  floorCellValue(position.z, cellSize)};
+            const float selfWeight = 1.0f;
+            float totalWeight = selfWeight;
+            ecs::SHCoefficients sum = previousSH[index];
+            Vec4 skySum{};
+            if (skyOcclusion != nullptr) {
+                skySum = previousSky[index];
+            }
+            for (std::int32_t z = -1; z <= 1; ++z) {
+                for (std::int32_t y = -1; y <= 1; ++y) {
+                    for (std::int32_t x = -1; x <= 1; ++x) {
+                        const ProbeKey key{center.x + x, center.y + y, center.z + z};
+                        const auto it = cells.find(key);
+                        if (it == cells.end()) {
+                            continue;
+                        }
+                        for (const std::uint32_t donor : it->second) {
+                            if (donor == index) {
+                                continue;
+                            }
+                            const float donorDistance =
+                                length(positions[donor] - position);
+                            if (donorDistance > distance) {
+                                continue;
+                            }
+                            const float weight =
+                                std::max(1.0e-4f, 1.0f - donorDistance / distance);
+                            totalWeight += weight;
+                            ++stats.denoiseSamples;
+                            for (std::size_t coefficient = 0;
+                                 coefficient < sum.sh.size(); ++coefficient) {
+                                const Vec4& value = previousSH[donor].sh[coefficient];
+                                Vec4& destination = sum.sh[coefficient];
+                                destination.x += value.x * weight;
+                                destination.y += value.y * weight;
+                                destination.z += value.z * weight;
+                                destination.w += value.w * weight;
+                            }
+                            if (skyOcclusion != nullptr) {
+                                const Vec4& value = previousSky[donor];
+                                skySum.x += value.x * weight;
+                                skySum.y += value.y * weight;
+                                skySum.z += value.z * weight;
+                                skySum.w += value.w * weight;
+                            }
+                        }
+                    }
+                }
+            }
+            const float neighborFraction = 1.0f - selfWeight / totalWeight;
+            const float blend = std::clamp(strength * neighborFraction, 0.0f, 1.0f);
+            if (blend <= 0.0f) {
+                continue;
+            }
+            touched[index] = 1;
+            const float inverse = 1.0f / totalWeight;
+            for (std::size_t coefficient = 0; coefficient < sh[index].sh.size();
+                 ++coefficient) {
+                const Vec4& current = previousSH[index].sh[coefficient];
+                const Vec4& average = sum.sh[coefficient];
+                Vec4& destination = sh[index].sh[coefficient];
+                destination.x = current.x + (average.x * inverse - current.x) * blend;
+                destination.y = current.y + (average.y * inverse - current.y) * blend;
+                destination.z = current.z + (average.z * inverse - current.z) * blend;
+                destination.w = current.w + (average.w * inverse - current.w) * blend;
+            }
+            if (skyOcclusion != nullptr) {
+                const Vec4& current = previousSky[index];
+                Vec4& destination = (*skyOcclusion)[index];
+                destination.x = current.x + (skySum.x * inverse - current.x) * blend;
+                destination.y = current.y + (skySum.y * inverse - current.y) * blend;
+                destination.z = current.z + (skySum.z * inverse - current.z) * blend;
+                destination.w = current.w + (skySum.w * inverse - current.w) * blend;
+            }
+            changed = true;
+        }
+        if (!changed) {
+            break;
+        }
+        previousSH = sh;
+        if (skyOcclusion != nullptr) {
+            previousSky = *skyOcclusion;
+        }
+    }
+    for (std::size_t index = 0; index < positions.size(); ++index) {
+        if (validity[index] != 0 && touched[index] != 0) {
+            ++stats.denoisedProbes;
+        }
+    }
+}
+
 constexpr float kLightEpsilon = 1.0e-4f;
 constexpr std::uint32_t kAreaLightSamples = 8;
 
@@ -481,6 +610,97 @@ float spotAttenuation(const float cosTheta, const float cosOuter, const float co
     const float denominator = std::max(cosInner - cosOuter, 1.0e-4f);
     const float t = std::clamp((cosTheta - cosOuter) / denominator, 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
+}
+
+Vec3 sampleAreaLight(const ApvBakeLight& light, Rng& rng);
+
+float lightOcclusionAt(const Vec3& position, const ApvBakeLight& light,
+                       const ApvBvh& bvh, Rng& rng, ApvBakeStats& stats) {
+    if (light.type == ApvBakeLightType::Area) {
+        const Vec3 forward = lightSpotForward(light);
+        float visible = 0.0f;
+        for (std::uint32_t sample = 0; sample < kAreaLightSamples; ++sample) {
+            const Vec3 samplePosition = sampleAreaLight(light, rng);
+            const Vec3 toLight = samplePosition - position;
+            const float distanceSquared = dot(toLight, toLight);
+            if (distanceSquared <= kLightEpsilon * kLightEpsilon) {
+                continue;
+            }
+            const float distance = std::sqrt(distanceSquared);
+            const Vec3 direction = toLight * (1.0f / distance);
+            if (dot(forward, Vec3(-direction.x, -direction.y, -direction.z)) <= 0.0f) {
+                continue;
+            }
+            ++stats.probeOcclusionRays;
+            if (!bvh.occluded(position + direction * kLightEpsilon, direction,
+                              distance - kLightEpsilon)) {
+                visible += 1.0f / static_cast<float>(kAreaLightSamples);
+            }
+        }
+        return std::clamp(visible, 0.0f, 1.0f);
+    }
+
+    Vec3 direction;
+    float distance = std::numeric_limits<float>::infinity();
+    if (light.type == ApvBakeLightType::Directional) {
+        direction = lightForward(light);
+    } else {
+        const Vec3 toLight = lightPosition(light) - position;
+        const float distanceSquared = dot(toLight, toLight);
+        if (distanceSquared <= kLightEpsilon * kLightEpsilon) {
+            return 1.0f;
+        }
+        distance = std::sqrt(distanceSquared);
+        direction = toLight * (1.0f / distance);
+        if (light.type == ApvBakeLightType::Point && distance > light.range) {
+            return 1.0f;
+        }
+        if (light.type == ApvBakeLightType::Spot) {
+            const float cosOuter = std::cos(light.outerConeAngle);
+            const float cosTheta =
+                dot(lightSpotForward(light),
+                    Vec3(-direction.x, -direction.y, -direction.z));
+            if (cosTheta < cosOuter) {
+                return 1.0f;
+            }
+        }
+    }
+
+    ++stats.probeOcclusionRays;
+    return bvh.occluded(position + direction * kLightEpsilon, direction,
+                        std::isfinite(distance) ? distance - kLightEpsilon
+                                                : std::numeric_limits<float>::infinity())
+               ? 0.0f
+               : 1.0f;
+}
+
+Vec4 bakeProbeOcclusionAt(const Vec3& position, const ApvBvh& bvh,
+                          const std::vector<ApvBakeLight>& lights, Rng& rng,
+                          ApvBakeStats& stats) {
+    Vec4 occlusion(1.0f, 1.0f, 1.0f, 1.0f);
+    for (const ApvBakeLight& light : lights) {
+        if (light.occlusionMaskChannel < 0 || light.occlusionMaskChannel > 3) {
+            continue;
+        }
+        const float visibility = lightOcclusionAt(position, light, bvh, rng, stats);
+        switch (light.occlusionMaskChannel) {
+        case 0:
+            occlusion.x = visibility;
+            break;
+        case 1:
+            occlusion.y = visibility;
+            break;
+        case 2:
+            occlusion.z = visibility;
+            break;
+        case 3:
+            occlusion.w = visibility;
+            break;
+        default:
+            break;
+        }
+    }
+    return occlusion;
 }
 
 Vec3 sampleAreaLight(const ApvBakeLight& light, Rng& rng) {
@@ -773,7 +993,17 @@ bool validateLighting(const ApvBakeLighting& lighting, std::string* error) {
         lighting.environment.skyIntensity < 0.0f) {
         return setError(error, "APV sky color and intensity must be finite and non-negative");
     }
+    std::array<bool, 4> occlusionChannels{};
     for (const ApvBakeLight& light : lighting.lights) {
+        if (light.occlusionMaskChannel < -1 || light.occlusionMaskChannel > 3) {
+            return setError(error, "APV bake light occlusionMaskChannel must be in [-1, 3]");
+        }
+        if (light.occlusionMaskChannel >= 0) {
+            if (occlusionChannels[static_cast<std::size_t>(light.occlusionMaskChannel)]) {
+                return setError(error, "APV bake lights contain duplicate occlusion channels");
+            }
+            occlusionChannels[static_cast<std::size_t>(light.occlusionMaskChannel)] = true;
+        }
         if (!finiteVec3(light.color) || !std::isfinite(light.intensity) ||
             !std::isfinite(light.range) || !std::isfinite(light.innerConeAngle) ||
             !std::isfinite(light.outerConeAngle) || !std::isfinite(light.areaWidth) ||
@@ -1110,14 +1340,22 @@ bool bakeApvVolumeInternal(const ApvVolumeDesc& desc, const ApvBvh& bvh,
     if (desc.sky == ApvSkyMode::Occlusion && desc.bake.skyOcclusionSamples == 0) {
         return setError(error, "APV sky occlusion samples must be greater than zero");
     }
+    if (desc.bake.probeOcclusion && lighting == nullptr) {
+        return setError(error, "APV probe occlusion baking requires lighting");
+    }
     if (desc.bake.maxProbes == 0) {
         return setError(error, "APV bake maxProbes must be greater than zero");
     }
     if (!std::isfinite(desc.bake.dilationDistance) ||
         desc.bake.dilationDistance < 0.0f ||
         !std::isfinite(desc.bake.virtualOffsetDistance) ||
-        desc.bake.virtualOffsetDistance < 0.0f) {
-        return setError(error, "APV bake distances must be finite and non-negative");
+        desc.bake.virtualOffsetDistance < 0.0f ||
+        !std::isfinite(desc.bake.denoiseDistance) ||
+        desc.bake.denoiseDistance < 0.0f ||
+        !std::isfinite(desc.bake.denoiseStrength) ||
+        desc.bake.denoiseStrength < 0.0f || desc.bake.denoiseStrength > 1.0f ||
+        desc.bake.denoiseIterations > 8) {
+        return setError(error, "APV bake distances and denoise settings are invalid");
     }
     if (lighting != nullptr && !validateLighting(*lighting, error)) {
         return false;
@@ -1384,14 +1622,21 @@ bool bakeApvVolumeInternal(const ApvVolumeDesc& desc, const ApvBvh& bvh,
     }
 
     const bool bakeSkyOcclusion = desc.sky == ApvSkyMode::Occlusion;
+    const bool bakeProbeOcclusion = desc.bake.probeOcclusion;
     std::vector<ecs::SHCoefficients> uniqueSH(uniqueCount);
     std::vector<Vec4> uniqueSkyOcclusion;
+    std::vector<Vec4> uniqueProbeOcclusion;
     if (bakeSkyOcclusion) {
         uniqueSkyOcclusion.assign(uniqueCount, Vec4());
+    }
+    if (bakeProbeOcclusion) {
+        uniqueProbeOcclusion.assign(uniqueCount, Vec4(1.0f, 1.0f, 1.0f, 1.0f));
     }
     if (lighting != nullptr) {
         ApvBakeLighting staticLighting;
         const ApvBakeLighting* probeLighting = lighting;
+        Rng occlusionRng(mixSeed(static_cast<std::uint64_t>(desc.bake.seed) ^
+                               0x6a09e667f3bcc909ull));
         if (bakeSkyOcclusion) {
             staticLighting = *lighting;
             staticLighting.environment.enabled = false;
@@ -1413,12 +1658,27 @@ bool bakeApvVolumeInternal(const ApvVolumeDesc& desc, const ApvBvh& bvh,
                 }
                 ++stats.skyOcclusionProbes;
             }
+            if (bakeProbeOcclusion) {
+                uniqueProbeOcclusion[unique] =
+                    bakeProbeOcclusionAt(probePosition, bvh, probeLighting->lights,
+                                         occlusionRng, stats);
+                ++stats.probeOcclusionProbes;
+            }
         }
     } else {
         for (std::size_t unique = 0; unique < uniqueCount; ++unique) {
             uniqueSH[unique] = makeConstantSH(constantColor);
         }
     }
+
+    const float denoiseDistance =
+        desc.bake.denoiseDistance > 0.0f
+            ? desc.bake.denoiseDistance
+            : desc.minDistanceBetweenProbes * 3.0f;
+    denoiseUniqueProbes(uniquePositions, uniqueValidity, uniqueSH,
+                        bakeSkyOcclusion ? &uniqueSkyOcclusion : nullptr,
+                        denoiseDistance, desc.bake.denoiseIterations,
+                        desc.bake.denoiseStrength, stats);
 
     const float dilationDistance = desc.bake.dilationDistance;
     std::uint32_t dilatedProbes = 0;
@@ -1447,6 +1707,7 @@ bool bakeApvVolumeInternal(const ApvVolumeDesc& desc, const ApvBvh& bvh,
                                   floorCellValue(position.z, cellSizeHash)};
             std::vector<const ecs::SHCoefficients*> samples;
             std::vector<const Vec4*> skySamples;
+            std::vector<const Vec4*> probeOcclusionSamples;
             std::vector<float> weights;
             float totalWeight = 0.0f;
             for (std::int32_t z = -1; z <= 1; ++z) {
@@ -1468,6 +1729,10 @@ bool bakeApvVolumeInternal(const ApvVolumeDesc& desc, const ApvBvh& bvh,
                             samples.push_back(&uniqueSH[donor]);
                             if (bakeSkyOcclusion) {
                                 skySamples.push_back(&uniqueSkyOcclusion[donor]);
+                            }
+                            if (bakeProbeOcclusion) {
+                                probeOcclusionSamples.push_back(
+                                    &uniqueProbeOcclusion[donor]);
                             }
                             weights.push_back(weight);
                             totalWeight += weight;
@@ -1491,6 +1756,19 @@ bool bakeApvVolumeInternal(const ApvVolumeDesc& desc, const ApvBvh& bvh,
                     Vec4(occlusion.x / totalWeight, occlusion.y / totalWeight,
                          occlusion.z / totalWeight, occlusion.w / totalWeight);
             }
+            if (bakeProbeOcclusion) {
+                Vec4 occlusion;
+                for (std::size_t sample = 0; sample < probeOcclusionSamples.size();
+                     ++sample) {
+                    occlusion.x += probeOcclusionSamples[sample]->x * weights[sample];
+                    occlusion.y += probeOcclusionSamples[sample]->y * weights[sample];
+                    occlusion.z += probeOcclusionSamples[sample]->z * weights[sample];
+                    occlusion.w += probeOcclusionSamples[sample]->w * weights[sample];
+                }
+                uniqueProbeOcclusion[unique] =
+                    Vec4(occlusion.x / totalWeight, occlusion.y / totalWeight,
+                         occlusion.z / totalWeight, occlusion.w / totalWeight);
+            }
             uniqueValidity[unique] = 32;
             ++dilatedProbes;
         }
@@ -1501,12 +1779,18 @@ bool bakeApvVolumeInternal(const ApvVolumeDesc& desc, const ApvBvh& bvh,
     if (bakeSkyOcclusion) {
         volume.skyOcclusion.resize(slotCount);
     }
+    if (bakeProbeOcclusion) {
+        volume.probeOcclusion.resize(slotCount);
+    }
     for (std::size_t slot = 0; slot < slotCount; ++slot) {
         const std::uint32_t unique = slotToUnique[slot];
         volume.probes[slot] = uniqueSH[unique];
         volume.validity[slot] = uniqueValidity[unique];
         if (bakeSkyOcclusion) {
             volume.skyOcclusion[slot] = uniqueSkyOcclusion[unique];
+        }
+        if (bakeProbeOcclusion) {
+            volume.probeOcclusion[slot] = uniqueProbeOcclusion[unique];
         }
     }
 
@@ -1541,6 +1825,9 @@ bool bakeApvVolumeInternal(const ApvVolumeDesc& desc, const ApvBvh& bvh,
     }
     if (!volume.skyOcclusion.empty()) {
         volume.header.flags |= ApvFlagHasSkyOcclusion;
+    }
+    if (!volume.probeOcclusion.empty()) {
+        volume.header.flags |= ApvFlagHasProbeOcclusion;
     }
     if (!volume.support.empty()) {
         volume.header.flags |= ApvFlagHasVirtualOffsets;

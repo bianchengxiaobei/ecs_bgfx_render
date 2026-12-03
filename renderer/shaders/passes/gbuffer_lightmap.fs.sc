@@ -2,6 +2,7 @@
 
 #include "material/surface_data.sc"
 #include "material/instance_properties.sc"
+#include "lighting/apv_buffer.sc"
 
 SAMPLER2DARRAY(s_lightmapColor, 5);
 
@@ -26,7 +27,18 @@ void main()
 #ifdef HBG_INSTANCE_PROPERTY_TEXTURE
             const vec3 sh = hbgSampleInstanceSH9(base, surfaceData.normalWS);
             gl_FragData[0] = vec4(sh, 0.5);
-            gl_FragData[1] = hbgSampleInstanceProbesOcclusion(base);
+            const vec3 viewWS = u_global_cameraPos.xyz - v_worldPos;
+            bool apvOcclusionValid = false;
+            vec4 apvOcclusion = vec4(1.0, 1.0, 1.0, 1.0);
+            if (u_apv_occlusion.x > 0.5 && u_apv_params.x > 0.5)
+            {
+                vec3 unusedIrradiance = hbgSampleApvIrradianceWithOcclusion(
+                    v_worldPos, surfaceData.normalWS, viewWS, apvOcclusionValid,
+                    apvOcclusion);
+            }
+            gl_FragData[1] = apvOcclusionValid
+                                 ? apvOcclusion
+                                 : hbgSampleInstanceProbesOcclusion(base);
 #else
             gl_FragData[0] = vec4(1.0, 1.0, 1.0, 0.5);
             gl_FragData[1] = vec4(1.0, 1.0, 1.0, 1.0);
@@ -50,7 +62,8 @@ void main()
     if (u_pass_lightmapParams.z > 0.5)
     {
         const int layerStride = max(int(u_pass_lightmapParams.x + 0.5), 1);
-        const int lightmapBase = int(lightmapIndex + 0.5) * layerStride;
+        const int lightmapBase = int(u_pass_lightmapParams.w + 0.5) +
+                                 int(lightmapIndex + 0.5) * layerStride;
         shadowMask = texture2DArray(
             s_lightmapColor, vec3(lightmapUV, lightmapBase + layerStride - 1));
     }

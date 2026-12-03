@@ -789,6 +789,7 @@ def main() -> int:
         debug_ssgi_fragment = backend_root / "debug_ssgi.fs.bin"
         debug_ssgi_raw_fragment = backend_root / "debug_ssgi_raw.fs.bin"
         debug_gbuffer_fragment = backend_root / "debug_gbuffer.fs.bin"
+        debug_apv_fragment = backend_root / "debug_apv.fs.bin"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_normal.fs.sc",
                        debug_normal_fragment, "fragment", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_motion_vectors.fs.sc",
@@ -818,6 +819,8 @@ def main() -> int:
                        debug_ssgi_raw_fragment, "fragment", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_gbuffer.fs.sc",
                        debug_gbuffer_fragment, "fragment", backend, [], args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_apv.fs.sc",
+                       debug_apv_fragment, "fragment", backend, [], args.force, newest_input)
         debug_contact_shadows_fragment = backend_root / "debug_contact_shadows.fs.bin"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_contact_shadows.fs.sc",
                        debug_contact_shadows_fragment, "fragment", backend, [], args.force, newest_input)
@@ -1610,6 +1613,10 @@ def main() -> int:
             "debugSsgiRaw": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": debug_ssgi_raw_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "debugApv": {
+                "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": debug_apv_fragment.relative_to(root / "shaders").as_posix(),
             },
             "debugGbuffer": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),

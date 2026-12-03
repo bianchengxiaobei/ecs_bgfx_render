@@ -410,6 +410,27 @@ TEST_CASE("EcsRenderSceneBridge uploads APV L2 coefficients") {
     CHECK(gpu.probes[0][6].y == doctest::Approx(0.42f));
 }
 
+TEST_CASE("EcsRenderSceneBridge uploads APV probe occlusion") {
+    std::string error;
+    ecs_lighting::ApvVolume volume = makeBridgeApvVolume();
+    volume.header.flags |= ecs_lighting::ApvFlagHasProbeOcclusion;
+    volume.probeOcclusion.assign(volume.probes.size(),
+                                 Vec4(1.0f, 0.25f, 0.5f, 0.75f));
+
+    EcsRenderSceneBridge bridge;
+    AssetRegistry assets;
+    REQUIRE(bridge.init(assets, nullptr, &error));
+    REQUIRE(bridge.setApvVolumes(std::vector<ecs_lighting::ApvVolume>{volume}, 1,
+                                 &error));
+    const render::RenderScene& scene = bridge.scene();
+    REQUIRE(scene.apvVolumes.size() == 1);
+    const render::ApvGpuVolume& gpu = scene.apvVolumes[0];
+    CHECK(gpu.probeOcclusion);
+    REQUIRE(gpu.probeOcclusionValues.size() == volume.probes.size());
+    CHECK(gpu.probeOcclusionValues[0].y == doctest::Approx(0.25f));
+    CHECK(gpu.probeOcclusionValues[0].z == doctest::Approx(0.5f));
+}
+
 TEST_CASE("EcsRenderSceneBridge uploads streamed APV cell residency") {
     const std::filesystem::path path =
         std::filesystem::temp_directory_path() / "ecs_graphics_bridge_apv.apv";

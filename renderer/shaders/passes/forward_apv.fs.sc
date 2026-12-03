@@ -32,12 +32,17 @@ void main()
     }
 
     const float shadowVisibility = hbgSampleDirectionalShadow(v_worldPos, surfaceData.normalWS);
+    bool apvValid = false;
+    vec4 apvOcclusion = vec4(1.0, 1.0, 1.0, 1.0);
+    const vec3 apvIrradiance = hbgSampleApvIrradianceWithOcclusion(
+        v_worldPos, surfaceData.normalWS, viewWS, apvValid, apvOcclusion);
+    if (apvValid && u_apv_occlusion.x > 0.5)
+    {
+        surfaceData.shadowMask = apvOcclusion;
+    }
+
     vec3 color = hbgEvaluateLightLoop(surfaceData, viewWS, v_worldPos, shadowVisibility) +
                  surfaceData.emissive;
-
-    bool apvValid = false;
-    const vec3 apvIrradiance =
-        hbgSampleApvIrradiance(v_worldPos, surfaceData.normalWS, viewWS, apvValid);
     if (apvValid)
     {
         const vec3 baseAmbient =

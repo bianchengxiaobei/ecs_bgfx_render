@@ -127,12 +127,33 @@ TEST_CASE("Lightmap per-layer hashes skip unchanged packed layers") {
           std::vector<std::uint8_t>{0, 0, 0});
 
     set.colors[0].pixels[0] ^= 1u;
-    const std::vector<std::uint64_t> next =
+    const std::vector<std::uint64_t> colorChanged =
         asset::computeLightmapSetLayerHashes(set);
-    CHECK(asset::lightmapLayerUploadMask(previous, next) ==
+    CHECK(asset::lightmapLayerUploadMask(previous, colorChanged) ==
           std::vector<std::uint8_t>{1, 0, 0});
-    CHECK(asset::lightmapLayerUploadMask({}, next) ==
+
+    set.directions[0].pixels[0] ^= 1u;
+    const std::vector<std::uint64_t> directionChanged =
+        asset::computeLightmapSetLayerHashes(set);
+    CHECK(asset::lightmapLayerUploadMask(colorChanged, directionChanged) ==
+          std::vector<std::uint8_t>{0, 1, 0});
+
+    set.shadowMasks[0].pixels[0] ^= 1u;
+    const std::vector<std::uint64_t> shadowChanged =
+        asset::computeLightmapSetLayerHashes(set);
+    CHECK(asset::lightmapLayerUploadMask(directionChanged, shadowChanged) ==
+          std::vector<std::uint8_t>{0, 0, 1});
+    CHECK(asset::lightmapLayerUploadMask({}, shadowChanged) ==
           std::vector<std::uint8_t>{1, 1, 1});
+
+    set.colors.push_back(makeLightmapLayer("lm1", 4, 4));
+    set.directions.push_back(makeLightmapLayer("lm1.dir", 4, 4));
+    set.shadowMasks.push_back(makeLightmapLayer("lm1.mask", 4, 4));
+    const std::vector<std::uint64_t> layerCountChanged =
+        asset::computeLightmapSetLayerHashes(set);
+    CHECK(layerCountChanged.size() == 6);
+    CHECK(asset::lightmapLayerUploadMask(shadowChanged, layerCountChanged) ==
+          std::vector<std::uint8_t>(6, 1));
 }
 
 TEST_CASE("LightmapSet prepacks mixed layer formats on the asset side") {
@@ -149,6 +170,7 @@ TEST_CASE("LightmapSet prepacks mixed layer formats on the asset side") {
     CHECK(set.packed->valid);
     CHECK(set.packed->format == gfx::TextureFormat::RGBA32F);
     CHECK(set.packed->contentHash == set.contentHash);
+    CHECK(set.packed->layerHashes == asset::computeLightmapSetLayerHashes(set));
     CHECK(set.packed->pixels.size() == layerBytes * 2u);
     const auto* packed = reinterpret_cast<const float*>(set.packed->pixels.data());
     CHECK(packed[0] == doctest::Approx(64.0f / 255.0f));

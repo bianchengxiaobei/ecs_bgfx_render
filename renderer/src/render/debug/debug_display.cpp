@@ -38,6 +38,9 @@ constexpr DebugDisplayMode kModes[] = {
     DebugDisplayMode::ContactShadows,
     DebugDisplayMode::ShadowCascade,
     DebugDisplayMode::ShadowFilter,
+    DebugDisplayMode::ApvBrickLevel,
+    DebugDisplayMode::ApvProbeValidity,
+    DebugDisplayMode::ApvSkyOcclusion,
 };
 
 constexpr const char* kModeNames[] = {
@@ -75,6 +78,9 @@ constexpr const char* kModeNames[] = {
     "Contact Shadows",
     "Shadow Cascade",
     "Shadow Filter",
+    "APV Brick Level",
+    "APV Probe Validity",
+    "APV Sky Occlusion",
 };
 
 static_assert(sizeof(kModes) / sizeof(kModes[0]) == sizeof(kModeNames) / sizeof(kModeNames[0]));

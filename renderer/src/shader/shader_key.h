@@ -143,6 +143,7 @@ enum class PassId : uint8_t {
     SelectionOutline,
     ProbeDownsample,
     ProbeConvolve,
+    DebugAPV,
 };
 
 enum MaterialVariant : uint32_t {

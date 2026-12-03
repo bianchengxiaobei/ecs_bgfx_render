@@ -77,6 +77,16 @@ std::vector<ApvBakeTriangle> makeTriangles(const asset::Mesh& mesh, const Mat4& 
     return makeApvMeshTriangles(mesh, transform, solid);
 }
 
+ApvBakeTriangle makeTriangle(const Vec3& a, const Vec3& b, const Vec3& c,
+                             const bool solid = false) {
+    ApvBakeTriangle triangle;
+    triangle.a = a;
+    triangle.b = b;
+    triangle.c = c;
+    triangle.solid = solid;
+    return triangle;
+}
+
 ApvVolumeDesc makeDesc(const Vec3& min, const Vec3& max, const float minDistance,
                        const std::uint32_t levels) {
     ApvVolumeDesc desc;
@@ -111,6 +121,74 @@ Vec3 brickMinPosition(const ApvVolume& volume, const ApvCellDesc& cell,
                     static_cast<float>(brick.position[1]) * brickSize0,
                 volume.header.min.z + static_cast<float>(cell.coord[2]) * cellSize +
                     static_cast<float>(brick.position[2]) * brickSize0);
+}
+
+struct UniqueProbeSample {
+    Vec3 position;
+    ecs::SHCoefficients sh;
+    std::uint8_t validity = 0;
+};
+
+std::vector<UniqueProbeSample> uniqueProbeSamples(const ApvVolume& volume) {
+    std::map<std::array<std::int64_t, 3>, std::size_t> seen;
+    std::vector<UniqueProbeSample> samples;
+    for (const ApvCellDesc& cell : volume.cells) {
+        for (std::uint32_t localBrick = 0; localBrick < cell.brickCount; ++localBrick) {
+            const std::uint32_t brickIndex = cell.brickStart + localBrick;
+            const ApvBrick& brick = volume.bricks[brickIndex];
+            const float span = 3.0f * volume.header.minDistanceBetweenProbes *
+                               static_cast<float>(std::pow(
+                                   3.0f, static_cast<float>(brick.subdivisionLevel)));
+            const float spacing = span / 3.0f;
+            const Vec3 origin = brickMinPosition(volume, cell, brick);
+            for (std::uint32_t z = 0; z < kApvProbesPerBrickAxis; ++z) {
+                for (std::uint32_t y = 0; y < kApvProbesPerBrickAxis; ++y) {
+                    for (std::uint32_t x = 0; x < kApvProbesPerBrickAxis; ++x) {
+                        const Vec3 position(
+                            origin.x + static_cast<float>(x) * spacing,
+                            origin.y + static_cast<float>(y) * spacing,
+                            origin.z + static_cast<float>(z) * spacing);
+                        const auto key = probeKey(position, 1.0e-3f);
+                        if (seen.find(key) != seen.end()) {
+                            continue;
+                        }
+                        const std::uint32_t probeIndex =
+                            brickIndex * kApvProbesPerBrick +
+                            x + kApvProbesPerBrickAxis *
+                                    (y + kApvProbesPerBrickAxis * z);
+                        seen.emplace(key, samples.size());
+                        samples.push_back(UniqueProbeSample{
+                            position, volume.probes[probeIndex],
+                            volume.validity[probeIndex]});
+                    }
+                }
+            }
+        }
+    }
+    return samples;
+}
+
+float probeVariation(const std::vector<UniqueProbeSample>& samples,
+                     const float maxDistance) {
+    float total = 0.0f;
+    const Vec3 normal(0.0f, 1.0f, 0.0f);
+    for (std::size_t first = 0; first < samples.size(); ++first) {
+        if (samples[first].validity == 0) {
+            continue;
+        }
+        const Vec3 a = evaluateSH9(samples[first].sh, normal);
+        for (std::size_t second = first + 1; second < samples.size(); ++second) {
+            if (samples[second].validity == 0 ||
+                length(samples[second].position - samples[first].position) >
+                    maxDistance) {
+                continue;
+            }
+            const Vec3 b = evaluateSH9(samples[second].sh, normal);
+            total += std::fabs(a.x - b.x) + std::fabs(a.y - b.y) +
+                     std::fabs(a.z - b.z);
+        }
+    }
+    return total;
 }
 
 std::vector<std::uint8_t> readBytes(const std::filesystem::path& path) {
@@ -355,6 +433,65 @@ TEST_CASE("APV bake virtual offsets produce support data") {
     CHECK(foundOffset);
 }
 
+TEST_CASE("APV bake stores four-light probe occlusion by channel") {
+    const ApvVolumeDesc desc =
+        makeDesc(Vec3(-2.0f, 0.0f, -2.0f), Vec3(2.0f, 2.0f, 2.0f), 1.0f, 2);
+    ApvVolumeDesc occlusionDesc = desc;
+    occlusionDesc.bake.probeOcclusion = true;
+    occlusionDesc.bake.samplesPerProbe = 1;
+    occlusionDesc.bake.indirectBounces = 1;
+    occlusionDesc.bake.dilationDistance = 0.0f;
+
+    ApvBvh bvh;
+    bvh.build({makeTriangle(Vec3(-10.0f, -10.0f, 0.0f),
+                            Vec3(10.0f, -10.0f, 0.0f),
+                            Vec3(-10.0f, 10.0f, 0.0f), true),
+               makeTriangle(Vec3(10.0f, -10.0f, 0.0f),
+                            Vec3(10.0f, 10.0f, 0.0f),
+                            Vec3(-10.0f, 10.0f, 0.0f), true)});
+
+    ApvBakeLighting lighting;
+    lighting.environment.enabled = false;
+    ApvBakeLight light;
+    light.type = ApvBakeLightType::Directional;
+    light.occlusionMaskChannel = 1;
+    lighting.lights.push_back(light);
+
+    ApvBakeResult result;
+    std::string error;
+    REQUIRE(bakeApvVolume(occlusionDesc, bvh, lighting, result, &error));
+    CHECK(validateApvVolume(result.volume, &error));
+    CHECK((result.volume.header.flags & ApvFlagHasProbeOcclusion) != 0);
+    CHECK(result.stats.probeOcclusionProbes > 0);
+    CHECK(result.stats.probeOcclusionRays > 0);
+    REQUIRE(result.volume.probeOcclusion.size() == result.volume.probes.size());
+
+    bool sawOccluded = false;
+    bool sawVisible = false;
+    for (std::size_t probe = 0; probe < result.volume.probeOcclusion.size(); ++probe) {
+        if (result.volume.validity[probe] == 0) {
+            continue;
+        }
+        const Vec4& value = result.volume.probeOcclusion[probe];
+        CHECK(value.x == doctest::Approx(1.0f));
+        CHECK(value.z == doctest::Approx(1.0f));
+        CHECK(value.w == doctest::Approx(1.0f));
+        sawOccluded = sawOccluded || value.y < 0.01f;
+        sawVisible = sawVisible || value.y > 0.99f;
+    }
+    CHECK(sawOccluded);
+    CHECK(sawVisible);
+
+    const std::filesystem::path path =
+        testDirectory("occlusion") / "probe_occlusion.apv";
+    REQUIRE(writeApvVolume(path, result.volume, &error));
+    ApvVolume loaded;
+    REQUIRE(loadApvVolume(path, loaded, &error));
+    REQUIRE(loaded.probeOcclusion.size() == result.volume.probeOcclusion.size());
+    CHECK(loaded.probeOcclusion.front().y ==
+          doctest::Approx(result.volume.probeOcclusion.front().y).epsilon(0.01f));
+}
+
 TEST_CASE("APV bake respects maxProbes budget") {
     const ApvVolumeDesc desc =
         makeDesc(Vec3(-2.0f, -2.0f, -2.0f), Vec3(2.0f, 2.0f, 2.0f), 1.0f, 2);
@@ -379,6 +516,74 @@ TEST_CASE("APV bake respects maxProbes budget") {
     REQUIRE(validateApvVolume(smallResult.volume, &error));
     CHECK(smallResult.stats.rootBudgetExceeded);
     CHECK(smallResult.stats.probes == kApvProbesPerBrick);
+}
+
+TEST_CASE("APV bake denoise preserves constant SH and reports work") {
+    const ApvVolumeDesc desc =
+        makeDesc(Vec3(-2.0f, -2.0f, -2.0f), Vec3(2.0f, 2.0f, 2.0f), 1.0f, 2);
+    ApvBakeResult baseline;
+    ApvBakeResult denoised;
+    std::string error;
+    REQUIRE(bakeApvPlacement(desc, ApvBvh{}, Vec3(0.3f, 0.4f, 0.5f), baseline, &error));
+    ApvVolumeDesc denoiseDesc = desc;
+    denoiseDesc.bake.denoiseIterations = 2;
+    denoiseDesc.bake.denoiseDistance = 10.0f;
+    denoiseDesc.bake.denoiseStrength = 0.75f;
+    REQUIRE(bakeApvPlacement(denoiseDesc, ApvBvh{}, Vec3(0.3f, 0.4f, 0.5f), denoised,
+                             &error));
+    REQUIRE(validateApvVolume(denoised.volume, &error));
+    CHECK(denoised.stats.denoisedProbes == denoised.stats.validProbes);
+    CHECK(denoised.stats.denoiseSamples > 0);
+    REQUIRE(denoised.volume.probes.size() == baseline.volume.probes.size());
+    for (std::size_t probe = 0; probe < denoised.volume.probes.size(); ++probe) {
+        for (std::size_t coefficient = 0;
+             coefficient < denoised.volume.probes[probe].sh.size(); ++coefficient) {
+            const Vec4& a = denoised.volume.probes[probe].sh[coefficient];
+            const Vec4& b = baseline.volume.probes[probe].sh[coefficient];
+            CHECK(a.x == doctest::Approx(b.x).epsilon(1.0e-5f));
+            CHECK(a.y == doctest::Approx(b.y).epsilon(1.0e-5f));
+            CHECK(a.z == doctest::Approx(b.z).epsilon(1.0e-5f));
+            CHECK(a.w == doctest::Approx(b.w).epsilon(1.0e-5f));
+        }
+    }
+}
+
+TEST_CASE("APV bake denoise reduces probe variation near geometry") {
+    ApvVolumeDesc desc =
+        makeDesc(Vec3(-2.0f, -2.0f, -2.0f), Vec3(2.0f, 2.0f, 2.0f), 1.0f, 2);
+    desc.bake.samplesPerProbe = 16;
+    desc.bake.indirectBounces = 1;
+    desc.bake.dilationDistance = 0.0f;
+    const asset::Mesh cube = makeCubeMesh();
+    ApvBvh bvh;
+    bvh.build(makeTriangles(cube, Mat4::identity(), true));
+
+    ApvBakeLighting lighting;
+    lighting.environment.enabled = false;
+    ApvBakeLight light;
+    light.type = ApvBakeLightType::Point;
+    light.world = translationMatrix(0.0f, 3.0f, 0.0f);
+    light.intensity = 8.0f;
+    light.range = 10.0f;
+    lighting.lights.push_back(light);
+
+    ApvBakeResult baseline;
+    ApvBakeResult denoised;
+    std::string error;
+    REQUIRE(bakeApvVolume(desc, bvh, lighting, baseline, &error));
+    ApvVolumeDesc denoiseDesc = desc;
+    denoiseDesc.bake.denoiseIterations = 2;
+    denoiseDesc.bake.denoiseDistance = 2.0f;
+    denoiseDesc.bake.denoiseStrength = 1.0f;
+    REQUIRE(bakeApvVolume(denoiseDesc, bvh, lighting, denoised, &error));
+    REQUIRE(validateApvVolume(denoised.volume, &error));
+    CHECK(denoised.stats.denoisedProbes > 0);
+    CHECK(denoised.stats.denoiseSamples > 0);
+    CHECK(denoised.volume.probes != baseline.volume.probes);
+    const float before = probeVariation(uniqueProbeSamples(baseline.volume), 2.0f);
+    const float after = probeVariation(uniqueProbeSamples(denoised.volume), 2.0f);
+    CHECK(before > 0.0f);
+    CHECK(after < before);
 }
 
 TEST_CASE("APV bake is deterministic and serializes") {

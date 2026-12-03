@@ -74,7 +74,8 @@ void main()
 
     const vec4 lightmapSetParams = hbgLightmapSetParams(localSet);
     const int layerStride = max(int(lightmapSetParams.x + 0.5), 1);
-    const int lightmapBase = int(lightmapData.z + 0.5) * layerStride;
+    const int lightmapBase = int(lightmapSetParams.w + 0.5) +
+                             int(lightmapData.z + 0.5) * layerStride;
 
     vec3 baked = hbgSampleLightmapSet(localSet, vec3(lightmapUV, lightmapBase)).rgb;
     if (lightmapSetParams.y > 0.5)

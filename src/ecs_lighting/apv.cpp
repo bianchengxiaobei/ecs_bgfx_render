@@ -191,12 +191,14 @@ struct ApvSectionSizes {
     std::uint64_t sh = 0;
     std::uint64_t validity = 0;
     std::uint64_t sky = 0;
+    std::uint64_t probeOcclusion = 0;
     std::uint64_t support = 0;
 };
 
 bool computeApvSectionSizes(const ApvHeader& header, ApvSectionSizes& sizes,
                             std::string* error) {
     const bool hasSky = (header.flags & ApvFlagHasSkyOcclusion) != 0;
+    const bool hasProbeOcclusion = (header.flags & ApvFlagHasProbeOcclusion) != 0;
     const bool hasSupport = (header.flags & ApvFlagHasVirtualOffsets) != 0;
     const std::uint64_t coefficientCount = header.shBands == 1 ? 4u : 9u;
     if (mulOverflow(header.cellCount, sizeof(ApvCellDesc), sizes.cells) ||
@@ -206,6 +208,9 @@ bool computeApvSectionSizes(const ApvHeader& header, ApvSectionSizes& sizes,
         mulOverflow(sizes.sh, sizeof(float), sizes.sh) ||
         mulOverflow(header.probeCount, sizeof(std::uint8_t), sizes.validity) ||
         (hasSky && mulOverflow(header.probeCount, sizeof(Vec4), sizes.sky)) ||
+        (hasProbeOcclusion &&
+         mulOverflow(header.probeCount, 4u * sizeof(std::uint8_t),
+                     sizes.probeOcclusion)) ||
         (hasSupport && mulOverflow(header.probeCount, sizeof(Vec3), sizes.support))) {
         return setError(error, "APV section size overflow");
     }
@@ -215,9 +220,13 @@ bool computeApvSectionSizes(const ApvHeader& header, ApvSectionSizes& sizes,
 bool validateApvFileSections(const ApvHeader& header, const std::uint64_t fileSize,
                              ApvSectionSizes& sizes, std::string* error) {
     const bool hasSky = (header.flags & ApvFlagHasSkyOcclusion) != 0;
+    const bool hasProbeOcclusion = (header.flags & ApvFlagHasProbeOcclusion) != 0;
     const bool hasSupport = (header.flags & ApvFlagHasVirtualOffsets) != 0;
     if (hasSky != (header.skyOcclusionOffset != 0)) {
         return setError(error, "APV sky occlusion offset does not match the flag");
+    }
+    if (hasProbeOcclusion != (header.probeOcclusionOffset != 0)) {
+        return setError(error, "APV probe occlusion offset does not match the flag");
     }
     if (hasSupport != (header.supportOffset != 0)) {
         return setError(error, "APV support offset does not match the flag");
@@ -238,6 +247,9 @@ bool validateApvFileSections(const ApvHeader& header, const std::uint64_t fileSi
                          "validity section", error) ||
         (hasSky && !addSectionRange(ranges, fileSize, header.skyOcclusionOffset,
                                     sizes.sky, "sky occlusion section", error)) ||
+        (hasProbeOcclusion &&
+         !addSectionRange(ranges, fileSize, header.probeOcclusionOffset,
+                          sizes.probeOcclusion, "probe occlusion section", error)) ||
         (hasSupport && !addSectionRange(ranges, fileSize, header.supportOffset,
                                         sizes.support, "support section", error))) {
         return false;
@@ -326,7 +338,8 @@ bool validateHeaderBasics(const ApvHeader& header, std::string* error) {
     }
 
     constexpr std::uint32_t kKnownFlags =
-        ApvFlagHasVirtualOffsets | ApvFlagHasSkyOcclusion | ApvFlagHalfSH | ApvFlagHasL2;
+        ApvFlagHasVirtualOffsets | ApvFlagHasSkyOcclusion | ApvFlagHalfSH |
+        ApvFlagHasL2 | ApvFlagHasProbeOcclusion;
     if ((header.flags & ~kKnownFlags) != 0) {
         return setError(error, "APV header contains unknown flags");
     }
@@ -350,7 +363,7 @@ bool validateHeaderBasics(const ApvHeader& header, std::string* error) {
     if (!finiteVec3(header.min)) {
         return setError(error, "APV min must be finite");
     }
-    if (header.reserved0 != 0 || header.reserved1 != 0) {
+    if (header.reserved0 != 0) {
         return setError(error, "APV reserved header fields must be zero");
     }
 
@@ -565,6 +578,14 @@ bool validateApvVolume(const ApvVolume& volume, std::string* error) {
     if (hasSky && volume.skyOcclusion.size() != volume.probes.size()) {
         return setError(error, "APV sky occlusion count does not match probeCount");
     }
+    const bool hasProbeOcclusion =
+        (volume.header.flags & ApvFlagHasProbeOcclusion) != 0;
+    if (hasProbeOcclusion != !volume.probeOcclusion.empty()) {
+        return setError(error, "APV probe occlusion data does not match the flag");
+    }
+    if (hasProbeOcclusion && volume.probeOcclusion.size() != volume.probes.size()) {
+        return setError(error, "APV probe occlusion count does not match probeCount");
+    }
     const bool hasSupport = (volume.header.flags & ApvFlagHasVirtualOffsets) != 0;
     if (hasSupport != !volume.support.empty()) {
         return setError(error, "APV support data does not match the flag");
@@ -584,6 +605,13 @@ bool validateApvVolume(const ApvVolume& volume, std::string* error) {
     for (const Vec4& occlusion : volume.skyOcclusion) {
         if (!finiteVec4(occlusion)) {
             return setError(error, "APV sky occlusion values must be finite");
+        }
+    }
+    for (const Vec4& occlusion : volume.probeOcclusion) {
+        if (!finiteVec4(occlusion) || occlusion.x < 0.0f || occlusion.x > 1.0f ||
+            occlusion.y < 0.0f || occlusion.y > 1.0f || occlusion.z < 0.0f ||
+            occlusion.z > 1.0f || occlusion.w < 0.0f || occlusion.w > 1.0f) {
+            return setError(error, "APV probe occlusion values must be in [0, 1]");
         }
     }
     for (const Vec3& offset : volume.support) {
@@ -631,9 +659,14 @@ bool loadApvVolume(const std::filesystem::path& path, ApvVolume& volume,
     }
 
     const bool hasSky = (header.flags & ApvFlagHasSkyOcclusion) != 0;
+    const bool hasProbeOcclusion =
+        (header.flags & ApvFlagHasProbeOcclusion) != 0;
     const bool hasSupport = (header.flags & ApvFlagHasVirtualOffsets) != 0;
     if (hasSky != (header.skyOcclusionOffset != 0)) {
         return setError(error, "APV sky occlusion offset does not match the flag");
+    }
+    if (hasProbeOcclusion != (header.probeOcclusionOffset != 0)) {
+        return setError(error, "APV probe occlusion offset does not match the flag");
     }
     if (hasSupport != (header.supportOffset != 0)) {
         return setError(error, "APV support offset does not match the flag");
@@ -645,6 +678,7 @@ bool loadApvVolume(const std::filesystem::path& path, ApvVolume& volume,
     std::uint64_t shBytes = 0;
     std::uint64_t validityBytes = 0;
     std::uint64_t skyBytes = 0;
+    std::uint64_t probeOcclusionBytes = 0;
     std::uint64_t supportBytes = 0;
     if (mulOverflow(header.cellCount, sizeof(ApvCellDesc), cellBytes) ||
         mulOverflow(header.brickCount, sizeof(ApvBrick), brickBytes) ||
@@ -653,6 +687,9 @@ bool loadApvVolume(const std::filesystem::path& path, ApvVolume& volume,
         mulOverflow(shBytes, sizeof(float), shBytes) ||
         mulOverflow(header.probeCount, sizeof(std::uint8_t), validityBytes) ||
         (hasSky && mulOverflow(header.probeCount, sizeof(Vec4), skyBytes)) ||
+        (hasProbeOcclusion &&
+         mulOverflow(header.probeCount, 4u * sizeof(std::uint8_t),
+                     probeOcclusionBytes)) ||
         (hasSupport && mulOverflow(header.probeCount, sizeof(Vec3), supportBytes))) {
         return setError(error, "APV section size overflow");
     }
@@ -671,6 +708,11 @@ bool loadApvVolume(const std::filesystem::path& path, ApvVolume& volume,
     if (hasSky &&
         !addSectionRange(ranges, fileSize, header.skyOcclusionOffset, skyBytes,
                          "sky occlusion section", error)) {
+        return false;
+    }
+    if (hasProbeOcclusion &&
+        !addSectionRange(ranges, fileSize, header.probeOcclusionOffset,
+                         probeOcclusionBytes, "probe occlusion section", error)) {
         return false;
     }
     if (hasSupport &&
@@ -696,6 +738,9 @@ bool loadApvVolume(const std::filesystem::path& path, ApvVolume& volume,
     volume.validity.resize(header.probeCount);
     if (hasSky) {
         volume.skyOcclusion.resize(header.probeCount);
+    }
+    if (hasProbeOcclusion) {
+        volume.probeOcclusion.resize(header.probeCount);
     }
     if (hasSupport) {
         volume.support.resize(header.probeCount);
@@ -730,6 +775,20 @@ bool loadApvVolume(const std::filesystem::path& path, ApvVolume& volume,
             float values[4]{};
             std::memcpy(values, skyData + probeIndex * sizeof(values), sizeof(values));
             volume.skyOcclusion[probeIndex] = Vec4(values[0], values[1], values[2], values[3]);
+        }
+    }
+    if (hasProbeOcclusion) {
+        const std::uint8_t* occlusionData =
+            data.data() + header.probeOcclusionOffset;
+        const auto decode = [](const std::uint8_t value) {
+            return static_cast<float>(value) * (1.0f / 255.0f);
+        };
+        for (std::size_t probeIndex = 0; probeIndex < volume.probeOcclusion.size();
+             ++probeIndex) {
+            const std::uint8_t* values = occlusionData + probeIndex * 4u;
+            volume.probeOcclusion[probeIndex] =
+                Vec4(decode(values[0]), decode(values[1]), decode(values[2]),
+                     decode(values[3]));
         }
     }
     if (hasSupport) {
@@ -858,15 +917,21 @@ bool loadApvVolumeCell(const std::filesystem::path& path, const ApvVolumeInfo& i
     }
 
     const bool hasSky = (info.header.flags & ApvFlagHasSkyOcclusion) != 0;
+    const bool hasProbeOcclusion =
+        (info.header.flags & ApvFlagHasProbeOcclusion) != 0;
     const bool hasSupport = (info.header.flags & ApvFlagHasVirtualOffsets) != 0;
     const std::uint64_t coefficientCount = info.header.shBands == 1 ? 4u : 9u;
     std::uint64_t shBytes = 0;
     std::uint64_t skyBytes = 0;
+    std::uint64_t probeOcclusionBytes = 0;
     std::uint64_t supportBytes = 0;
     if (mulOverflow(probeCount, 3u, shBytes) ||
         mulOverflow(shBytes, coefficientCount, shBytes) ||
         mulOverflow(shBytes, sizeof(float), shBytes) ||
         (hasSky && mulOverflow(probeCount, sizeof(Vec4), skyBytes)) ||
+        (hasProbeOcclusion &&
+         mulOverflow(probeCount, 4u * sizeof(std::uint8_t),
+                     probeOcclusionBytes)) ||
         (hasSupport && mulOverflow(probeCount, sizeof(Vec3), supportBytes))) {
         return setError(error, "APV cell section size overflow");
     }
@@ -881,6 +946,8 @@ bool loadApvVolumeCell(const std::filesystem::path& path, const ApvVolumeInfo& i
     std::vector<std::uint8_t> shData(static_cast<std::size_t>(shBytes));
     std::vector<std::uint8_t> validity(static_cast<std::size_t>(probeCount));
     std::vector<std::uint8_t> skyData(static_cast<std::size_t>(skyBytes));
+    std::vector<std::uint8_t> probeOcclusionData(
+        static_cast<std::size_t>(probeOcclusionBytes));
     std::vector<std::uint8_t> supportData(static_cast<std::size_t>(supportBytes));
     const std::uint64_t shOffset =
         info.header.shOffset +
@@ -892,6 +959,10 @@ bool loadApvVolumeCell(const std::filesystem::path& path, const ApvVolumeInfo& i
                                   info.header.skyOcclusionOffset +
                                       probeStart * sizeof(Vec4),
                                   skyBytes, skyData.data(), error)) ||
+        (hasProbeOcclusion &&
+         !readFileRange(file,
+                        info.header.probeOcclusionOffset + probeStart * 4u,
+                        probeOcclusionBytes, probeOcclusionData.data(), error)) ||
         (hasSupport && !readFileRange(file,
                                       info.header.supportOffset +
                                           probeStart * sizeof(Vec3),
@@ -927,6 +998,9 @@ bool loadApvVolumeCell(const std::filesystem::path& path, const ApvVolumeInfo& i
     if (hasSky) {
         loaded.skyOcclusion.resize(static_cast<std::size_t>(probeCount));
     }
+    if (hasProbeOcclusion) {
+        loaded.probeOcclusion.resize(static_cast<std::size_t>(probeCount));
+    }
     if (hasSupport) {
         loaded.support.resize(static_cast<std::size_t>(probeCount));
     }
@@ -957,6 +1031,19 @@ bool loadApvVolumeCell(const std::filesystem::path& path, const ApvVolumeInfo& i
                 Vec4(values[0], values[1], values[2], values[3]);
         }
     }
+    if (hasProbeOcclusion) {
+        const auto decode = [](const std::uint8_t value) {
+            return static_cast<float>(value) * (1.0f / 255.0f);
+        };
+        for (std::size_t probeIndex = 0; probeIndex < loaded.probeOcclusion.size();
+             ++probeIndex) {
+            const std::uint8_t* values =
+                probeOcclusionData.data() + probeIndex * 4u;
+            loaded.probeOcclusion[probeIndex] =
+                Vec4(decode(values[0]), decode(values[1]), decode(values[2]),
+                     decode(values[3]));
+        }
+    }
     if (hasSupport) {
         for (std::size_t probeIndex = 0; probeIndex < loaded.support.size();
              ++probeIndex) {
@@ -981,7 +1068,7 @@ bool writeApvVolume(const std::filesystem::path& path, const ApvVolume& volume,
     normalized.header.version = kApvVersion;
     normalized.header.headerSize = kApvHeaderSize;
     normalized.header.reserved0 = 0;
-    normalized.header.reserved1 = 0;
+    normalized.header.probeOcclusionOffset = 0;
     normalized.header.cellCount = static_cast<std::uint32_t>(normalized.cells.size());
     normalized.header.brickCount = static_cast<std::uint32_t>(normalized.bricks.size());
     normalized.header.probeCount = static_cast<std::uint32_t>(normalized.probes.size());
@@ -996,6 +1083,9 @@ bool writeApvVolume(const std::filesystem::path& path, const ApvVolume& volume,
     }
     if (!normalized.skyOcclusion.empty()) {
         normalized.header.flags |= ApvFlagHasSkyOcclusion;
+    }
+    if (!normalized.probeOcclusion.empty()) {
+        normalized.header.flags |= ApvFlagHasProbeOcclusion;
     }
     if (!normalized.support.empty()) {
         normalized.header.flags |= ApvFlagHasVirtualOffsets;
@@ -1048,6 +1138,21 @@ bool writeApvVolume(const std::filesystem::path& path, const ApvVolume& volume,
         }
     }
 
+    normalized.header.probeOcclusionOffset = 0;
+    if (!normalized.probeOcclusion.empty()) {
+        normalized.header.probeOcclusionOffset = appendAligned();
+        for (const Vec4& value : normalized.probeOcclusion) {
+            const auto encode = [](const float channel) {
+                return static_cast<std::uint8_t>(
+                    std::lround(std::clamp(channel, 0.0f, 1.0f) * 255.0f));
+            };
+            data.push_back(encode(value.x));
+            data.push_back(encode(value.y));
+            data.push_back(encode(value.z));
+            data.push_back(encode(value.w));
+        }
+    }
+
     normalized.header.supportOffset = 0;
     if (!normalized.support.empty()) {
         normalized.header.supportOffset = appendAligned();
@@ -1092,9 +1197,14 @@ bool validateApvVolumeDesc(const ApvVolumeDesc& desc, const ApvVolume& volume,
     if (!std::isfinite(desc.bake.virtualOffsetDistance) ||
         desc.bake.virtualOffsetDistance < 0.0f ||
         !std::isfinite(desc.bake.dilationDistance) ||
-        desc.bake.dilationDistance < 0.0f) {
+        desc.bake.dilationDistance < 0.0f ||
+        !std::isfinite(desc.bake.denoiseDistance) ||
+        desc.bake.denoiseDistance < 0.0f ||
+        !std::isfinite(desc.bake.denoiseStrength) ||
+        desc.bake.denoiseStrength < 0.0f || desc.bake.denoiseStrength > 1.0f ||
+        desc.bake.denoiseIterations > 8) {
         return setError(error, "APV volume '" + desc.name +
-                                   "' bake distances must be finite and non-negative");
+                                   "' bake distances and denoise settings are invalid");
     }
     if (!std::isfinite(desc.minDistanceBetweenProbes) ||
         desc.minDistanceBetweenProbes <= 0.0f) {
@@ -1130,6 +1240,12 @@ bool validateApvVolumeDesc(const ApvVolumeDesc& desc, const ApvVolume& volume,
     if ((desc.sky == ApvSkyMode::Occlusion) != hasSky) {
         return setError(error, "APV volume '" + desc.name +
                                    "' sky mode does not match the file");
+    }
+    const bool hasProbeOcclusion =
+        (volume.header.flags & ApvFlagHasProbeOcclusion) != 0;
+    if (desc.bake.probeOcclusion != hasProbeOcclusion) {
+        return setError(error, "APV volume '" + desc.name +
+                                   "' probe occlusion setting does not match the file");
     }
     return true;
 }
@@ -1294,8 +1410,10 @@ bool sampleApvVolumeSHInternal(const ApvVolume& volume, const Vec3 position,
     axisSample(position.z, brickMin.z, baseZ, fractionZ);
 
     const bool hasSkyOcclusion = !volume.skyOcclusion.empty();
+    const bool hasProbeOcclusion = !volume.probeOcclusion.empty();
     ecs::SHCoefficients result;
     Vec4 occlusion;
+    Vec4 probeOcclusion(0.0f, 0.0f, 0.0f, 0.0f);
     float totalWeight = 0.0f;
     std::uint32_t invalidProbes = 0;
     for (std::uint32_t corner = 0; corner < 8; ++corner) {
@@ -1339,6 +1457,13 @@ bool sampleApvVolumeSHInternal(const ApvVolume& volume, const Vec3 position,
             occlusion.z += sourceOcclusion.z * weight;
             occlusion.w += sourceOcclusion.w * weight;
         }
+        if (hasProbeOcclusion) {
+            const Vec4& sourceOcclusion = volume.probeOcclusion[probeIndex];
+            probeOcclusion.x += sourceOcclusion.x * weight;
+            probeOcclusion.y += sourceOcclusion.y * weight;
+            probeOcclusion.z += sourceOcclusion.z * weight;
+            probeOcclusion.w += sourceOcclusion.w * weight;
+        }
         totalWeight += weight;
     }
 
@@ -1356,6 +1481,13 @@ bool sampleApvVolumeSHInternal(const ApvVolume& volume, const Vec3 position,
             occlusion.y *= inverseWeight;
             occlusion.z *= inverseWeight;
             occlusion.w *= inverseWeight;
+        }
+        if (hasProbeOcclusion) {
+            probeOcclusion.x *= inverseWeight;
+            probeOcclusion.y *= inverseWeight;
+            probeOcclusion.z *= inverseWeight;
+            probeOcclusion.w *= inverseWeight;
+            result.sh[7] = probeOcclusion;
         }
         if (hasSkyOcclusion && skySH != nullptr) {
             result = combineApvSkyOcclusion(result, occlusion, *skySH, header.shBands);
@@ -1398,6 +1530,9 @@ bool sampleApvVolumeSHInternal(const ApvVolume& volume, const Vec3 position,
         return setError(error, "APV brick has no valid probes");
     }
     result = volume.probes[nearestIndex];
+    if (hasProbeOcclusion) {
+        result.sh[7] = volume.probeOcclusion[nearestIndex];
+    }
     if (hasSkyOcclusion && skySH != nullptr) {
         result = combineApvSkyOcclusion(result, volume.skyOcclusion[nearestIndex], *skySH,
                                         header.shBands);

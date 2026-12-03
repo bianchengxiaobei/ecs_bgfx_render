@@ -36,12 +36,21 @@ struct ApvGpuVolume {
     std::uint32_t shBands = 1;
     float minDistanceBetweenProbes = 1.0f;
     bool skyOcclusion = false;
+    bool probeOcclusion = false;
     std::vector<ApvGpuCell> cells;
     std::vector<ApvGpuBrick> bricks;
     std::vector<std::array<Vec4, 7>> probes;
     std::vector<Vec4> skyOcclusionValues;
+    std::vector<Vec4> probeOcclusionValues;
     std::vector<std::uint8_t> validity;
     std::vector<std::uint8_t> cellResident;
+};
+
+struct ApvGpuBudget {
+    std::uint32_t maxVolumes = 8;
+    std::uint32_t maxBricks = 8192;
+    std::uint64_t maxRootEntries = 4ull * 1024ull * 1024ull;
+    std::uint64_t maxPoolBytes = 256ull * 1024ull * 1024ull;
 };
 
 struct ApvGpuStats {
@@ -60,9 +69,12 @@ struct ApvGpuStats {
     std::uint32_t poolHeight = 0;
     std::uint32_t poolDepth = 0;
     std::uint64_t poolBytes = 0;
+    std::uint64_t poolBudgetBytes = 0;
+    std::uint32_t brickBudget = 0;
     std::uint32_t rootEntries = 0;
     std::uint64_t slotReuses = 0;
     std::uint64_t slotDefrags = 0;
+    bool probeOcclusion = false;
 };
 
 class ApvGpu {
@@ -77,6 +89,7 @@ class ApvGpu {
     void shutdown(gfx::ResourceManager& resources);
 
     bool update(const std::vector<ApvGpuVolume>& volumes, std::string* error = nullptr);
+    bool setBudget(const ApvGpuBudget& budget, std::string* error = nullptr);
     void release();
 
     bool active() const { return m_active; }
@@ -95,6 +108,7 @@ class ApvGpu {
         std::uint32_t shBands = 1;
         float minDistanceBetweenProbes = 1.0f;
         bool skyOcclusion = false;
+        bool probeOcclusion = false;
         std::vector<ApvGpuCell> cells;
         std::vector<ApvGpuBrick> bricks;
         std::vector<std::uint32_t> brickSlots;
@@ -139,6 +153,8 @@ class ApvGpu {
     gfx::BufferHandle m_fallbackForwardBuffer;
 
     gfx::generated::ApvUniforms m_uniforms;
+    ApvGpuBudget m_budget;
+    bool m_budgetDirty = false;
     std::vector<LayoutVolume> m_layout;
     std::vector<std::uint32_t> m_rootEntries;
     std::uint32_t m_slotCapacity = 0;

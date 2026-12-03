@@ -607,6 +607,18 @@ bool parseApvVolumes(const json& ecs, EcsSidecar& sidecar, std::string* error) {
                 destination = it->get<std::uint32_t>();
                 return true;
             };
+            const auto parseBool = [&](const char* key, bool& destination) {
+                const auto it = bake->find(key);
+                if (it == bake->end()) {
+                    return true;
+                }
+                if (!it->is_boolean()) {
+                    return setError(error, "apvVolumes[].bake." + std::string(key) +
+                                               " must be a boolean for '" + desc.name + "'");
+                }
+                destination = it->get<bool>();
+                return true;
+            };
             const auto parseFloat = [&](const char* key, float& destination) {
                 const auto it = bake->find(key);
                 if (it == bake->end()) {
@@ -631,12 +643,21 @@ bool parseApvVolumes(const json& ecs, EcsSidecar& sidecar, std::string* error) {
                 !parseUnsigned("seed", desc.bake.seed) ||
                 !parseUnsigned("splitTriangleThreshold",
                                desc.bake.splitTriangleThreshold) ||
-                !parseUnsigned("skyOcclusionSamples", desc.bake.skyOcclusionSamples)) {
+                !parseUnsigned("skyOcclusionSamples", desc.bake.skyOcclusionSamples) ||
+                !parseUnsigned("denoiseIterations", desc.bake.denoiseIterations) ||
+                !parseFloat("denoiseDistance", desc.bake.denoiseDistance) ||
+                !parseFloat("denoiseStrength", desc.bake.denoiseStrength) ||
+                !parseBool("probeOcclusion", desc.bake.probeOcclusion)) {
                 return false;
             }
             if (desc.bake.samplesPerProbe == 0 || desc.bake.maxProbes == 0 ||
                 desc.bake.skyOcclusionSamples == 0) {
                 return setError(error, "apvVolumes[].bake has a zero sample or probe budget for '" +
+                                           desc.name + "'");
+            }
+            if (desc.bake.denoiseIterations > 8 || desc.bake.denoiseDistance < 0.0f ||
+                desc.bake.denoiseStrength < 0.0f || desc.bake.denoiseStrength > 1.0f) {
+                return setError(error, "apvVolumes[].bake has invalid denoise settings for '" +
                                            desc.name + "'");
             }
         }

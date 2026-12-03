@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -215,6 +216,45 @@ bool readProbeVolumeBias(const Json& document, const char* key, float& value,
     return true;
 }
 
+bool readPositiveUint32(const Json& document, const char* key, uint32_t& value,
+                        std::string& error) {
+    const auto it = document.find(key);
+    if (it == document.end()) {
+        return true;
+    }
+    if (!it->is_number_unsigned() && !it->is_number_integer()) {
+        error = std::string(key) + " must be a positive integer";
+        return false;
+    }
+    const int64_t requested = it->get<int64_t>();
+    if (requested <= 0 ||
+        requested > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
+        error = std::string(key) + " must be a positive integer";
+        return false;
+    }
+    value = static_cast<uint32_t>(requested);
+    return true;
+}
+
+bool readPositiveUint64(const Json& document, const char* key, uint64_t& value,
+                        std::string& error) {
+    const auto it = document.find(key);
+    if (it == document.end()) {
+        return true;
+    }
+    if (!it->is_number_unsigned() && !it->is_number_integer()) {
+        error = std::string(key) + " must be a positive integer";
+        return false;
+    }
+    const int64_t requested = it->get<int64_t>();
+    if (requested <= 0) {
+        error = std::string(key) + " must be a positive integer";
+        return false;
+    }
+    value = static_cast<uint64_t>(requested);
+    return true;
+}
+
 const char* litShaderModeName(SupportedLitShaderMode value) {
     switch (value) {
     case SupportedLitShaderMode::ForwardOnly:
@@ -391,6 +431,16 @@ bool parsePipelineSettings(std::string_view text, PipelineSettings& settings, st
         } else if (key == "probeVolumeScaleBiasWithMinProbeDistance") {
             ok = readBool(document, key.c_str(),
                           settings.probeVolumeScaleBiasWithMinProbeDistance, error);
+        } else if (key == "probeVolumeSkyShadingDirection") {
+            ok = readBool(document, key.c_str(), settings.probeVolumeSkyShadingDirection, error);
+        } else if (key == "probeVolumeBrickBlend") {
+            ok = readBool(document, key.c_str(), settings.probeVolumeBrickBlend, error);
+        } else if (key == "probeVolumeMaxBricks") {
+            ok = readPositiveUint32(document, key.c_str(), settings.probeVolumeMaxBricks,
+                                    error);
+        } else if (key == "probeVolumeMaxPoolBytes") {
+            ok = readPositiveUint64(document, key.c_str(),
+                                    settings.probeVolumeMaxPoolBytes, error);
         } else if (key == "supportHighQualityLineRendering") {
             ok = readBool(document, key.c_str(), settings.supportHighQualityLineRendering, error);
         } else if (key == "supportComputeThickness") {
@@ -485,6 +535,10 @@ std::string pipelineSettingsToJson(const PipelineSettings& settings) {
     document["probeVolumeViewBias"] = settings.probeVolumeViewBias;
     document["probeVolumeScaleBiasWithMinProbeDistance"] =
         settings.probeVolumeScaleBiasWithMinProbeDistance;
+    document["probeVolumeSkyShadingDirection"] = settings.probeVolumeSkyShadingDirection;
+    document["probeVolumeBrickBlend"] = settings.probeVolumeBrickBlend;
+    document["probeVolumeMaxBricks"] = settings.probeVolumeMaxBricks;
+    document["probeVolumeMaxPoolBytes"] = settings.probeVolumeMaxPoolBytes;
     document["supportHighQualityLineRendering"] = settings.supportHighQualityLineRendering;
     document["supportComputeThickness"] = settings.supportComputeThickness;
     document["supportAsyncCompute"] = settings.supportAsyncCompute;

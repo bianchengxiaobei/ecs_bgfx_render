@@ -30,6 +30,8 @@ void fillApvVolumeMetadata(render::ApvGpuVolume& gpu,
     gpu.shBands = header.shBands;
     gpu.minDistanceBetweenProbes = header.minDistanceBetweenProbes;
     gpu.skyOcclusion = (header.flags & ecs_lighting::ApvFlagHasSkyOcclusion) != 0;
+    gpu.probeOcclusion =
+        (header.flags & ecs_lighting::ApvFlagHasProbeOcclusion) != 0;
     gpu.cells.reserve(cells.size());
     for (const ecs_lighting::ApvCellDesc& cell : cells) {
         render::ApvGpuCell gpuCell;
@@ -161,6 +163,7 @@ bool EcsRenderSceneBridge::setApvVolumes(const std::vector<ecs_lighting::ApvVolu
                 {sh.sh[0], sh.sh[1], sh.sh[2], sh.sh[3], sh.sh[4], sh.sh[5], sh.sh[6]});
         }
         gpu.skyOcclusionValues = volume.skyOcclusion;
+        gpu.probeOcclusionValues = volume.probeOcclusion;
         gpu.validity = volume.validity;
         gpuVolumes.push_back(std::move(gpu));
     }
@@ -211,6 +214,9 @@ bool EcsRenderSceneBridge::setApvStreamingVolumes(
         if (gpu.skyOcclusion) {
             gpu.skyOcclusionValues.assign(probeCount, Vec4{});
         }
+        if (gpu.probeOcclusion) {
+            gpu.probeOcclusionValues.assign(probeCount, Vec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
         gpu.cellResident.assign(info->cells.size(), 0);
 
         for (std::uint32_t cellIndex = 0; cellIndex < info->cells.size(); ++cellIndex) {
@@ -230,7 +236,9 @@ bool EcsRenderSceneBridge::setApvStreamingVolumes(
             if (payload->bricks.size() != cell.brickCount ||
                 payload->probes.size() != localProbeCount ||
                 payload->validity.size() != localProbeCount ||
-                (gpu.skyOcclusion && payload->skyOcclusion.size() != localProbeCount)) {
+                (gpu.skyOcclusion && payload->skyOcclusion.size() != localProbeCount) ||
+                (gpu.probeOcclusion &&
+                 payload->probeOcclusion.size() != localProbeCount)) {
                 return setError(error, "APV streaming cell payload is inconsistent");
             }
             for (std::uint32_t localBrick = 0; localBrick < cell.brickCount; ++localBrick) {
@@ -252,6 +260,10 @@ bool EcsRenderSceneBridge::setApvStreamingVolumes(
                     if (gpu.skyOcclusion) {
                         gpu.skyOcclusionValues[targetIndex] =
                             payload->skyOcclusion[sourceIndex];
+                    }
+                    if (gpu.probeOcclusion) {
+                        gpu.probeOcclusionValues[targetIndex] =
+                            payload->probeOcclusion[sourceIndex];
                     }
                 }
             }

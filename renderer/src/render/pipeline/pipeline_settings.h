@@ -86,6 +86,10 @@ struct PipelineSettings {
     float probeVolumeNormalBias = 0.05f;
     float probeVolumeViewBias = 0.1f;
     bool probeVolumeScaleBiasWithMinProbeDistance = false;
+    bool probeVolumeSkyShadingDirection = false;
+    bool probeVolumeBrickBlend = true;
+    uint32_t probeVolumeMaxBricks = 8192;
+    uint64_t probeVolumeMaxPoolBytes = 256ull * 1024ull * 1024ull;
     bool supportHighQualityLineRendering = false;
     bool supportComputeThickness = false;
     bool supportAsyncCompute = false;

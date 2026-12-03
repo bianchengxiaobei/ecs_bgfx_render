@@ -25,6 +25,7 @@ std::uint64_t computeLightmapSetContentHash(const LightmapSet& set);
 
 struct LightmapPackedData {
     std::vector<std::uint8_t> pixels;
+    std::vector<std::uint64_t> layerHashes;
     gfx::TextureFormat format = gfx::TextureFormat::RGBA8;
     std::uint64_t contentHash = 0;
     bool valid = false;
@@ -264,6 +265,7 @@ inline bool LightmapSet::refreshPackedData() {
         packed.reset();
         return false;
     }
+    data->layerHashes = computeLightmapSetLayerHashes(*this);
     data->valid = true;
     packed = std::move(data);
     return true;

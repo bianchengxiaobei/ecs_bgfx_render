@@ -26,6 +26,7 @@ enum ApvFlags : std::uint32_t {
     ApvFlagHasSkyOcclusion = 1u << 1,
     ApvFlagHalfSH = 1u << 2,
     ApvFlagHasL2 = 1u << 3,
+    ApvFlagHasProbeOcclusion = 1u << 4,
 };
 
 enum class ApvSamplingMode : std::uint8_t {
@@ -52,6 +53,10 @@ struct ApvBakeSettings {
     std::uint32_t seed = 1234;
     std::uint32_t splitTriangleThreshold = 1;
     std::uint32_t skyOcclusionSamples = 2048;
+    std::uint32_t denoiseIterations = 0;
+    float denoiseDistance = 0.0f;
+    float denoiseStrength = 0.5f;
+    bool probeOcclusion = false;
 };
 
 struct ApvVolumeDesc {
@@ -92,7 +97,7 @@ struct ApvHeader {
     std::uint64_t skyOcclusionOffset = 0;
     std::uint64_t supportOffset = 0;
     std::uint64_t contentHash = 0;
-    std::uint64_t reserved1 = 0;
+    std::uint64_t probeOcclusionOffset = 0;
 };
 
 static_assert(sizeof(ApvHeader) == 128);
@@ -122,6 +127,7 @@ struct ApvVolume {
     std::vector<ecs::SHCoefficients> probes;
     std::vector<std::uint8_t> validity;
     std::vector<Vec4> skyOcclusion;
+    std::vector<Vec4> probeOcclusion;
     std::vector<Vec3> support;
     std::string name;
     ApvFallbackMode fallback = ApvFallbackMode::Ambient;

@@ -20,7 +20,7 @@ TEST_CASE("debug display settings default to lit rendering") {
 }
 
 TEST_CASE("debug display mode table is stable") {
-    REQUIRE(debugDisplayModeCount() == 34);
+    REQUIRE(debugDisplayModeCount() == 37);
     CHECK(debugDisplayModeAt(0) == DebugDisplayMode::None);
     CHECK(debugDisplayModeAt(1) == DebugDisplayMode::LightData);
     CHECK(debugDisplayModeAt(2) == DebugDisplayMode::Normal);
@@ -55,6 +55,9 @@ TEST_CASE("debug display mode table is stable") {
     CHECK(debugDisplayModeAt(31) == DebugDisplayMode::ContactShadows);
     CHECK(debugDisplayModeAt(32) == DebugDisplayMode::ShadowCascade);
     CHECK(debugDisplayModeAt(33) == DebugDisplayMode::ShadowFilter);
+    CHECK(debugDisplayModeAt(34) == DebugDisplayMode::ApvBrickLevel);
+    CHECK(debugDisplayModeAt(35) == DebugDisplayMode::ApvProbeValidity);
+    CHECK(debugDisplayModeAt(36) == DebugDisplayMode::ApvSkyOcclusion);
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::None)) == "Off");
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::LightData)) == "Light Data Texture");
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::Normal)) == "Normal Buffer");
@@ -96,5 +99,8 @@ TEST_CASE("debug display mode table is stable") {
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::ContactShadows)) == "Contact Shadows");
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::ShadowCascade)) == "Shadow Cascade");
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::ShadowFilter)) == "Shadow Filter");
+    CHECK(std::string(debugDisplayModeName(DebugDisplayMode::ApvBrickLevel)) == "APV Brick Level");
+    CHECK(std::string(debugDisplayModeName(DebugDisplayMode::ApvProbeValidity)) == "APV Probe Validity");
+    CHECK(std::string(debugDisplayModeName(DebugDisplayMode::ApvSkyOcclusion)) == "APV Sky Occlusion");
     CHECK(debugDisplayModeAt(999) == DebugDisplayMode::None);
 }

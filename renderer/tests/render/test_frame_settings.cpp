@@ -1,4 +1,5 @@
 #include "render/pipeline/frame_settings.h"
+#include "render/lighting/apv_gpu.h"
 #include "render/lighting/gpu_light_data.h"
 #include "render/pipeline/pipeline_settings.h"
 
@@ -234,11 +235,15 @@ TEST_CASE("PipelineSettings APV sampling bias parses and validates") {
     PipelineSettings settings;
     std::string error;
     REQUIRE(parsePipelineSettings(
-        R"({"probeVolumeNormalBias":0.25,"probeVolumeViewBias":0.5,"probeVolumeScaleBiasWithMinProbeDistance":true})",
+        R"({"probeVolumeNormalBias":0.25,"probeVolumeViewBias":0.5,"probeVolumeScaleBiasWithMinProbeDistance":true,"probeVolumeSkyShadingDirection":true,"probeVolumeBrickBlend":false,"probeVolumeMaxBricks":4096,"probeVolumeMaxPoolBytes":67108864})",
         settings, error));
     CHECK(settings.probeVolumeNormalBias == doctest::Approx(0.25f));
     CHECK(settings.probeVolumeViewBias == doctest::Approx(0.5f));
     CHECK(settings.probeVolumeScaleBiasWithMinProbeDistance);
+    CHECK(settings.probeVolumeSkyShadingDirection);
+    CHECK_FALSE(settings.probeVolumeBrickBlend);
+    CHECK(settings.probeVolumeMaxBricks == 4096);
+    CHECK(settings.probeVolumeMaxPoolBytes == 67108864);
 
     PipelineSettings roundTrip;
     REQUIRE(parsePipelineSettings(pipelineSettingsToJson(settings), roundTrip, error));
@@ -246,10 +251,19 @@ TEST_CASE("PipelineSettings APV sampling bias parses and validates") {
     CHECK(roundTrip.probeVolumeViewBias == doctest::Approx(settings.probeVolumeViewBias));
     CHECK(roundTrip.probeVolumeScaleBiasWithMinProbeDistance ==
           settings.probeVolumeScaleBiasWithMinProbeDistance);
+    CHECK(roundTrip.probeVolumeSkyShadingDirection ==
+          settings.probeVolumeSkyShadingDirection);
+    CHECK(roundTrip.probeVolumeBrickBlend == settings.probeVolumeBrickBlend);
+    CHECK(roundTrip.probeVolumeMaxBricks == settings.probeVolumeMaxBricks);
+    CHECK(roundTrip.probeVolumeMaxPoolBytes == settings.probeVolumeMaxPoolBytes);
 
     CHECK_FALSE(parsePipelineSettings(R"({"probeVolumeNormalBias":-1})", settings, error));
     CHECK_FALSE(parsePipelineSettings(R"({"probeVolumeViewBias":3})", settings, error));
     CHECK_FALSE(parsePipelineSettings(R"({"probeVolumeNormalBias":"0.1"})", settings, error));
+    CHECK_FALSE(parsePipelineSettings(R"({"probeVolumeSkyShadingDirection":1})", settings, error));
+    CHECK_FALSE(parsePipelineSettings(R"({"probeVolumeBrickBlend":1})", settings, error));
+    CHECK_FALSE(parsePipelineSettings(R"({"probeVolumeMaxBricks":0})", settings, error));
+    CHECK_FALSE(parsePipelineSettings(R"({"probeVolumeMaxPoolBytes":0})", settings, error));
 }
 
 TEST_CASE("PipelineSettings JSON parses and round-trips") {
@@ -330,4 +344,19 @@ TEST_CASE("FrameSettings sanitize gates volumetric fog") {
     settings.setEnabled(FrameSettingsField::AtmosphericScattering, false);
     settings.sanitize(pipeline);
     CHECK_FALSE(settings.isEnabled(FrameSettingsField::Volumetrics));
+}
+
+TEST_CASE("ApvGpu rejects invalid budgets") {
+    ApvGpu gpu;
+    ApvGpuBudget budget;
+    std::string error;
+    budget.maxBricks = 0;
+    CHECK_FALSE(gpu.setBudget(budget, &error));
+    CHECK_FALSE(error.empty());
+
+    budget = {};
+    budget.maxPoolBytes = 0;
+    error.clear();
+    CHECK_FALSE(gpu.setBudget(budget, &error));
+    CHECK_FALSE(error.empty());
 }

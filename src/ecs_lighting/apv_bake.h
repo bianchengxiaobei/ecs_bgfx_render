@@ -44,6 +44,7 @@ struct ApvBakeLight {
     float areaWidth = 1.0f;
     float areaHeight = 1.0f;
     Mat4 world = Mat4::identity();
+    int32_t occlusionMaskChannel = -1;
 };
 
 struct ApvBakeEnvironment {
@@ -113,6 +114,8 @@ struct ApvBakeStats {
     std::uint32_t validProbes = 0;
     std::uint32_t invalidProbes = 0;
     std::uint32_t dilatedProbes = 0;
+    std::uint32_t denoisedProbes = 0;
+    std::uint64_t denoiseSamples = 0;
     std::uint32_t offsetProbes = 0;
     std::uint32_t sharedProbeSlots = 0;
     std::uint64_t lightSamples = 0;
@@ -120,6 +123,8 @@ struct ApvBakeStats {
     std::uint64_t shadowRays = 0;
     std::uint64_t skyOcclusionRays = 0;
     std::uint32_t skyOcclusionProbes = 0;
+    std::uint64_t probeOcclusionRays = 0;
+    std::uint32_t probeOcclusionProbes = 0;
     std::uint32_t emissiveHits = 0;
     bool budgetLimited = false;
     bool rootBudgetExceeded = false;

@@ -17,15 +17,12 @@ namespace {
 
 constexpr std::uint32_t kApvProbesPerBrick = 64;
 constexpr std::uint32_t kApvProbesPerBrickAxis = 4;
-constexpr std::uint32_t kApvMaxVolumes = 8;
-constexpr std::uint32_t kApvMaxBricks = 8192;
-constexpr std::uint32_t kApvMaxRootEntries = 4u * 1024u * 1024u;
 constexpr std::uint32_t kApvMaxPoolTexels = 4u * 1024u * 1024u;
 constexpr std::uint32_t kApvPoolStage = 5;
 constexpr std::uint32_t kApvPoolL2Stage = 7;
 constexpr std::uint32_t kApvIndexStage = 15;
 constexpr std::uint32_t kApvForwardIndexStage = 13;
-constexpr std::uint32_t kApvForwardWordsPerProbe = 9;
+constexpr std::uint32_t kApvForwardWordsPerProbe = 10;
 constexpr std::uint32_t kApvInvalidSlot = std::numeric_limits<std::uint32_t>::max();
 
 bool setError(std::string* error, std::string message) {
@@ -93,6 +90,10 @@ bool validVolume(const ApvGpuVolume& volume, std::string* error) {
         volume.skyOcclusionValues.size() != volume.probes.size()) {
         return setError(error, "APV GPU sky occlusion count does not match probes");
     }
+    if (volume.probeOcclusion &&
+        volume.probeOcclusionValues.size() != volume.probes.size()) {
+        return setError(error, "APV GPU probe occlusion count does not match probes");
+    }
     if (!volume.cellResident.empty() && volume.cellResident.size() != volume.cells.size()) {
         return setError(error, "APV GPU resident cell count does not match cells");
     }
@@ -122,6 +123,22 @@ bool ApvGpu::init(gfx::ResourceManager& resources, std::string* error) {
         return setError(error, "failed to create APV GPU sampler uniforms");
     }
     m_initialized = true;
+    return true;
+}
+
+bool ApvGpu::setBudget(const ApvGpuBudget& budget, std::string* error) {
+    if (budget.maxVolumes == 0 || budget.maxBricks == 0 ||
+        budget.maxRootEntries == 0 || budget.maxPoolBytes == 0) {
+        return setError(error, "APV GPU budget limits must be greater than zero");
+    }
+    if (budget.maxVolumes == m_budget.maxVolumes &&
+        budget.maxBricks == m_budget.maxBricks &&
+        budget.maxRootEntries == m_budget.maxRootEntries &&
+        budget.maxPoolBytes == m_budget.maxPoolBytes) {
+        return true;
+    }
+    m_budget = budget;
+    m_budgetDirty = true;
     return true;
 }
 
@@ -303,6 +320,7 @@ bool ApvGpu::sameLayout(const std::vector<ApvGpuVolume>& volumes) const {
             volume.shBands != layout.shBands ||
             volume.minDistanceBetweenProbes != layout.minDistanceBetweenProbes ||
             volume.skyOcclusion != layout.skyOcclusion ||
+            volume.probeOcclusion != layout.probeOcclusion ||
             volume.cells.size() != layout.cells.size() ||
             volume.bricks.size() != layout.bricks.size()) {
             return false;
@@ -614,6 +632,9 @@ bool ApvGpu::updateForwardBuffer(const std::vector<ApvGpuVolume>& volumes,
         return setError(error, "APV GPU forward buffer exceeds the limit");
     }
     std::vector<float> data(static_cast<std::size_t>(dataWords) * 4u, 0.0f);
+    const bool hasProbeOcclusion =
+        std::any_of(volumes.begin(), volumes.end(),
+                    [](const ApvGpuVolume& volume) { return volume.probeOcclusion; });
     for (std::size_t index = 0; index < m_rootEntries.size(); ++index) {
         const std::size_t word = index / 4u;
         const std::size_t lane = index % 4u;
@@ -691,6 +712,16 @@ bool ApvGpu::updateForwardBuffer(const std::vector<ApvGpuVolume>& volumes,
                         data[base + 30] = sky.z * probeWeight;
                         data[base + 31] = sky.w * probeWeight;
                     }
+                    if (hasProbeOcclusion) {
+                        const Vec4& occlusion =
+                            volume.probeOcclusion
+                                ? volume.probeOcclusionValues[probeIndex]
+                                : Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+                        data[base + 33] = occlusion.x * probeWeight;
+                        data[base + 34] = occlusion.y * probeWeight;
+                        data[base + 35] = occlusion.z * probeWeight;
+                        data[base + 36] = occlusion.w * probeWeight;
+                    }
                     data[base + 32] = probeWeight;
                 }
             }
@@ -727,6 +758,10 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
     if (!m_initialized || m_resources == nullptr) {
         return setError(error, "APV GPU is not initialized");
     }
+    if (m_budgetDirty) {
+        release();
+        m_budgetDirty = false;
+    }
     if (sameLayout(volumes)) {
         for (const ApvGpuVolume& volume : volumes) {
             if (!validVolume(volume, error)) {
@@ -751,31 +786,33 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
     if (volumes.empty()) {
         return true;
     }
-    if (volumes.size() > kApvMaxVolumes) {
-        return setError(error, "APV GPU supports at most 8 volumes");
+    if (volumes.size() > m_budget.maxVolumes) {
+        return setError(error, "APV GPU volume count exceeds the budget");
     }
 
     std::uint32_t totalBricks = 0;
     std::uint64_t totalRootEntries = 0;
     bool hasL2 = false;
+    bool hasProbeOcclusion = false;
     for (const ApvGpuVolume& volume : volumes) {
         if (!validVolume(volume, error)) {
             return false;
         }
         hasL2 = hasL2 || volume.shBands > 1;
+        hasProbeOcclusion = hasProbeOcclusion || volume.probeOcclusion;
         const std::uint64_t rootAxis = powerOfThree(volume.simplificationLevels);
         const std::uint64_t rootX = static_cast<std::uint64_t>(volume.cellCounts[0]) * rootAxis;
         const std::uint64_t rootY = static_cast<std::uint64_t>(volume.cellCounts[1]) * rootAxis;
         const std::uint64_t rootZ = static_cast<std::uint64_t>(volume.cellCounts[2]) * rootAxis;
         const std::uint64_t rootEntries = rootX * rootY * rootZ;
-        if (rootEntries > kApvMaxRootEntries ||
-            totalRootEntries + rootEntries > kApvMaxRootEntries) {
-            return setError(error, "APV GPU root indirection exceeds the limit");
+        if (rootEntries > m_budget.maxRootEntries ||
+            totalRootEntries + rootEntries > m_budget.maxRootEntries) {
+            return setError(error, "APV GPU root indirection exceeds the budget");
         }
         totalRootEntries += rootEntries;
-        if (volume.bricks.size() > kApvMaxBricks ||
-            totalBricks + volume.bricks.size() > kApvMaxBricks) {
-            return setError(error, "APV GPU brick count exceeds the limit");
+        if (volume.bricks.size() > m_budget.maxBricks ||
+            totalBricks + volume.bricks.size() > m_budget.maxBricks) {
+            return setError(error, "APV GPU brick count exceeds the budget");
         }
         totalBricks += static_cast<std::uint32_t>(volume.bricks.size());
     }
@@ -796,6 +833,11 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
     const std::uint64_t auxTextureDepth = static_cast<std::uint64_t>(poolDepth) * 2u;
     const std::uint64_t l2TextureDepth =
         hasL2 ? static_cast<std::uint64_t>(poolDepth) * 4u : 0u;
+    const std::uint64_t poolBytes =
+        poolTexels * ((hasL2 ? 9ull : 5ull) * 16ull);
+    if (poolBytes > m_budget.maxPoolBytes) {
+        return setError(error, "APV GPU pool exceeds the byte budget");
+    }
     if (poolWidth > maxTextureSize || poolHeight > maxTextureSize ||
         poolDepth > maxTextureSize || shTextureDepth > maxTextureSize ||
         auxTextureDepth > maxTextureSize ||
@@ -842,6 +884,7 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
         layoutVolume.shBands = volume.shBands;
         layoutVolume.minDistanceBetweenProbes = volume.minDistanceBetweenProbes;
         layoutVolume.skyOcclusion = volume.skyOcclusion;
+        layoutVolume.probeOcclusion = volume.probeOcclusion;
         layoutVolume.cells = volume.cells;
         layoutVolume.bricks = volume.bricks;
         layoutVolume.brickSlots.assign(volume.bricks.size(), kApvInvalidSlot);
@@ -1058,6 +1101,7 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
                              static_cast<float>(slotsX), static_cast<float>(slotsY));
     m_uniforms.params2 = Vec4(static_cast<float>(slotsZ), static_cast<float>(poolWidth),
                               static_cast<float>(poolHeight), static_cast<float>(poolDepth));
+    m_uniforms.occlusion = Vec4(hasProbeOcclusion ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
     for (std::size_t index = 0; index < volumes.size() && index < m_uniforms.volumeMin.size();
          ++index) {
         m_uniforms.volumeMin[index] = volumeEntries[index * 4 + 0];
@@ -1086,8 +1130,10 @@ bool ApvGpu::update(const std::vector<ApvGpuVolume>& volumes, std::string* error
     m_stats.poolWidth = static_cast<std::uint32_t>(poolWidth);
     m_stats.poolHeight = static_cast<std::uint32_t>(poolHeight);
     m_stats.poolDepth = static_cast<std::uint32_t>(poolDepth);
-    m_stats.poolBytes = static_cast<std::uint64_t>(poolTexels) *
-                        ((hasL2 ? 9ull : 5ull) * 16ull);
+    m_stats.poolBytes = poolBytes;
+    m_stats.poolBudgetBytes = m_budget.maxPoolBytes;
+    m_stats.brickBudget = m_budget.maxBricks;
+    m_stats.probeOcclusion = hasProbeOcclusion;
     m_stats.rootEntries = static_cast<std::uint32_t>(totalRootEntries);
     m_stats.slotReuses = m_slotReuses;
     m_stats.slotDefrags = m_slotDefrags;

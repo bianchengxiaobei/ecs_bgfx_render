@@ -157,6 +157,7 @@ add_library(hbg_asset STATIC
     src/render/scene/planar_light_mesh.cpp
     src/render/scene/planar_light_run.cpp
     src/render/scene/planar_light_style.cpp
+    src/render/scene/planar_shadow.cpp
     src/render/scene/reflection_probe.cpp
     src/render/scene/render_scene.cpp
     src/render/scene/sprite_sort.cpp

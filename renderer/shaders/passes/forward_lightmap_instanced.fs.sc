@@ -81,7 +81,8 @@ void main()
             hbgFetchInstanceProperty(base, HBG_INSTANCE_PROPERTY_UNITY_LIGHTMAP_INDEX_TEXEL).x;
         lightmapUV = v_texcoord1 * lightmapST.xy + lightmapST.zw;
         layerStride = max(int(u_pass_lightmapParams.x + 0.5), 1);
-        lightmapBase = int(lightmapIndex + 0.5) * layerStride;
+        lightmapBase = int(u_pass_lightmapParams.w + 0.5) +
+                       int(lightmapIndex + 0.5) * layerStride;
 
         // LIGHTMAP_ON path in HDRP SampleShadowMask uses unity_ShadowMasks, not
         // unity_ProbesOcclusion. Clear probe occlusion even when this lightmap

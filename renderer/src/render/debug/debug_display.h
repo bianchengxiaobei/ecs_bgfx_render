@@ -42,6 +42,9 @@ enum class DebugDisplayMode : uint8_t {
     ContactShadows,
     ShadowCascade,
     ShadowFilter,
+    ApvBrickLevel,
+    ApvProbeValidity,
+    ApvSkyOcclusion,
 };
 
 struct DebugDisplaySettings {
