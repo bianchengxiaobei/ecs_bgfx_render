@@ -28,8 +28,23 @@ function Stop-Case([string]$Message) {
 }
 
 function Invoke-Process([string]$FilePath, [string[]]$Arguments, [string]$Name) {
-    $output = & $FilePath @Arguments 2>&1
-    $code = $LASTEXITCODE
+    $previousErrorAction = $ErrorActionPreference
+    $nativePreference = $null
+    if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
+        $nativePreference = $PSNativeCommandUseErrorActionPreference
+        $PSNativeCommandUseErrorActionPreference = $false
+    }
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & $FilePath @Arguments 2>&1
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorAction
+        if ($null -ne $nativePreference) {
+            $PSNativeCommandUseErrorActionPreference = $nativePreference
+        }
+    }
     $text = ($output | Out-String).TrimEnd()
     if ($code -ne 0) {
         throw "$Name exited $code`n$text"
@@ -123,6 +138,7 @@ function Invoke-SmokeText([string]$Name, [string]$Backend, [string[]]$Extra, [st
                 Start-Sleep -Seconds 5
                 continue
             }
+            Write-Log "FAIL $Name backend=$Backend`: $message"
             throw
         }
     }
@@ -213,6 +229,18 @@ try {
     Invoke-SmokeText 'lightmap-gpu-atlas-grow-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=2', '--lightmap-atlas-grow-test', '--lightmap-atlas') @('lightmap_atlas enabled=1 sets=4 atlases=1 layers=8 updates=0 updated_layers=0 skipped_layers=0 creates=2 texture_updates=0', 'capacity=16', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-SmokeText 'lightmap-gpu-atlas-reserve-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--lightmap-atlas-reserve-test', '--lightmap-atlas') @('lightmap_atlas enabled=1 sets=5 atlases=1 layers=12 updates=1 updated_layers=4 skipped_layers=8 creates=2 texture_updates=1', 'capacity=16', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-SmokeText 'lightmap-gpu-atlas-reserve-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--lightmap-atlas-reserve-test', '--lightmap-atlas') @('lightmap_atlas enabled=1 sets=5 atlases=1 layers=12 updates=1 updated_layers=4 skipped_layers=8 creates=2 texture_updates=1', 'capacity=16', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-default-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=4', '--lightmap-atlas-test') @('lightmap_atlas enabled=1 sets=3 atlases=1', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-default-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=4', '--lightmap-atlas-test') @('lightmap_atlas enabled=1 sets=3 atlases=1', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-off-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=4', '--lightmap-atlas-test', '--no-lightmap-atlas') @('lightmap_atlas enabled=0 sets=3 atlases=0', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-off-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=4', '--lightmap-atlas-test', '--no-lightmap-atlas') @('lightmap_atlas enabled=0 sets=3 atlases=0', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-cache-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=4', '--lightmap-atlas-cache-test') @('cache_hits=1', 'creates=1', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-cache-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=4', '--lightmap-atlas-cache-test') @('cache_hits=1', 'creates=1', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-cache-evict-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=4', '--lightmap-atlas-cache-evict-test') @('cache_sets=1', 'cache_evictions=1', 'creates=3', 'releases=1', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-cache-evict-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=4', '--lightmap-atlas-cache-evict-test') @('cache_sets=1', 'cache_evictions=1', 'creates=3', 'releases=1', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-async-pending-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=2', '--lightmap-atlas-test', '--lightmap-atlas', '--lightmap-atlas-async') @('lightmap_atlas enabled=1 sets=3 atlases=1 layers=5 updates=1 updated_layers=3', 'pending_uploads=3 deferred_uploads=3', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-async-pending-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=2', '--lightmap-atlas-test', '--lightmap-atlas', '--lightmap-atlas-async') @('lightmap_atlas enabled=1 sets=3 atlases=1 layers=5 updates=1 updated_layers=3', 'pending_uploads=3 deferred_uploads=3', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-async-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=4', '--lightmap-atlas-test', '--lightmap-atlas', '--lightmap-atlas-async') @('lightmap_atlas enabled=1 sets=3 atlases=1 layers=5 updates=1 updated_layers=3', 'pending_uploads=0 deferred_uploads=3', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'lightmap-gpu-atlas-async-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=4', '--lightmap-atlas-test', '--lightmap-atlas', '--lightmap-atlas-async') @('lightmap_atlas enabled=1 sets=3 atlases=1 layers=5 updates=1 updated_layers=3', 'pending_uploads=0 deferred_uploads=3', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-Smoke 'deferred-lightmap-multi-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-multi', '--shadows') @('GBuffer Static Lighting Clear') '8D8BCE03F3F7CFB76C67669BA24D2F088FEF6578EB48E260F76A162DB60F709F' | Out-Null
     Invoke-Smoke 'deferred-lightmap-multi-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--deferred', '--lightmap-multi', '--shadows') @('GBuffer Static Lighting Clear') 'D23F1775FBDFB3E21B2C07BC0FA31B58CF03334E7795C69CDD16233841973A27' | Out-Null
     Invoke-SmokeText 'lightmap-sets-9-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=4', '--lightmap-sets=9', '--shadows') @('lightmap_sets=9 lightmap_groups=2') | Out-Null
@@ -306,6 +334,8 @@ try {
     Invoke-Smoke 'skin-many-bones-auto-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--skin-many-bones') @('skin_compute=1', 'skin_dispatches=1') '8B0C3173D1AB44BA57FBC1A0463671BD8CC0197BC9DA88463981838D063F45F6' | Out-Null
     Invoke-SmokeText 'skin-bounds-static-cull' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-bounds-test') @('visible_instances=0', 'skin_bounds=0') | Out-Null
     Invoke-Smoke 'skin-bounds-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-bounds-test', '--skin-bounds') @('visible_instances=3', 'skin_dispatches=1', 'skin_bounds=3') '9B69A19D8E8E7913C7117C5CADF5970F6EC1948A07815EFF0877B1AE5F01783D' | Out-Null
+    Invoke-SmokeText 'skin-gpu-bounds-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--skin-bounds-test', '--skin-gpu-bounds') @('visible_instances=3', 'skin_dispatches=1', 'skin_bounds=3', 'gpu_bounds=1', 'gpu_bounds_readbacks=1', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'skin-gpu-bounds-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=8', '--skin-bounds-test', '--skin-gpu-bounds') @('visible_instances=3', 'skin_dispatches=1', 'skin_bounds=3', 'gpu_bounds=1', 'gpu_bounds_readbacks=1', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-Smoke 'skin-bounds-cpu-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--skin-bounds-test', '--skin-bounds', '--skin-cpu') @('visible_instances=3', 'skin_dispatches=0', 'skin_bounds=3') '9B69A19D8E8E7913C7117C5CADF5970F6EC1948A07815EFF0877B1AE5F01783D' | Out-Null
     Invoke-Smoke 'skin-bounds-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--skin-bounds-test', '--skin-bounds') @('visible_instances=3', 'skin_dispatches=1', 'skin_bounds=3') '9B69A19D8E8E7913C7117C5CADF5970F6EC1948A07815EFF0877B1AE5F01783D' | Out-Null
     Invoke-Smoke 'skin-pick-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=8', '--skin-bounds-test', '--skin-bounds', '--pick=0.5,0.4') @('selection: slot=1', 'visible_instances=3') '8ED819B7B8835D0EDF46655F275F7A10B623DAC86F0B2822DFE56A246C42004A' | Out-Null
@@ -364,8 +394,8 @@ try {
     Invoke-Smoke 'probe-volume-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=5', '--probe=volume') @('probe_volume volumes=1 probes=8') '6D08455353D9541FDE0384BA525DEE6076DB10E45C62B1414A9EF98AF9B87DC1' | Out-Null
     Invoke-Smoke 'probe-apv-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=5', '--probe=apv') @('apv volumes=1 cells=1 bricks=1 probes=64') '304493B66500F489315EA5E60212C161F426671660F36CBB9E89B0B09E962781' | Out-Null
     Invoke-Smoke 'probe-apv-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=5', '--probe=apv') @('apv volumes=1 cells=1 bricks=1 probes=64') '304493B66500F489315EA5E60212C161F426671660F36CBB9E89B0B09E962781' | Out-Null
-    Invoke-SmokeText 'apv-per-pixel-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-per-pixel', '--deferred') @('apv_gpu active=1 volumes=1 resident=1 bricks=1 probes=64', 'resource-live live=0 leaked=0') | Out-Null
-    Invoke-SmokeText 'apv-per-pixel-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-per-pixel', '--deferred') @('apv_gpu active=1 volumes=1 resident=1 bricks=1 probes=64', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'apv-per-pixel-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-per-pixel', '--deferred') @('apv_gpu active=1 volumes=1 resident=1 residentBricks=1 bricks=1 probes=64', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'apv-per-pixel-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-per-pixel', '--deferred') @('apv_gpu active=1 volumes=1 resident=1 residentBricks=1 bricks=1 probes=64', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-SmokeText 'apv-forward-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-forward', '--apv-gradient') @('apv_gpu active=1 volumes=1 resident=1 residentBricks=1', 'forwardDraws=1', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-SmokeText 'apv-forward-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-forward', '--apv-gradient') @('apv_gpu active=1 volumes=1 resident=1 residentBricks=1', 'forwardDraws=1', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-SmokeText 'apv-occlusion-forward-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-forward', '--apv-occlusion') @('occlusion=1', 'forwardDraws=1', 'resource-live live=0 leaked=0') | Out-Null
@@ -397,8 +427,10 @@ try {
     Invoke-SmokeText 'apv-debug-level-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-per-pixel', '--deferred', '--apv-debug=level') @('apv_debug view=0', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-SmokeText 'apv-debug-validity-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-per-pixel', '--deferred', '--apv-debug=validity') @('apv_debug view=1', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-SmokeText 'apv-debug-sky-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-per-pixel', '--deferred', '--apv-sky', '--apv-debug=sky') @('apv_debug view=2', 'resource-live live=0 leaked=0') | Out-Null
-    Invoke-SmokeText 'apv-debug-level-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-per-pixel', '--deferred', '--apv-debug=level') @('apv_debug view=0', 'resource-live live=0 leaked=0') | Out-Null    Invoke-SmokeText 'apv-streaming-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=16', '--probe=apv', '--apv-per-pixel', '--apv-streaming', '--deferred') @('apv_streaming revision=10 loads=5 unloads=4 loadedCells=1 stage=10 residentBricks=1 slots=1', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'apv-debug-level-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=5', '--probe=apv', '--apv-per-pixel', '--deferred', '--apv-debug=level') @('apv_debug view=0', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'apv-streaming-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=16', '--probe=apv', '--apv-per-pixel', '--apv-streaming', '--deferred') @('apv_streaming revision=10 loads=5 unloads=4 loadedCells=1 stage=10 residentBricks=1 slots=1', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-SmokeText 'apv-streaming-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=16', '--probe=apv', '--apv-per-pixel', '--apv-streaming', '--deferred') @('apv_streaming revision=10 loads=5 unloads=4 loadedCells=1 stage=10 residentBricks=1 slots=1', 'resource-live live=0 leaked=0') | Out-Null
+    Invoke-SmokeText 'apv-stress-cycle-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=6', '--probe=apv', '--apv-per-pixel', '--deferred', '--apv-stress=16', '--apv-stress-cycle') @('apv_stress_result cells=16', 'reuses=8 defrags=2', 'resource-live live=0 leaked=0') | Out-Null
     Invoke-SmokeText 'stream-switch-1m-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=3', '--stream-test=1000000') @('stream_switch chunks=2 instances=1000000 live_slots=1000000 batch_live=1000000', 'stream_assets leases=2 mesh_refs=2 material_refs=2', 'stream_cleanup entities=0 live_slots=0', 'stream_cleanup_assets leases=0 mesh_refs=1 material_refs=1') | Out-Null
     Invoke-SmokeText 'stream-switch-1m-vulkan' 'vulkan' @('--width=320', '--height=180', '--frames=3', '--stream-test=1000000') @('stream_switch chunks=2 instances=1000000 live_slots=1000000 batch_live=1000000', 'stream_assets leases=2 mesh_refs=2 material_refs=2', 'stream_cleanup entities=0 live_slots=0', 'stream_cleanup_assets leases=0 mesh_refs=1 material_refs=1') | Out-Null
     Invoke-SmokeText 'stream-pack-d3d11' 'd3d11' @('--width=320', '--height=180', '--frames=4', '--stream-pack-test=1000') @('stream_cleanup_gpu mesh_uploads=2 mesh_releases=2 material_releases=2 texture_releases=2', 'stream_cleanup_assets leases=0 mesh_refs=1 material_refs=1') | Out-Null

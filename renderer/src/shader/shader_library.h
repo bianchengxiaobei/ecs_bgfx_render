@@ -172,6 +172,7 @@ class ShaderLibrary {
         PassFiles ecsDeformSkin1;
         PassFiles ecsDeformSkin2;
         PassFiles ecsDeformSkinSparse;
+        PassFiles ecsDeformBounds;
         PassFiles debugContactShadows;
         PassFiles debugShadowCascade;
         PassFiles debugShadowFilter;

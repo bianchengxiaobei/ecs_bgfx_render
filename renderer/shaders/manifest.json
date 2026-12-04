@@ -501,6 +501,9 @@
       "ecsDeformSkinSparse": {
         "compute": "build/dxbc/ecs_deform_skin_sparse.cs.bin"
       },
+      "ecsDeformBounds": {
+        "compute": "build/dxbc/ecs_deform_bounds.cs.bin"
+      },
       "prepass": {
         "vertex": "build/dxbc/forward.vs.bin",
         "fragments": [
@@ -1609,6 +1612,9 @@
       },
       "ecsDeformSkinSparse": {
         "compute": "build/spirv/ecs_deform_skin_sparse.cs.bin"
+      },
+      "ecsDeformBounds": {
+        "compute": "build/spirv/ecs_deform_bounds.cs.bin"
       },
       "prepass": {
         "vertex": "build/spirv/forward.vs.bin",

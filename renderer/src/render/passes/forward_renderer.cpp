@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -908,6 +909,14 @@ void ForwardRenderer::setExternalVideoPassCallback(ExternalVideoPassCallback cal
     m_externalVideoPassCallback = std::move(callback);
 }
 
+void ForwardRenderer::setExternalDebugPassCallback(ExternalDebugPassCallback callback) {
+    m_externalDebugPassCallback = std::move(callback);
+}
+
+void ForwardRenderer::setExternalDynamicMeshPassCallback(ExternalDynamicMeshPassCallback callback) {
+    m_externalDynamicMeshPassCallback = std::move(callback);
+}
+
 void ForwardRenderer::setDrawSource(const EcsDrawSource* source) {
     if (m_ecsDrawSource == source) {
         return;
@@ -1286,6 +1295,7 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, const RenderScene& s
     m_deformOffsets = resources.createUniform({"u_deformOffsets", gfx::UniformType::Vec4, 1});
     m_morphParams = resources.createUniform({"u_morphParams", gfx::UniformType::Vec4, 1});
     m_deformDrawParams = resources.createUniform({"u_deformDrawParams", gfx::UniformType::Vec4, 1});
+    m_deformBoundsParams = resources.createUniform({"u_boundsParams", gfx::UniformType::Vec4, 1});
     if (!m_deformationBuffers.init(resources)) {
         HBG_LOGE("forward renderer: failed to initialize ECS deformation buffers");
         return false;
@@ -1459,7 +1469,7 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, const RenderScene& s
         !m_lightmapFallback.valid() || !m_probeArraySampler.valid() || !m_probeArrayFallback.valid() ||
         !m_cookieAtlasSampler.valid() || !m_cookieAtlasFallback.valid() || !m_instancePropertyTextureSampler.valid() ||
         !m_instancePropertyTextureParams.valid() || !m_deformParams.valid() || !m_deformOffsets.valid() ||
-        !m_morphParams.valid() || !m_ssaoSampler.valid() || !m_ssaoInputSampler.valid() ||
+        !m_morphParams.valid() || !m_deformBoundsParams.valid() || !m_ssaoSampler.valid() || !m_ssaoInputSampler.valid() ||
         !m_ssaoHistorySampler.valid() || !m_ssaoFallback.valid() || !m_contactShadowFallback.valid() ||
         !m_contactShadowSampler.valid() || !m_ssrSampler.valid() || !m_ssrHistorySampler.valid() ||
         !m_ssgiSampler.valid() || !m_ssgiRawSampler.valid() || !m_ssgiHistorySampler.valid() ||
@@ -1923,6 +1933,137 @@ void ForwardRenderer::clearLightmapTextureCache(gfx::ResourceManager& resources)
     m_lightmapTextureCacheBytes = 0;
 }
 
+std::uint64_t ForwardRenderer::lightmapAtlasBytes(gfx::ResourceManager& resources,
+                                                  const LightmapAtlasState& atlas) const {
+    if (atlas.texture.valid()) {
+        const gfx::Texture* texture = resources.texture(atlas.texture);
+        if (texture != nullptr && texture->sizeBytes() != 0) {
+            return texture->sizeBytes();
+        }
+    }
+    gfx::TextureDesc desc;
+    desc.width = atlas.width;
+    desc.height = atlas.height;
+    desc.layers = atlas.capacity != 0 ? atlas.capacity : atlas.layers;
+    desc.format = atlas.format;
+    return lightmapTextureBytes(desc);
+}
+
+bool ForwardRenderer::queueLightmapAtlasUpload(
+    gfx::ResourceManager& resources, const gfx::TextureHandle texture,
+    const std::uint8_t* data, const std::shared_ptr<const void>& owner,
+    const std::uint32_t size, const std::uint16_t width, const std::uint16_t height,
+    const std::uint16_t pitch, const std::uint16_t layer) {
+    if (!m_lightmapAtlasAsyncUploadEnabled) {
+        return resources.updateTexture(texture, data, size, width, height, pitch, layer, 0, 0,
+                                       0, owner);
+    }
+    if (!texture.valid() || data == nullptr) {
+        return false;
+    }
+    for (PendingLightmapAtlasUpload& pending : m_lightmapAtlasUploads) {
+        if (pending.texture == texture && pending.layer == layer) {
+            pending.data = data;
+            pending.owner = owner;
+            pending.size = size;
+            pending.width = width;
+            pending.height = height;
+            pending.pitch = pitch;
+            return true;
+        }
+    }
+    if (m_lightmapAtlasUploads.size() >= kMaxPendingLightmapAtlasUploads) {
+        flushLightmapAtlasUploads(resources, true);
+    }
+    m_lightmapAtlasUploads.push_back(PendingLightmapAtlasUpload{
+        texture, data, owner, size, width, height, pitch, layer});
+    ++m_lightmapAtlasDeferredUploads;
+    return true;
+}
+
+void ForwardRenderer::flushLightmapAtlasUploads(gfx::ResourceManager& resources,
+                                                const bool flushAll) {
+    std::uint32_t budget = flushAll ? UINT32_MAX : m_lightmapAtlasAsyncUploadBudget;
+    std::uint64_t uploadedBytes = 0;
+    bool uploadedAny = false;
+    while (budget != 0 && !m_lightmapAtlasUploads.empty()) {
+        if (!flushAll && uploadedAny &&
+            uploadedBytes + m_lightmapAtlasUploads.front().size >
+                m_lightmapAtlasAsyncUploadBytes) {
+            break;
+        }
+        PendingLightmapAtlasUpload upload = std::move(m_lightmapAtlasUploads.front());
+        m_lightmapAtlasUploads.pop_front();
+        --budget;
+        uploadedBytes += upload.size;
+        uploadedAny = true;
+        if (upload.texture.valid()) {
+            resources.updateTexture(upload.texture, upload.data, upload.size, upload.width,
+                                    upload.height, upload.pitch, upload.layer, 0, 0, 0,
+                                    upload.owner);
+        }
+    }
+}
+
+void ForwardRenderer::cacheLightmapAtlases() {
+    for (LightmapAtlasState& atlas : m_lightmapAtlases) {
+        if (!atlas.texture.valid()) {
+            continue;
+        }
+        LightmapAtlasState cached = std::move(atlas);
+        cached.setIndices.clear();
+        cached.layerBases.clear();
+        cached.setLayers.clear();
+        cached.layers = 0;
+        cached.layerHashes.assign(cached.capacity, 0);
+        m_lightmapAtlasCache.push_back(
+            LightmapAtlasCacheEntry{std::move(cached), m_frameIndex});
+    }
+    m_lightmapAtlases.clear();
+}
+
+void ForwardRenderer::trimLightmapAtlasCache(gfx::ResourceManager& resources) {
+    m_lightmapAtlasCacheTrimPending = false;
+    m_lightmapAtlasCacheBytes = 0;
+    for (const LightmapAtlasCacheEntry& entry : m_lightmapAtlasCache) {
+        m_lightmapAtlasCacheBytes += lightmapAtlasBytes(resources, entry.atlas);
+    }
+    while (!m_lightmapAtlasCache.empty() &&
+           (m_lightmapAtlasCache.size() > m_lightmapAtlasCacheSetBudget ||
+            m_lightmapAtlasCacheBytes > m_lightmapAtlasCacheByteBudget)) {
+        std::size_t oldest = 0;
+        for (std::size_t index = 1; index < m_lightmapAtlasCache.size(); ++index) {
+            if (m_lightmapAtlasCache[index].lastUsedFrame <
+                m_lightmapAtlasCache[oldest].lastUsedFrame) {
+                oldest = index;
+            }
+        }
+        LightmapAtlasCacheEntry& entry = m_lightmapAtlasCache[oldest];
+        m_lightmapAtlasCacheBytes =
+            m_lightmapAtlasCacheBytes >= lightmapAtlasBytes(resources, entry.atlas)
+                ? m_lightmapAtlasCacheBytes - lightmapAtlasBytes(resources, entry.atlas)
+                : 0;
+        if (entry.atlas.texture.valid()) {
+            resources.destroyTexture(entry.atlas.texture);
+            ++m_lightmapTextureReleases;
+        }
+        m_lightmapAtlasCache.erase(m_lightmapAtlasCache.begin() +
+                                   static_cast<std::ptrdiff_t>(oldest));
+        ++m_lightmapAtlasCacheEvictions;
+    }
+}
+
+void ForwardRenderer::clearLightmapAtlasCache(gfx::ResourceManager& resources) {
+    for (LightmapAtlasCacheEntry& entry : m_lightmapAtlasCache) {
+        if (entry.atlas.texture.valid()) {
+            resources.destroyTexture(entry.atlas.texture);
+        }
+    }
+    m_lightmapAtlasCache.clear();
+    m_lightmapAtlasCacheBytes = 0;
+    m_lightmapAtlasCacheTrimPending = false;
+}
+
 bool ForwardRenderer::lightmapAtlasEligible(const std::size_t setCount) const {
     if (!m_lightmapAtlasEnabled || setCount == 0) {
         return false;
@@ -1975,6 +2116,9 @@ bool ForwardRenderer::ensureLightmapAtlas(
     };
 
     const std::size_t totalSets = sets.size();
+    if (!m_lightmapAtlasUploads.empty()) {
+        flushLightmapAtlasUploads(resources, true);
+    }
     std::vector<PendingAtlasSet> pending(totalSets);
     std::vector<gfx::TextureHandle> createdTextures;
     const auto atlasFail = [&]() {
@@ -2110,9 +2254,94 @@ bool ForwardRenderer::ensureLightmapAtlas(
                lhs.format == rhs.format;
     };
 
-    std::vector<std::uint8_t> reused(m_lightmapAtlases.size(), 0);
     std::uint64_t createdCount = 0;
     std::uint64_t updatedSets = 0;
+    const auto reuseCachedAtlas = [&](LightmapAtlasState& atlas) -> bool {
+        std::size_t cachedIndex = m_lightmapAtlasCache.size();
+        for (std::size_t index = 0; index < m_lightmapAtlasCache.size(); ++index) {
+            const LightmapAtlasState& cached = m_lightmapAtlasCache[index].atlas;
+            if (!cached.texture.valid() || !sameBucket(cached, atlas) ||
+                cached.capacity < atlas.layers) {
+                continue;
+            }
+            if (cachedIndex == m_lightmapAtlasCache.size() ||
+                m_lightmapAtlasCache[index].lastUsedFrame <
+                    m_lightmapAtlasCache[cachedIndex].lastUsedFrame) {
+                cachedIndex = index;
+            }
+        }
+        if (cachedIndex == m_lightmapAtlasCache.size()) {
+            return false;
+        }
+
+        LightmapAtlasState cached = std::move(m_lightmapAtlasCache[cachedIndex].atlas);
+        const std::uint64_t cachedBytes = lightmapAtlasBytes(resources, cached);
+        m_lightmapAtlasCache.erase(m_lightmapAtlasCache.begin() +
+                                   static_cast<std::ptrdiff_t>(cachedIndex));
+        m_lightmapAtlasCacheBytes =
+            m_lightmapAtlasCacheBytes >= cachedBytes ? m_lightmapAtlasCacheBytes - cachedBytes : 0;
+
+        const std::size_t setCount = atlas.setIndices.size();
+        std::vector<std::uint32_t> bases(setCount, 0);
+        std::vector<std::uint64_t> layerHashes(cached.capacity, 0);
+        const std::uint32_t texelBytes =
+            atlas.format == gfx::TextureFormat::RGBA32F ? 16u : 4u;
+        const std::uint64_t layerBytes =
+            static_cast<std::uint64_t>(atlas.width) * atlas.height * texelBytes;
+        const std::uint64_t rowBytes =
+            static_cast<std::uint64_t>(atlas.width) * texelBytes;
+        std::uint32_t base = 0;
+        bool uploadSucceeded =
+            layerBytes != 0 && layerBytes <= UINT32_MAX && rowBytes <= UINT16_MAX;
+        for (std::size_t ordinal = 0; ordinal < setCount && uploadSucceeded; ++ordinal) {
+            const std::uint32_t setIndex = atlas.setIndices[ordinal];
+            const PendingAtlasSet& item = pending[setIndex];
+            if (item.data == nullptr || item.layers == 0 ||
+                base + item.layers > cached.capacity) {
+                uploadSucceeded = false;
+                break;
+            }
+            bases[ordinal] = base;
+            for (std::uint32_t localLayer = 0; localLayer < item.layers; ++localLayer) {
+                if (!resources.updateTexture(
+                        cached.texture,
+                        item.data + static_cast<std::size_t>(localLayer) *
+                                        static_cast<std::size_t>(layerBytes),
+                        static_cast<std::uint32_t>(layerBytes), item.width, item.height,
+                        static_cast<std::uint16_t>(rowBytes),
+                        static_cast<std::uint16_t>(base + localLayer), 0, 0, 0,
+                        item.owner)) {
+                    uploadSucceeded = false;
+                    break;
+                }
+            }
+            for (std::uint32_t localLayer = 0; localLayer < item.layers; ++localLayer) {
+                layerHashes[base + localLayer] = item.layerHashes[localLayer];
+            }
+            base += item.layers;
+        }
+        if (!uploadSucceeded) {
+            resources.destroyTexture(cached.texture);
+            return false;
+        }
+
+        atlas.texture = cached.texture;
+        atlas.capacity = cached.capacity;
+        atlas.layerBases = std::move(bases);
+        atlas.layerHashes = std::move(layerHashes);
+        for (std::size_t ordinal = 0; ordinal < setCount; ++ordinal) {
+            pending[atlas.setIndices[ordinal]].layerBase = atlas.layerBases[ordinal];
+        }
+        ++m_lightmapAtlasCacheHits;
+        ++m_lightmapAtlasUpdates;
+        ++updatedSets;
+        m_lightmapAtlasUpdatedLayers += atlas.layers;
+        m_lightmapUploadLayers += atlas.layers;
+        m_lightmapUploadZeroCopy += atlas.layers;
+        return true;
+    };
+
+    std::vector<std::uint8_t> reused(m_lightmapAtlases.size(), 0);
     for (LightmapAtlasState& atlas : next) {
         const LightmapAtlasState* oldAtlas = nullptr;
         std::size_t oldIndex = m_lightmapAtlases.size();
@@ -2289,14 +2518,14 @@ bool ForwardRenderer::ensureLightmapAtlas(
                                 ++skippedLayers;
                                 continue;
                             }
-                            if (!resources.updateTexture(
-                                    oldAtlas->texture,
+                            if (!queueLightmapAtlasUpload(
+                                    resources, oldAtlas->texture,
                                     item.data + static_cast<std::size_t>(localLayer) *
                                                     static_cast<std::size_t>(layerBytes),
-                                    static_cast<std::uint32_t>(layerBytes), item.width,
-                                    item.height, static_cast<std::uint16_t>(rowBytes),
-                                    static_cast<std::uint16_t>(globalLayer), 0, 0, 0,
-                                    item.owner)) {
+                                    item.owner, static_cast<std::uint32_t>(layerBytes),
+                                    item.width, item.height,
+                                    static_cast<std::uint16_t>(rowBytes),
+                                    static_cast<std::uint16_t>(globalLayer))) {
                                 updateSucceeded = false;
                                 break;
                             }
@@ -2336,6 +2565,12 @@ bool ForwardRenderer::ensureLightmapAtlas(
                 if (updatedLayers != 0) {
                     HBG_LOGW("lightmap atlas: layer placement update failed; rebuilding the atlas");
                 }
+            }
+        }
+
+        if (oldAtlas == nullptr || oldAtlas->capacity < atlas.layers) {
+            if (reuseCachedAtlas(atlas)) {
+                continue;
             }
         }
 
@@ -2408,9 +2643,26 @@ bool ForwardRenderer::ensureLightmapAtlas(
             oldHandles.insert(atlas.texture);
         }
     }
+    std::unordered_set<gfx::TextureHandle, HandleHash> cachedHandles;
+    for (LightmapAtlasState& atlas : m_lightmapAtlases) {
+        if (!atlas.texture.valid() || newHandles.find(atlas.texture) != newHandles.end()) {
+            continue;
+        }
+        const gfx::TextureHandle texture = atlas.texture;
+        LightmapAtlasState cached = std::move(atlas);
+        cached.setIndices.clear();
+        cached.layerBases.clear();
+        cached.setLayers.clear();
+        cached.layers = 0;
+        cached.layerHashes.assign(cached.capacity, 0);
+        m_lightmapAtlasCache.push_back(
+            LightmapAtlasCacheEntry{std::move(cached), m_frameIndex});
+        cachedHandles.insert(texture);
+    }
     std::uint64_t releasedCount = 0;
     for (const gfx::TextureHandle texture : oldHandles) {
-        if (newHandles.find(texture) == newHandles.end()) {
+        if (newHandles.find(texture) == newHandles.end() &&
+            cachedHandles.find(texture) == cachedHandles.end()) {
             resources.destroyTexture(texture);
             ++releasedCount;
         }
@@ -2443,10 +2695,13 @@ bool ForwardRenderer::ensureLightmapAtlas(
     m_lightmapParams = Vec4(maxStride, hasDirections ? 1.0f : 0.0f,
                             hasShadowMask ? 1.0f : 0.0f, static_cast<float>(totalSets));
     m_lightmapAtlases = std::move(next);
+    trimLightmapAtlasCache(resources);
     m_lightmapTextureReleases += releasedCount;
-    HBG_LOGI("lightmap: GPU atlas ready sets={} atlases={} layers={} created={} updated={} released={}",
+    HBG_LOGI("lightmap: GPU atlas ready sets={} atlases={} layers={} created={} updated={} "
+             "released={} cache={} cache_bytes={}",
              totalSets, m_lightmapAtlases.size(), m_lightmapUploadLayers,
-             createdCount, updatedSets, releasedCount);
+             createdCount, updatedSets, releasedCount, m_lightmapAtlasCache.size(),
+             m_lightmapAtlasCacheBytes);
     return true;
 }
 
@@ -2472,11 +2727,19 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
         m_lightmapAtlases.clear();
     }
     if (sets.empty()) {
+        cacheLightmapAtlases();
+        std::unordered_set<gfx::TextureHandle, HandleHash> cachedHandles;
+        for (const LightmapAtlasCacheEntry& entry : m_lightmapAtlasCache) {
+            if (entry.atlas.texture.valid()) {
+                cachedHandles.insert(entry.atlas.texture);
+            }
+        }
         std::uint64_t released = 0;
         std::unordered_set<gfx::TextureHandle, HandleHash> releasedTextures;
         for (std::size_t index = 0; index < m_lightmapTextures.size(); ++index) {
             const gfx::TextureHandle texture = m_lightmapTextures[index];
-            if (!texture.valid() || !releasedTextures.insert(texture).second) {
+            if (!texture.valid() || !releasedTextures.insert(texture).second ||
+                cachedHandles.find(texture) != cachedHandles.end()) {
                 continue;
             }
             const Vec4 layout = index < m_lightmapSetLayouts.size()
@@ -2494,7 +2757,7 @@ bool ForwardRenderer::ensureLightmapTexture(gfx::ResourceManager& resources,
         m_lightmapSetLayouts.clear();
         m_lightmapSetHashes.clear();
         m_lightmapSetLayerHashes.clear();
-        m_lightmapAtlases.clear();
+        trimLightmapAtlasCache(resources);
         m_lightmapParams = {};
         return true;
     }
@@ -3178,6 +3441,9 @@ void ForwardRenderer::updateLightmapResidency(gfx::ResourceManager& resources, c
     if (m_lightmapTextureCacheTrimPending) {
         trimLightmapTextureCache(resources);
         m_lightmapTextureCacheTrimPending = false;
+    }
+    if (m_lightmapAtlasCacheTrimPending) {
+        trimLightmapAtlasCache(resources);
     }
     if (scene.lightmapSets.empty()) {
         m_lightmapActiveSetMask.clear();
@@ -7164,6 +7430,14 @@ ForwardRenderer::FrameDiagnostics ForwardRenderer::frameDiagnostics() const {
     diagnostics.lightmapAtlasUpdates = m_lightmapAtlasUpdates;
     diagnostics.lightmapAtlasUpdatedLayers = m_lightmapAtlasUpdatedLayers;
     diagnostics.lightmapAtlasSkippedLayers = m_lightmapAtlasSkippedLayers;
+    diagnostics.lightmapAtlasCacheSets =
+        static_cast<uint32_t>(m_lightmapAtlasCache.size());
+    diagnostics.lightmapAtlasCacheBytes = m_lightmapAtlasCacheBytes;
+    diagnostics.lightmapAtlasCacheHits = m_lightmapAtlasCacheHits;
+    diagnostics.lightmapAtlasCacheEvictions = m_lightmapAtlasCacheEvictions;
+    diagnostics.lightmapAtlasPendingUploads =
+        static_cast<uint32_t>(m_lightmapAtlasUploads.size());
+    diagnostics.lightmapAtlasDeferredUploads = m_lightmapAtlasDeferredUploads;
     diagnostics.gbufferTargets = m_deferredActive ? static_cast<uint32_t>(m_gbufferTextures.size()) : 0u;
     diagnostics.deferred = m_deferredActive;
     diagnostics.stencil = m_deferredActive && selectDepthFormat() == gfx::TextureFormat::D24S8;
@@ -7280,6 +7554,11 @@ ForwardRenderer::FrameDiagnostics ForwardRenderer::frameDiagnostics() const {
     diagnostics.clusterStatsFeatureFlagMismatch = m_clusterStats.featureFlagMismatch;
     diagnostics.skinComputeActive = m_skinComputeActive;
     diagnostics.skinComputeDispatches = m_skinComputeDispatches;
+    diagnostics.gpuDeformedBoundsEnabled = m_gpuDeformedBoundsEnabled;
+    diagnostics.gpuDeformedBoundsActive = m_gpuDeformedBoundsActive;
+    diagnostics.gpuDeformedBoundsPending = m_deformBoundsReadbackPending;
+    diagnostics.gpuDeformedBoundsItems = m_deformBoundsItemCount;
+    diagnostics.gpuDeformedBoundsReadbacks = m_deformBoundsReadbacks;
     diagnostics.apvActive = m_apvGpuActive;
     if (m_apvGpuActive) {
         const ApvGpuStats& apv = m_apvGpu.stats();
@@ -9089,6 +9368,62 @@ void ForwardRenderer::addExternalVideoPass(RenderGraph& graph,
     });
 }
 
+void ForwardRenderer::addExternalDynamicMeshPass(RenderGraph& graph,
+                                                 const FramePassResources& resources) {
+    if (!m_externalDynamicMeshPassCallback || !resources.color.valid() || !resources.depth.valid()) {
+        return;
+    }
+    RenderGraphBuilder pass = graph.addRasterPass("External Dynamic Mesh");
+    pass.setColorAttachment(resources.color);
+    pass.readTexture(resources.depth);
+    pass.setDepthAttachment(resources.depth, 0, true);
+    pass.allowCulling(false);
+    pass.setRenderFunc([this, resources](RenderGraphContext& context) {
+        context.encoder().setViewRect(context.viewId(), 0, 0, m_viewState.renderWidth(),
+                                      m_viewState.renderHeight());
+        context.encoder().setViewFrameBuffer(context.viewId(), context.frameBuffer());
+        const ViewConstants& constants = m_viewState.constants();
+        ExternalDynamicMeshPassContext dynamicMesh{
+            context.encoder(),
+            context.viewId(),
+            context.frameBuffer(),
+            context.texture(resources.color),
+            context.texture(resources.depth),
+            constants.viewProj,
+            Vec2{static_cast<float>(m_viewState.renderWidth()),
+                 static_cast<float>(m_viewState.renderHeight())},
+        };
+        m_externalDynamicMeshPassCallback(dynamicMesh);
+    });
+}
+
+void ForwardRenderer::addExternalDebugPass(RenderGraph& graph, const FramePassResources& resources,
+                                           RenderGraphTextureHandle presentationColor) {
+    if (!m_externalDebugPassCallback || !presentationColor.valid() || !resources.depth.valid()) {
+        return;
+    }
+    RenderGraphBuilder pass = graph.addRasterPass("External Debug");
+    pass.setColorAttachment(presentationColor);
+    pass.readTexture(resources.depth);
+    pass.setDepthAttachment(resources.depth, 0, true);
+    pass.allowCulling(false);
+    pass.setRenderFunc([this, resources, presentationColor](RenderGraphContext& context) {
+        context.encoder().setViewRect(context.viewId(), 0, 0, m_viewState.renderWidth(), m_viewState.renderHeight());
+        context.encoder().setViewFrameBuffer(context.viewId(), context.frameBuffer());
+        const ViewConstants& constants = m_viewState.constants();
+        ExternalDebugPassContext debug{
+            context.encoder(),
+            context.viewId(),
+            context.frameBuffer(),
+            context.texture(presentationColor),
+            context.texture(resources.depth),
+            constants.viewProj,
+            Vec2{static_cast<float>(m_viewState.renderWidth()), static_cast<float>(m_viewState.renderHeight())},
+        };
+        m_externalDebugPassCallback(debug);
+    });
+}
+
 void ForwardRenderer::addPlanarLightPasses(RenderGraph& graph, const FramePassResources& resources,
                                            const RenderScene& scene) {
     m_planarFrame = {};
@@ -10533,6 +10868,205 @@ void ForwardRenderer::addDeformationPass(RenderGraph& graph) {
                 index += instanceCount;
             }
         });
+}
+
+bool ForwardRenderer::ensureDeformedBoundsBuffers(const std::uint32_t itemCount) {
+    if (m_resources == nullptr || itemCount == 0) {
+        return false;
+    }
+    if (m_deformBoundsRangeBuffer.valid() && m_deformBoundsBuffer.valid() &&
+        m_deformBoundsCapacity >= itemCount) {
+        return true;
+    }
+
+    releaseDeformedBoundsBuffers();
+    const std::uint32_t capacity = std::max(itemCount, 1u);
+    if (capacity > UINT32_MAX / 8u) {
+        return false;
+    }
+
+    gfx::BufferDesc rangeDesc;
+    rangeDesc.type = gfx::BufferType::Storage;
+    rangeDesc.count = capacity * 4u;
+    rangeDesc.flags = BGFX_BUFFER_COMPUTE_READ;
+    rangeDesc.name = "deformation.boundsRanges";
+    m_deformBoundsRangeBuffer = m_resources->createBuffer(rangeDesc);
+    if (!m_deformBoundsRangeBuffer.valid()) {
+        HBG_LOGW("deformation bounds: range buffer creation failed");
+        return false;
+    }
+
+    gfx::BufferDesc boundsDesc;
+    boundsDesc.type = gfx::BufferType::Storage;
+    boundsDesc.count = capacity * 8u;
+    boundsDesc.flags = BGFX_BUFFER_COMPUTE_READ_WRITE;
+    boundsDesc.name = "deformation.bounds";
+    m_deformBoundsBuffer = m_resources->createBuffer(boundsDesc);
+    if (!m_deformBoundsBuffer.valid()) {
+        HBG_LOGW("deformation bounds: output buffer creation failed");
+        releaseDeformedBoundsBuffers();
+        return false;
+    }
+    m_deformBoundsCapacity = capacity;
+    return true;
+}
+
+void ForwardRenderer::addDeformationBoundsPass(RenderGraph& graph) {
+    m_gpuDeformedBoundsActive = false;
+    if (!m_gpuDeformedBoundsEnabled || !m_skinComputeActive || m_resources == nullptr ||
+        m_ecsDrawSource == nullptr || m_deformationBuffers.positionBuffer().valid() == false) {
+        return;
+    }
+    const std::span<const DrawItem> items = m_ecsDrawSource->items();
+    if (items.empty() || items.size() > UINT32_MAX) {
+        return;
+    }
+    const std::uint32_t itemCount = static_cast<std::uint32_t>(items.size());
+    if (!ensureDeformedBoundsBuffers(itemCount)) {
+        return;
+    }
+    const gfx::ProgramHandle program =
+        m_shaderLibrary.program(shader::ProgramKey{shader::PassId::EcsDeformBounds, 0, 0});
+    if (!program.valid() || !m_deformBoundsParams.valid()) {
+        return;
+    }
+
+    m_deformBoundsRangeData.assign(static_cast<std::size_t>(itemCount) * 4u, 0u);
+    for (std::uint32_t index = 0; index < itemCount; ++index) {
+        const DrawItem& item = items[index];
+        const std::size_t base = static_cast<std::size_t>(index) * 4u;
+        const bool gpu = !item.cpuSkinned && item.deformedVertexOffset != UINT32_MAX &&
+                         item.deformedVertexCount != 0;
+        m_deformBoundsRangeData[base + 0u] = gpu ? item.deformedVertexOffset : 0u;
+        m_deformBoundsRangeData[base + 1u] = gpu ? item.deformedVertexCount : 0u;
+        m_deformBoundsRangeData[base + 2u] = gpu ? 1u : 0u;
+    }
+    if (!m_resources->updateBuffer(
+            m_deformBoundsRangeBuffer, m_deformBoundsRangeData.data(),
+            static_cast<std::uint32_t>(m_deformBoundsRangeData.size() * sizeof(std::uint32_t)))) {
+        HBG_LOGW("deformation bounds: range upload failed");
+        return;
+    }
+
+    const RenderGraphBufferHandle ranges =
+        graph.importBuffer(m_deformBoundsRangeBuffer, "Deformation Bounds Ranges");
+    const RenderGraphBufferHandle positions =
+        graph.importBuffer(m_deformationBuffers.positionBuffer(), "Deformation Bounds Positions");
+    const RenderGraphBufferHandle bounds =
+        graph.importBuffer(m_deformBoundsBuffer, "Deformation Bounds");
+    if (!ranges.valid() || !positions.valid() || !bounds.valid()) {
+        return;
+    }
+
+    graph.addComputePass("ECS Deformation Bounds")
+        .readBuffer(ranges)
+        .readBuffer(positions)
+        .writeBuffer(bounds)
+        .allowCulling(false)
+        .setRenderFunc([this, ranges, positions, bounds, itemCount, program](
+                           RenderGraphContext& context) {
+            gfx::Encoder& encoder = context.encoder();
+            encoder.setViewRect(context.viewId(), 0, 0, context.width(), context.height());
+            encoder.setViewFrameBuffer(context.viewId(), {});
+            const std::uint32_t groupsX = std::min<std::uint32_t>(itemCount, 65535u);
+            const std::uint32_t groupsY = (itemCount + groupsX - 1u) / groupsX;
+            const std::array<float, 4> params = {
+                static_cast<float>(itemCount), static_cast<float>(groupsX), 0.0f, 0.0f};
+            encoder.setUniform(m_deformBoundsParams, params.data(), 1);
+            encoder.setStorageBuffer(0, context.buffer(ranges), bgfx::Access::Read);
+            encoder.setStorageBuffer(1, context.buffer(positions), bgfx::Access::Read);
+            encoder.setStorageBuffer(2, context.buffer(bounds), bgfx::Access::Write);
+            encoder.dispatch(context.viewId(), program, groupsX, groupsY, 1);
+        });
+    m_deformBoundsItemCount = itemCount;
+    m_gpuDeformedBoundsActive = true;
+}
+
+void ForwardRenderer::submitDeformedBoundsReadback() {
+    if (!m_gpuDeformedBoundsEnabled || !m_gpuDeformedBoundsActive ||
+        m_deformBoundsReadbackPending || m_resources == nullptr || m_ecsDrawSource == nullptr ||
+        !m_deformBoundsBuffer.valid() || m_deformBoundsItemCount == 0) {
+        return;
+    }
+    const std::span<const DrawItem> items = m_ecsDrawSource->items();
+    if (items.empty() || items.size() != m_deformBoundsItemCount) {
+        return;
+    }
+    m_deformBoundsKeys.clear();
+    m_deformBoundsKeys.reserve(items.size());
+    for (const DrawItem& item : items) {
+        m_deformBoundsKeys.push_back(
+            GpuDeformedBoundsKey{item.objectIndex, item.meshIndex});
+    }
+    const std::uint32_t wordCount = m_deformBoundsItemCount * 8u;
+    m_deformBoundsReadbackData.assign(wordCount, 0u);
+    m_deformBoundsReadbackFrame = bgfx::read(
+        {.handle = m_resources->native(m_deformBoundsBuffer), .offset = 0,
+         .size = wordCount * static_cast<std::uint32_t>(sizeof(std::uint32_t))},
+        m_deformBoundsReadbackData.data());
+    m_deformBoundsReadbackPending = m_deformBoundsReadbackFrame != 0;
+}
+
+void ForwardRenderer::pollDeformedBoundsReadback() {
+    if (!m_gpuDeformedBoundsEnabled || m_ecsDrawSource == nullptr) {
+        return;
+    }
+    if (m_deformBoundsReadbackPending && m_frameIndex >= m_deformBoundsReadbackFrame) {
+        m_deformBoundsReadbackPending = false;
+        m_deformBoundsReadbackFrame = 0;
+        if (!m_deformBoundsKeys.empty() &&
+            m_deformBoundsReadbackData.size() >= m_deformBoundsKeys.size() * 8u) {
+            const auto decode = [](const std::uint32_t ordered) {
+                const std::uint32_t bits =
+                    (ordered & 0x80000000u) != 0u ? (ordered & 0x7fffffffu) : ~ordered;
+                return std::bit_cast<float>(bits);
+            };
+            std::vector<Bounds> bounds(m_deformBoundsKeys.size());
+            for (std::size_t index = 0; index < bounds.size(); ++index) {
+                const std::size_t base = index * 8u;
+                const Vec3 min(decode(m_deformBoundsReadbackData[base + 0u]),
+                               decode(m_deformBoundsReadbackData[base + 1u]),
+                               decode(m_deformBoundsReadbackData[base + 2u]));
+                const Vec3 max(decode(m_deformBoundsReadbackData[base + 4u]),
+                               decode(m_deformBoundsReadbackData[base + 5u]),
+                               decode(m_deformBoundsReadbackData[base + 6u]));
+                if (std::isfinite(min.x) && std::isfinite(min.y) && std::isfinite(min.z) &&
+                    std::isfinite(max.x) && std::isfinite(max.y) && std::isfinite(max.z) &&
+                    min.x <= max.x && min.y <= max.y && min.z <= max.z) {
+                    bounds[index].min = min;
+                    bounds[index].max = max;
+                }
+            }
+            m_deformBoundsCachedKeys = m_deformBoundsKeys;
+            m_deformBoundsCachedValues = std::move(bounds);
+            ++m_deformBoundsReadbacks;
+        }
+        m_deformBoundsKeys.clear();
+    }
+    if (!m_deformBoundsCachedKeys.empty()) {
+        m_ecsDrawSource->applyGpuDeformedBounds(m_deformBoundsCachedKeys,
+                                                m_deformBoundsCachedValues);
+    }
+}
+
+void ForwardRenderer::releaseDeformedBoundsBuffers() {
+    if (m_resources != nullptr) {
+        if (m_deformBoundsRangeBuffer.valid()) {
+            m_resources->destroyBuffer(m_deformBoundsRangeBuffer);
+        }
+        if (m_deformBoundsBuffer.valid()) {
+            m_resources->destroyBuffer(m_deformBoundsBuffer);
+        }
+    }
+    m_deformBoundsRangeBuffer = {};
+    m_deformBoundsBuffer = {};
+    m_deformBoundsCapacity = 0;
+    m_deformBoundsItemCount = 0;
+    m_deformBoundsReadbackPending = false;
+    m_deformBoundsReadbackFrame = 0;
+    m_deformBoundsKeys.clear();
+    m_deformBoundsCachedKeys.clear();
+    m_deformBoundsCachedValues.clear();
 }
 
 bool ForwardRenderer::bindDeformedInstanceBatch(gfx::Encoder& encoder, const DrawItem& first) {
@@ -12892,6 +13426,9 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     pollClusterStatsReadback();
     pollHiZReadback();
     pollPickReadback();
+    if (m_resources != nullptr) {
+        flushLightmapAtlasUploads(*m_resources);
+    }
     m_hiZMaxRecorded = false;
 
     syncTaaJitter();
@@ -12921,6 +13458,7 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     m_hasLastRenderTime = true;
     m_globalUniforms.time = Vec4(time, deltaTime, static_cast<float>(m_frameIndex), 0.0f);
     updateDeformation();
+    pollDeformedBoundsReadback();
     buildDrawLists(scene);
     if (m_resources != nullptr) {
         updateLightmapResidency(*m_resources, scene);
@@ -13008,6 +13546,7 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
 
     m_renderGraph.beginFrame(renderWidth, renderHeight, m_frameIndex);
     addDeformationPass(m_renderGraph);
+    addDeformationBoundsPass(m_renderGraph);
 
     gfx::TextureDesc colorDesc;
     colorDesc.width = renderWidth;
@@ -13588,6 +14127,7 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     }
     addExternalVfxPass(m_renderGraph, resources);
     addExternalVideoPass(m_renderGraph, resources);
+    addExternalDynamicMeshPass(m_renderGraph, resources);
     addHiZPasses(m_renderGraph, depth, renderWidth, renderHeight);
     addPickingPass(m_renderGraph, depth, renderWidth, renderHeight);
     addSelectionOutlinePass(m_renderGraph, color, depth, renderWidth, renderHeight);
@@ -13689,6 +14229,7 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
         debugMode = DebugDisplayMode::None;
     }
 
+    addExternalDebugPass(m_renderGraph, resources, presentationColor);
     if (debugMode == DebugDisplayMode::None && postProcessOutput.usedUber) {
         if (!m_postProcessChain.addFinalPass(m_renderGraph, presentationColor, resources.fullscreen, width, height,
                                              m_backbufferTarget)) {
@@ -13778,6 +14319,7 @@ void ForwardRenderer::render(const RenderScene& scene, uint16_t width, uint16_t 
     if (graphExecuted) {
         renderProbeCaptureFaces(encoder, scene);
         submitClusterStatsReadback();
+        submitDeformedBoundsReadback();
         submitHiZReadback();
         submitPickReadback();
     }
@@ -13840,6 +14382,9 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
         }
     }
     clearLightmapTextureCache(resources);
+    clearLightmapAtlasCache(resources);
+    m_lightmapAtlasUploads.clear();
+    m_lightmapAtlasDeferredUploads = 0;
     m_lightmapTextures.clear();
     m_lightmapSetLayouts.clear();
     m_lightmapSetHashes.clear();
@@ -13849,6 +14394,10 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
     m_lightmapAtlasUpdates = 0;
     m_lightmapAtlasUpdatedLayers = 0;
     m_lightmapAtlasSkippedLayers = 0;
+    m_lightmapAtlasCacheBytes = 0;
+    m_lightmapAtlasCacheHits = 0;
+    m_lightmapAtlasCacheEvictions = 0;
+    m_lightmapAtlasCacheTrimPending = false;
     m_lightmapActiveSetMask.clear();
     m_lightmapResidentSetMask.clear();
     m_lightmapLastActiveFrame.clear();
@@ -13986,9 +14535,16 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
         resources.destroyUniform(m_deformDrawParams);
         m_deformDrawParams = {};
     }
+    if (m_deformBoundsParams.valid()) {
+        resources.destroyUniform(m_deformBoundsParams);
+        m_deformBoundsParams = {};
+    }
+    releaseDeformedBoundsBuffers();
     m_deformationBuffers.shutdown(resources);
     m_skinComputeActive = false;
     m_skinComputeDispatches = 0;
+    m_gpuDeformedBoundsActive = false;
+    m_deformBoundsReadbacks = 0;
     if (m_ssaoInputSampler.valid()) {
         resources.destroyUniform(m_ssaoInputSampler);
         m_ssaoInputSampler = {};

@@ -77,10 +77,11 @@ def compile_shader(shaderc: Path, root: Path, bgfx_src: Path, source: Path, outp
             _PROGRESS["completed"] += 1
             _PROGRESS["cached"] += 1
         return
+    temporary = output.with_name(output.name + ".tmp")
     command: List[str] = [
         str(shaderc),
         "-f", str(source),
-        "-o", str(output),
+        "-o", str(temporary),
         "--type", shader_type,
         "-i", str(root / "shaders"),
         "-i", str(root / "shaders/include"),
@@ -114,7 +115,19 @@ def compile_shader(shaderc: Path, root: Path, bgfx_src: Path, source: Path, outp
                 stdout = result.stdout
                 stderr = result.stderr
         elapsed = time.monotonic() - started
+        if failure_reason is None:
+            if not temporary.exists() or temporary.stat().st_size == 0:
+                failure_reason = "empty output"
+            else:
+                try:
+                    temporary.replace(output)
+                except OSError as error:
+                    failure_reason = f"failed to replace output: {error}"
         if failure_reason is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
             failure = BuildFailure(
                 source=source_display,
                 backend=backend,
@@ -1062,6 +1075,9 @@ def main() -> int:
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/ecs_deform_skin.cs.sc",
                        ecs_deform_skin_sparse_compute, "compute", backend, ["SKIN_SPARSE=1"],
                        args.force, newest_input)
+        ecs_deform_bounds_compute = backend_root / "ecs_deform_bounds.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/ecs_deform_bounds.cs.sc",
+                       ecs_deform_bounds_compute, "compute", backend, [], args.force, newest_input)
 
         debug_vertex = backend_root / "debug_light_data.vs.bin"
         debug_fragment = backend_root / "debug_light_data.fs.bin"
@@ -1382,6 +1398,9 @@ def main() -> int:
             },
             "ecsDeformSkinSparse": {
                 "compute": ecs_deform_skin_sparse_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "ecsDeformBounds": {
+                "compute": ecs_deform_bounds_compute.relative_to(root / "shaders").as_posix(),
             },
             "prepass": {
                 "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),

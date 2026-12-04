@@ -764,6 +764,60 @@ hbg::ecs_lighting::ApvVolume makeApvMultiCellVolume() {
     }
     return volume;
 }
+hbg::ecs_lighting::ApvVolume makeApvStressVolume(const std::uint32_t requestedCells) {
+    hbg::ecs_lighting::ApvVolume volume;
+    const std::uint32_t cellCount = std::max(requestedCells, 1u);
+    volume.name = "smoke";
+    volume.header.shBands = 1;
+    volume.header.simplificationLevels = 2;
+    volume.header.minDistanceBetweenProbes = 100.0f;
+    const float cellSize =
+        volume.header.minDistanceBetweenProbes * 3.0f *
+        static_cast<float>(std::pow(3.0f, static_cast<float>(volume.header.simplificationLevels)));
+    const float minX =
+        -0.5f * static_cast<float>(cellCount + (cellCount > 1u ? 1u : 0u)) *
+        cellSize;
+    volume.header.min = hbg::Vec3(minX, -0.5f * cellSize, -0.5f * cellSize);
+    volume.header.cellCounts[0] = cellCount;
+    volume.header.cellCounts[1] = 1;
+    volume.header.cellCounts[2] = 1;
+    volume.header.cellCount = cellCount;
+    volume.header.brickCount = cellCount;
+    volume.header.probeCount = cellCount * hbg::ecs_lighting::kApvProbesPerBrick;
+    volume.cells.reserve(cellCount);
+    volume.bricks.reserve(cellCount);
+    volume.probes.reserve(volume.header.probeCount);
+    volume.validity.reserve(volume.header.probeCount);
+    for (std::uint32_t cellIndex = 0; cellIndex < cellCount; ++cellIndex) {
+        hbg::ecs_lighting::ApvCellDesc cell;
+        cell.coord[0] = static_cast<std::int32_t>(cellIndex);
+        cell.coord[1] = 0;
+        cell.coord[2] = 0;
+        cell.brickStart = cellIndex;
+        cell.brickCount = 1;
+        volume.cells.push_back(cell);
+
+        hbg::ecs_lighting::ApvBrick brick;
+        brick.position[0] = 0;
+        brick.position[1] = 0;
+        brick.position[2] = 0;
+        brick.subdivisionLevel = volume.header.simplificationLevels;
+        volume.bricks.push_back(brick);
+
+        const float fraction = cellCount > 1
+                                   ? static_cast<float>(cellIndex) /
+                                         static_cast<float>(cellCount - 1u)
+                                   : 0.0f;
+        const hbg::Vec3 color(0.10f + 0.70f * fraction, 0.20f, 0.80f - 0.50f * fraction);
+        for (std::uint32_t probeIndex = 0;
+             probeIndex < hbg::ecs_lighting::kApvProbesPerBrick; ++probeIndex) {
+            volume.probes.push_back(hbg::ecs_lighting::makeConstantSH(color));
+            volume.validity.push_back(255);
+        }
+    }
+    return volume;
+}
+
 hbg::ecs_asset::TextureHandle addSolidImage(hbg::ecs_asset::AssetRegistry& assets, std::string name,
                                              const std::array<std::uint8_t, 4>& rgba) {
     hbg::asset::ImageAsset image;
@@ -1084,6 +1138,8 @@ int main(int argc, char** argv) {
     bool lightmapShadowMask = false;
     bool lightmapMulti = false;
     bool lightmapAtlas = false;
+    bool lightmapAtlasSpecified = false;
+    bool lightmapAtlasAsync = false;
     bool lightmapAtlasTest = false;
     bool lightmapAtlasUpdateApplied = false;
     bool lightmapAtlasAllocTest = false;
@@ -1099,6 +1155,12 @@ int main(int argc, char** argv) {
     bool lightmapAtlasReserveTest = false;
     bool lightmapAtlasReserveGrown = false;
     bool lightmapAtlasReserveAdded = false;
+    bool lightmapAtlasCacheTest = false;
+    bool lightmapAtlasCacheCleared = false;
+    bool lightmapAtlasCacheRestored = false;
+    bool lightmapAtlasCacheEvictTest = false;
+    std::uint32_t lightmapAtlasCacheEvictPhase = 0;
+    std::vector<hbg::asset::LightmapSet> lightmapAtlasCacheSets;
     std::uint32_t lightmapSetCount = 2;
     bool lightmapCacheTest = false;
     bool lightmapCacheAppended = false;
@@ -1153,6 +1215,8 @@ int main(int argc, char** argv) {
     bool apvBiasScale = false;
     std::uint32_t apvMaxBricks = 8192;
     std::uint64_t apvMaxPoolBytes = 256ull << 20;
+    std::uint32_t apvStressCells = 0;
+    bool apvStressCycle = false;
     hbg::ecs_lighting::ProbeUsage probeUsage = hbg::ecs_lighting::ProbeUsage::Off;
     std::string materialOverridesPath;
     std::string materialOverridesOutPath;
@@ -1215,6 +1279,7 @@ int main(int argc, char** argv) {
     bool skinMorph = false;
     std::uint32_t morphTargets = 1;
     bool skinBounds = false;
+    bool skinGpuBounds = false;
     bool skinBoundsTest = false;
     bool morphOnly = false;
     float morphWeight = 1.0f;
@@ -1309,12 +1374,32 @@ int main(int argc, char** argv) {
             apvMaxPoolBytes = static_cast<std::uint64_t>(parsed);
             continue;
         }
+        if (argument.rfind("--apv-stress=", 0) == 0) {
+            const unsigned long parsed =
+                std::strtoul(argument.c_str() + 13, nullptr, 10);
+            if (parsed == 0) {
+                std::fprintf(stderr, "--apv-stress requires a positive cell count\n");
+                return 2;
+            }
+            apvStressCells = static_cast<std::uint32_t>(parsed);
+            continue;
+        }
+        if (argument == "--apv-stress-cycle") {
+            apvStressCycle = true;
+            continue;
+        }
         if (argument == "--lightmap-atlas") {
             lightmapAtlas = true;
+            lightmapAtlasSpecified = true;
             continue;
         }
         if (argument == "--no-lightmap-atlas") {
             lightmapAtlas = false;
+            lightmapAtlasSpecified = true;
+            continue;
+        }
+        if (argument == "--lightmap-atlas-async") {
+            lightmapAtlasAsync = true;
             continue;
         }
         if (argument == "--lightmap-atlas-test") {
@@ -1367,6 +1452,24 @@ int main(int argc, char** argv) {
             lightmapAtlas = true;
             lightmapAtlasTest = true;
             lightmapAtlasReserveTest = true;
+            lightmapSetCount = 3;
+            continue;
+        }
+        if (argument == "--lightmap-atlas-cache-test") {
+            lightmap = true;
+            lightmapMulti = true;
+            lightmapAtlas = true;
+            lightmapAtlasTest = true;
+            lightmapAtlasCacheTest = true;
+            lightmapSetCount = 3;
+            continue;
+        }
+        if (argument == "--lightmap-atlas-cache-evict-test") {
+            lightmap = true;
+            lightmapMulti = true;
+            lightmapAtlas = true;
+            lightmapAtlasTest = true;
+            lightmapAtlasCacheEvictTest = true;
             lightmapSetCount = 3;
             continue;
         }
@@ -1793,10 +1896,11 @@ int main(int argc, char** argv) {
             skin = true;
             skinCompute = true;
             skinCpu = true;
-        } else if (argument == "--skin-bounds") {
+        } else if (argument == "--skin-bounds" || argument == "--skin-gpu-bounds") {
             skin = true;
             skinCompute = true;
-            skinBounds = true;
+            skinBounds = argument == "--skin-bounds";
+            skinGpuBounds = argument == "--skin-gpu-bounds";
         } else if (argument == "--skin-bounds-test") {
             skin = true;
             skinCompute = true;
@@ -1976,11 +2080,11 @@ int main(int argc, char** argv) {
                                  "[--frames=N] [--width=N] [--height=N] [--dynamic[=N]] "
                                  "[--ecs-bench] [--cull-bench] [--no-command-path] [--hi-z] [--hi-z-scene] [--hi-z-view] [--freeze-static] [--pick=x,y] [--pick-box=x0,y0,x1,y1] [--pick-instancing] [--select=slot] [--pick-include=slot] [--pick-exclude=slot] [--pick-include-entity=ID|empty] [--pick-exclude-entity=ID] [--cull-threads=N] [--static=N] [--visible=N] [--screenshot=path] "
                                  "[--shadows] [--contact-shadows] [--punctual-shadow] [--gpu-shadow] [--toggle-shadows] [--toggle-filter] [--deferred] "
-                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--lightmap-multi] [--lightmap-atlas] [--no-lightmap-atlas] [--lightmap-atlas-test] [--lightmap-atlas-alloc-test] [--lightmap-atlas-reorder-test] [--lightmap-atlas-compact-test] [--lightmap-atlas-grow-test] [--lightmap-atlas-reserve-test] [--lightmap-sets=N] [--lightmap-cache-test] [--lightmap-update-test] [--lightmap-pack-fallback-test] [--lightmap-alias-test] [--lightmap-alias-budget-test] [--lightmap-alias-update-test] [--lightmap-alias-update-all-test] [--lightmap-residency-test] [--lightmap-residency-lru-test] [--lightmap-residency-restore-test] [--lightmap-residency-restore-fit-test] [--lightmap-residency-switch-test] [--lightmap-residency-retention-expiry-test] [--lightmap-residency-reorder-test] [--lightmap-texture-cache=N] [--lightmap-texture-cache-test] [--lightmap-texture-cache-eviction-test] [--lightmap-texture-cache-shrink-test] [--lightmap-resident-bytes=N] [--lightmap-resident-retention=N] [--lightmap-restore-budget=N] [--lightmap-restore-bytes=N] [--lightmap-sparse] [--lightmap-no-uv1] [--lod-fade=N] [--lod-fade-basecolor=N] [--distance-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend|volume|apv] [--apv-per-pixel] [--apv-forward] [--apv-occlusion] [--apv-gradient] [--apv-l2] [--apv-streaming] [--apv-sky] [--apv-sky-direction] [--apv-brick-blend] [--apv-multi-cell] [--apv-no-brick-blend] [--apv-debug=level|validity|sky] [--apv-normal-bias=N] [--apv-view-bias=N] [--apv-bias-scale] [--apv-max-bricks=N] [--apv-max-pool-bytes=N] "
+                                 "[--motion] [--transparent] [--unlit] [--material-properties] [--lightmap] [--lightmap-direction] [--lightmap-shadow-mask] [--lightmap-multi] [--lightmap-atlas] [--no-lightmap-atlas] [--lightmap-atlas-async] [--lightmap-atlas-test] [--lightmap-atlas-alloc-test] [--lightmap-atlas-reorder-test] [--lightmap-atlas-compact-test] [--lightmap-atlas-grow-test] [--lightmap-atlas-reserve-test] [--lightmap-atlas-cache-test] [--lightmap-atlas-cache-evict-test] [--lightmap-sets=N] [--lightmap-cache-test] [--lightmap-update-test] [--lightmap-pack-fallback-test] [--lightmap-alias-test] [--lightmap-alias-budget-test] [--lightmap-alias-update-test] [--lightmap-alias-update-all-test] [--lightmap-residency-test] [--lightmap-residency-lru-test] [--lightmap-residency-restore-test] [--lightmap-residency-restore-fit-test] [--lightmap-residency-switch-test] [--lightmap-residency-retention-expiry-test] [--lightmap-residency-reorder-test] [--lightmap-texture-cache=N] [--lightmap-texture-cache-test] [--lightmap-texture-cache-eviction-test] [--lightmap-texture-cache-shrink-test] [--lightmap-resident-bytes=N] [--lightmap-resident-retention=N] [--lightmap-restore-budget=N] [--lightmap-restore-bytes=N] [--lightmap-sparse] [--lightmap-no-uv1] [--lod-fade=N] [--lod-fade-basecolor=N] [--distance-shadow-mask] [--probe-occlusion] [--probe=off|ambient|custom|blend|volume|apv] [--apv-per-pixel] [--apv-forward] [--apv-occlusion] [--apv-gradient] [--apv-l2] [--apv-streaming] [--apv-sky] [--apv-sky-direction] [--apv-brick-blend] [--apv-multi-cell] [--apv-no-brick-blend] [--apv-debug=level|validity|sky] [--apv-normal-bias=N] [--apv-view-bias=N] [--apv-bias-scale] [--apv-max-bricks=N] [--apv-max-pool-bytes=N] [--apv-stress=N] [--apv-stress-cycle] "
                                  "[--ecs-stats[=N]] [--stats-ui] [--force-instance-upload] "
                                  "[--texture-properties] [--material-overrides=path] [--material-overrides-out=path] [--material-overrides-runtime] [--material-editor] [--alpha-clip] [--alpha-clip-alpha=N] [--alpha-remap-min=N] [--alpha-remap-max=N] [--alpha-clip-transparent-texture] "
                                  "[--normal-map] [--mask-map] [--double-sided] [--cull-mode=off|front|back] [--negative-scale] [--plane] [--multi-view] [--multi-view-bench] [--skin] [--skin-compute] "
-                                 "[--skin-instances=N] [--skin-one-bone|--skin-four-bone|--skin-sparse|--skin-sparse-12|--skin-many-bones] [--skin-compute|--skin-vertex] [--skin-cpu] [--skin-bounds] [--skin-bounds-test] [--skin-morph|--morph-only] [--morph-weight=W] [--morph-targets=N] [--stream-test=N] [--stream-pack-test=N] [--stream-lightmap] [--stream-lightmap-layout]\n",
+                                 "[--skin-instances=N] [--skin-one-bone|--skin-four-bone|--skin-sparse|--skin-sparse-12|--skin-many-bones] [--skin-compute|--skin-vertex] [--skin-cpu] [--skin-bounds] [--skin-gpu-bounds] [--skin-bounds-test] [--skin-morph|--morph-only] [--morph-weight=W] [--morph-targets=N] [--stream-test=N] [--stream-pack-test=N] [--stream-lightmap] [--stream-lightmap-layout]\n",
                          argv[0]);
             return 2;
         }
@@ -2116,6 +2220,22 @@ int main(int argc, char** argv) {
                      "--apv-multi-cell cannot be combined with APV gradient/L2/sky/streaming/brick-blend\n");
         return 2;
     }
+    if (apvStressCells > 0 &&
+        (!apvPerPixel || probeUsage != hbg::ecs_lighting::ProbeUsage::AdaptiveProbeVolume)) {
+        std::fprintf(stderr, "--apv-stress requires --probe=apv --apv-per-pixel\n");
+        return 2;
+    }
+    if (apvStressCells > 0 &&
+        (apvGradient || apvL2 || apvSky || apvStreaming || apvBrickBlendFixture ||
+         apvMultiCellFixture || apvProbeOcclusion)) {
+        std::fprintf(stderr,
+                     "--apv-stress cannot be combined with other APV fixtures\n");
+        return 2;
+    }
+    if (apvStressCycle && apvStressCells == 0) {
+        std::fprintf(stderr, "--apv-stress-cycle requires --apv-stress=N\n");
+        return 2;
+    }
     if (apvDebugView >= 0 &&
         (!apvPerPixel || probeUsage != hbg::ecs_lighting::ProbeUsage::AdaptiveProbeVolume)) {
         std::fprintf(stderr, "--apv-debug requires --probe=apv --apv-per-pixel\n");
@@ -2240,7 +2360,9 @@ int main(int argc, char** argv) {
     }
     std::vector<hbg::ecs_lighting::ApvVolume> apvVolumes;
     if (probeUsage == hbg::ecs_lighting::ProbeUsage::AdaptiveProbeVolume) {
-        if (apvBrickBlendFixture) {
+        if (apvStressCells > 0) {
+            apvVolumes.push_back(makeApvStressVolume(apvStressCells));
+        } else if (apvBrickBlendFixture) {
             apvVolumes.push_back(makeApvBrickBlendVolume());
         } else if (apvMultiCellFixture) {
             apvVolumes.push_back(makeApvMultiCellVolume());
@@ -2279,6 +2401,12 @@ int main(int argc, char** argv) {
                     apvVolumes.front().probes.size());
         if (apvMultiCellFixture) {
             std::printf("apv_multi_cell fixture=1\n");
+        }
+        if (apvStressCells > 0) {
+            std::printf("apv_stress cells=%zu bricks=%zu probes=%zu\n",
+                        apvVolumes.front().cells.size(),
+                        apvVolumes.front().bricks.size(),
+                        apvVolumes.front().probes.size());
         }
     }
     hbg::asset::Material material;
@@ -2903,6 +3031,7 @@ int main(int argc, char** argv) {
     std::uint32_t apvStreamingVolume = 0;
     std::uint64_t apvStreamingRevision = 0;
     std::uint32_t apvStreamingStage = 0;
+    std::uint64_t apvStressRevision = 1;
     if (apvStreaming) {
         const std::filesystem::path path =
             std::filesystem::temp_directory_path() / "ecs_graphics_smoke_apv_stream.apv";
@@ -2971,6 +3100,9 @@ int main(int argc, char** argv) {
                                        referenceFilters, templateScene, groundMatrix, shadows);
     }
     hbg::render::RenderScene& scene = mode == "reference" ? reference : bridge.scene();
+    if (apvStressCycle && !scene.apvVolumes.empty()) {
+        scene.apvVolumes.front().cellResident.assign(apvStressCells, 1);
+    }
 
     hbg::Window window;
     hbg::WindowDesc windowDesc;
@@ -3031,9 +3163,25 @@ int main(int argc, char** argv) {
     } else if (legacyLightmapCacheDisabled) {
         renderer.setLightmapTextureCacheBudget(0);
     }
-    if (lightmapAtlas) {
-        renderer.setLightmapAtlasEnabled(true);
+    const bool legacyLightmapPathTest =
+        lightmapCacheTest || lightmapUpdateTest || lightmapPackFallbackTest ||
+        lightmapAliasTest || lightmapAliasBudgetTest || lightmapAliasUpdateTest ||
+        lightmapAliasUpdateAllTest || lightmapResidencyTest ||
+        lightmapResidencyRestoreTest || lightmapResidencyFitTest ||
+        lightmapResidencySwitchTest || lightmapResidencyRetentionExpiryTest ||
+        lightmapResidencyReorderTest || lightmapTextureCacheTest ||
+        lightmapTextureCacheEvictionTest || lightmapTextureCacheShrinkTest ||
+        lightmapSetCount > 3u || streamLightmap;
+    if (legacyLightmapPathTest && !lightmapAtlasSpecified && !lightmapAtlasTest) {
+        renderer.setLightmapAtlasEnabled(false);
     }
+    if (lightmapAtlasSpecified) {
+        renderer.setLightmapAtlasEnabled(lightmapAtlas);
+    }
+    if (lightmapAtlasCacheEvictTest) {
+        renderer.setLightmapAtlasCacheBudget(1);
+    }
+    renderer.setLightmapAtlasAsyncUploadEnabled(lightmapAtlasAsync);
     renderer.setLightmapResidentUploadBudget(lightmapResidentUploadBudget);
     renderer.setLightmapResidentUploadByteBudget(lightmapResidentUploadByteBudget);
     renderer.setLightmapResidentByteBudget(lightmapResidentByteBudget);
@@ -3202,7 +3350,8 @@ int main(int argc, char** argv) {
         ecsSource->rebuild();
         ecsSource->setCommandPathEnabled(commandPath);
         ecsSource->setCpuSkinningEnabled(skinCpu);
-        ecsSource->setDeformedBoundsEnabled(skinBounds);
+        ecsSource->setDeformedBoundsEnabled(skinBounds || (skinGpuBounds && skinCpu));
+        renderer.setGpuDeformedBoundsEnabled(skinGpuBounds && !skinCpu);
         sourceMs = milliseconds(sourceBegin, std::chrono::steady_clock::now());
         renderer.setDrawSource(ecsSource.get());
         if (pickIncludeSlot != UINT32_MAX) {
@@ -4222,6 +4371,25 @@ lightmapResidencyReorderTest || lightmapTextureCacheTest ||
                 apvStreamingStage = 10;
             }
         }
+        if (apvStressCycle && frame > 0) {
+            if (scene.apvVolumes.empty()) {
+                std::fprintf(stderr, "apv stress volume is empty\n");
+                exitCode = 1;
+                break;
+            }
+            std::vector<std::uint8_t>& resident =
+                scene.apvVolumes.front().cellResident;
+            resident.assign(apvStressCells, 1);
+            const std::uint32_t stage = frame % 4u;
+            for (std::uint32_t cell = 0; cell < apvStressCells; ++cell) {
+                if (stage == 1u) {
+                    resident[cell] = (cell % 2u == 0u) ? 1u : 0u;
+                } else if (stage == 3u) {
+                    resident[cell] = (cell % 4u == 0u) ? 1u : 0u;
+                }
+            }
+            scene.apvRevision = ++apvStressRevision;
+        }
         if (pickArgPending && !pickArgSent && frame >= 1) {
             renderer.requestPick(pickX, pickY);
             pickArgSent = true;
@@ -4583,7 +4751,8 @@ lightmapResidencyReorderTest || lightmapTextureCacheTest ||
         }
         if (lightmapAtlasTest && !lightmapAtlasAllocTest && !lightmapAtlasReorderTest &&
             !lightmapAtlasCompactTest && !lightmapAtlasGrowTest &&
-            !lightmapAtlasReserveTest && frame == 1u && !lightmapAtlasUpdateApplied) {
+            !lightmapAtlasReserveTest && !lightmapAtlasCacheTest &&
+            !lightmapAtlasCacheEvictTest && frame == 1u && !lightmapAtlasUpdateApplied) {
             std::vector<hbg::asset::LightmapSet> sets = bridge.scene().lightmapSets;
             if (sets.size() != 3) {
                 std::fprintf(stderr, "lightmap atlas update test scene is incomplete\n");
@@ -4758,6 +4927,56 @@ lightmapResidencyReorderTest || lightmapTextureCacheTest ||
                 break;
             }
             lightmapAtlasReserveAdded = true;
+        }
+        if (lightmapAtlasCacheTest && frame == 1u && !lightmapAtlasCacheCleared) {
+            lightmapAtlasCacheSets = bridge.scene().lightmapSets;
+            if (lightmapAtlasCacheSets.size() != 3) {
+                std::fprintf(stderr, "lightmap atlas cache test scene is incomplete\n");
+                exitCode = 1;
+                break;
+            }
+            std::vector<hbg::asset::LightmapSet> empty;
+            if (!bridge.setLightmapSets(empty, bridge.scene().lightmapRevision + 1, &error)) {
+                std::fprintf(stderr, "lightmap atlas cache clear failed: %s\n", error.c_str());
+                exitCode = 1;
+                break;
+            }
+            lightmapAtlasCacheCleared = true;
+        }
+        if (lightmapAtlasCacheTest && frame == 2u && !lightmapAtlasCacheRestored) {
+            if (lightmapAtlasCacheSets.size() != 3) {
+                std::fprintf(stderr, "lightmap atlas cache test scene is incomplete\n");
+                exitCode = 1;
+                break;
+            }
+            if (!bridge.setLightmapSets(lightmapAtlasCacheSets,
+                                        bridge.scene().lightmapRevision + 1, &error)) {
+                std::fprintf(stderr, "lightmap atlas cache restore failed: %s\n", error.c_str());
+                exitCode = 1;
+                break;
+            }
+            lightmapAtlasCacheRestored = true;
+        }
+        if (lightmapAtlasCacheEvictTest && frame >= 1u && frame <= 2u &&
+            lightmapAtlasCacheEvictPhase + 1u == frame) {
+            const std::uint32_t lightmapSize = frame == 1u ? 4u : 2u;
+            std::vector<hbg::asset::LightmapSet> sets;
+            sets.reserve(3);
+            for (std::uint32_t index = 0; index < 3; ++index) {
+                hbg::asset::LightmapSet set;
+                set.colors.push_back(makeLightmapImage(
+                    lightmapSize, 0.8f - 0.1f * static_cast<float>(index)));
+                set.refreshContentHash();
+                set.refreshPackedData();
+                sets.push_back(std::move(set));
+            }
+            if (!bridge.setLightmapSets(sets, bridge.scene().lightmapRevision + 1, &error)) {
+                std::fprintf(stderr, "lightmap atlas cache eviction revision failed: %s\n",
+                             error.c_str());
+                exitCode = 1;
+                break;
+            }
+            ++lightmapAtlasCacheEvictPhase;
         }
         if (lightmapPackFallbackTest && frame == 1u && !lightmapPackFallbackApplied) {
             hbg::render::RenderScene& fallbackScene = bridge.scene();
@@ -5132,7 +5351,8 @@ lightmapResidencyReorderTest || lightmapTextureCacheTest ||
                 "ecs_compacted=%u ecs_gpu_compaction=%d ecs_gpu_compaction_instances=%u "
                 "ecs_indirect=%d ecs_indirect_draws=%u gpu_shadow=%d gpu_shadow_draws=%u "
                 "ecs_hiz=%d ecs_hiz_pending=%d ecs_hiz_size=%ux%u ecs_hiz_tested=%llu "
-                "ecs_hiz_occluded=%llu skin_compute=%d skin_dispatches=%u skin_bounds=%u skin_bounds_ms=%.3f\n",
+                "ecs_hiz_occluded=%llu skin_compute=%d skin_dispatches=%u skin_bounds=%u skin_bounds_ms=%.3f "
+                "gpu_bounds=%d gpu_bounds_pending=%d gpu_bounds_items=%u gpu_bounds_readbacks=%llu\n",
                 mode.c_str(), scene.objects.size(), instanceCount, scene.meshes.size(),
                 scene.materials.size(), drawCalls, diagnostics.passCount,
                 diagnostics.ecsDrawSource ? 1 : 0, diagnostics.ecsDrawBatches,
@@ -5154,7 +5374,11 @@ lightmapResidencyReorderTest || lightmapTextureCacheTest ||
                 static_cast<unsigned long long>(diagnostics.ecsOcclusionOccluded),
                 diagnostics.skinComputeActive ? 1 : 0, diagnostics.skinComputeDispatches,
                 ecsSource ? ecsSource->deformedBoundsCount() : 0u,
-                ecsSource ? ecsSource->deformedBoundsMs() : 0.0);
+                ecsSource ? ecsSource->deformedBoundsMs() : 0.0,
+                diagnostics.gpuDeformedBoundsActive ? 1 : 0,
+                diagnostics.gpuDeformedBoundsPending ? 1 : 0,
+                diagnostics.gpuDeformedBoundsItems,
+                static_cast<unsigned long long>(diagnostics.gpuDeformedBoundsReadbacks));
     if (apvPerPixel) {
         std::printf("apv_gpu active=%d volumes=%u resident=%u residentBricks=%u bricks=%u "
                     "probes=%u pool=%ux%ux%u slots=%u bytes=%llu budgetBytes=%llu "
@@ -5180,6 +5404,20 @@ lightmapResidencyReorderTest || lightmapTextureCacheTest ||
         if (apvForward && (diagnostics.deferred || diagnostics.apvForwardDraws == 0)) {
             std::fprintf(stderr, "apv forward path was not used\n");
             exitCode = 1;
+        }
+        if (apvStressCells > 0) {
+            std::printf("apv_stress_result cells=%u residentBricks=%u slots=%u "
+                        "reuses=%llu defrags=%llu updateMs=%.3f\n",
+                        apvStressCells, diagnostics.apvResidentBricks,
+                        diagnostics.apvSlotCapacity,
+                        static_cast<unsigned long long>(diagnostics.apvSlotReuses),
+                        static_cast<unsigned long long>(diagnostics.apvSlotDefrags),
+                        diagnostics.apvUpdateMs);
+            if (apvStressCycle && frames >= 6u &&
+                (diagnostics.apvSlotReuses == 0 || diagnostics.apvSlotDefrags == 0)) {
+                std::fprintf(stderr, "apv stress cycle did not exercise reuse/defrag\n");
+                exitCode = 1;
+            }
         }
     }
     if (apvStreaming && apvStreamer != nullptr) {
@@ -5298,7 +5536,9 @@ lightmapResidencyReorderTest || lightmapTextureCacheTest ||
     if (lightmapAtlasTest) {
         std::printf("lightmap_atlas enabled=%d sets=%u atlases=%u layers=%u updates=%llu "
                     "updated_layers=%llu skipped_layers=%llu creates=%llu texture_updates=%llu "
-                    "upload_zero_copy=%llu upload_copies=%llu capacity=%u\n",
+                    "upload_zero_copy=%llu upload_copies=%llu capacity=%u cache_sets=%u "
+                    "cache_hits=%llu cache_evictions=%llu pending_uploads=%u "
+                    "deferred_uploads=%llu releases=%llu\n",
                     diagnostics.lightmapAtlasEnabled ? 1 : 0, diagnostics.lightmapSets,
                     diagnostics.lightmapAtlasCount, diagnostics.lightmapAtlasLayers,
                     static_cast<unsigned long long>(diagnostics.lightmapAtlasUpdates),
@@ -5308,9 +5548,34 @@ lightmapResidencyReorderTest || lightmapTextureCacheTest ||
                     static_cast<unsigned long long>(diagnostics.lightmapTextureUpdates),
                     static_cast<unsigned long long>(diagnostics.lightmapUploadZeroCopy),
                     static_cast<unsigned long long>(diagnostics.lightmapUploadCopied),
-                    diagnostics.lightmapAtlasCapacity);
+                    diagnostics.lightmapAtlasCapacity, diagnostics.lightmapAtlasCacheSets,
+                    static_cast<unsigned long long>(diagnostics.lightmapAtlasCacheHits),
+                    static_cast<unsigned long long>(diagnostics.lightmapAtlasCacheEvictions),
+                    diagnostics.lightmapAtlasPendingUploads,
+                    static_cast<unsigned long long>(diagnostics.lightmapAtlasDeferredUploads),
+                    static_cast<unsigned long long>(diagnostics.lightmapTextureReleases));
         if (lightmapAtlas) {
-            if (lightmapAtlasReserveTest) {
+            if (lightmapAtlasCacheTest) {
+                if (frames < 4 || !diagnostics.lightmapAtlasEnabled ||
+                    diagnostics.lightmapSets != 3 || diagnostics.lightmapAtlasCount != 1 ||
+                    diagnostics.lightmapAtlasLayers != 5 ||
+                    diagnostics.lightmapAtlasCacheHits < 1 ||
+                    diagnostics.lightmapTextureCreates != 1 ||
+                    diagnostics.lightmapAtlasCacheSets != 0) {
+                    std::fprintf(stderr, "lightmap GPU atlas cache mismatch\n");
+                    exitCode = 1;
+                }
+            } else if (lightmapAtlasCacheEvictTest) {
+                if (frames < 4 || !diagnostics.lightmapAtlasEnabled ||
+                    diagnostics.lightmapSets != 3 || diagnostics.lightmapAtlasCount != 1 ||
+                    diagnostics.lightmapTextureCreates < 3 ||
+                    diagnostics.lightmapTextureReleases != 1 ||
+                    diagnostics.lightmapAtlasCacheSets > 1 ||
+                    diagnostics.lightmapAtlasCacheEvictions < 1) {
+                    std::fprintf(stderr, "lightmap GPU atlas cache eviction mismatch\n");
+                    exitCode = 1;
+                }
+            } else if (lightmapAtlasReserveTest) {
                 if (frames < 3 || !diagnostics.lightmapAtlasEnabled ||
                     diagnostics.lightmapSets != 5 ||
                     diagnostics.lightmapAtlasCount != 1 ||
@@ -5321,11 +5586,12 @@ lightmapResidencyReorderTest || lightmapTextureCacheTest ||
                     diagnostics.lightmapAtlasSkippedLayers != 8 ||
                     diagnostics.lightmapTextureCreates != 2 ||
                     diagnostics.lightmapTextureUpdates != 1 ||
-                    diagnostics.lightmapTextureReleases != 1 ||
+                    diagnostics.lightmapTextureReleases != 0 ||
                     diagnostics.lightmapUploadZeroCopy != 6 ||
                     diagnostics.lightmapUploadCopied != 0 ||
                     diagnostics.lightmapUploadLayers != 17 ||
-                    diagnostics.lightmapUploadSkippedLayers != 8) {
+                    diagnostics.lightmapUploadSkippedLayers != 8 ||
+                    diagnostics.lightmapAtlasCacheSets != 1) {
                     std::fprintf(stderr, "lightmap GPU atlas reserve mismatch\n");
                     exitCode = 1;
                 }
@@ -5340,11 +5606,12 @@ lightmapResidencyReorderTest || lightmapTextureCacheTest ||
                     diagnostics.lightmapAtlasSkippedLayers != 0 ||
                     diagnostics.lightmapTextureCreates != 2 ||
                     diagnostics.lightmapTextureUpdates != 0 ||
-                    diagnostics.lightmapTextureReleases != 1 ||
+                    diagnostics.lightmapTextureReleases != 0 ||
                     diagnostics.lightmapUploadZeroCopy != 2 ||
                     diagnostics.lightmapUploadCopied != 0 ||
                     diagnostics.lightmapUploadLayers != 13 ||
-                    diagnostics.lightmapUploadSkippedLayers != 0) {
+                    diagnostics.lightmapUploadSkippedLayers != 0 ||
+                    diagnostics.lightmapAtlasCacheSets != 1) {
                     std::fprintf(stderr, "lightmap GPU atlas grow mismatch\n");
                     exitCode = 1;
                 }

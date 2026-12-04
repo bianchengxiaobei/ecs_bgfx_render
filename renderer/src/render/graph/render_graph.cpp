@@ -874,6 +874,7 @@ bool RenderGraph::execute(gfx::Encoder& encoder, gfx::ResourceManager& resources
 
 
         encoder.setViewName(pass.viewId, pass.name.c_str());
+        encoder.setMarker(pass.name.c_str());
         const uint16_t viewWidth = pass.viewWidth != 0 ? pass.viewWidth : m_width;
         const uint16_t viewHeight = pass.viewHeight != 0 ? pass.viewHeight : m_height;
         RenderGraphContext context(encoder, resources, pass.viewId, viewWidth, viewHeight, frameBuffer, pass.backbuffer,

@@ -132,6 +132,7 @@ enum class PassId : uint8_t {
     EcsDeformSkin1,
     EcsDeformSkin2,
     EcsDeformSkinSparse,
+    EcsDeformBounds,
     DebugContactShadows,
     DebugShadowCascade,
     DebugShadowFilter,

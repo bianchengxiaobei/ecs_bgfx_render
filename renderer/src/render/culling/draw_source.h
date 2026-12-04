@@ -27,6 +27,11 @@ struct EcsShadowBatch {
     Vec4 localExtents;
 };
 
+struct GpuDeformedBoundsKey {
+    uint32_t objectIndex = UINT32_MAX;
+    uint32_t meshIndex = UINT32_MAX;
+};
+
 struct EcsOcclusionSnapshot {
     Mat4 viewProjection = Mat4::identity();
     float nearPlane = 0.1f;
@@ -93,6 +98,8 @@ public:
     virtual bool hasWideSkin() const { return false; }
     virtual void updateDeformation() const {}
     virtual bool deformationFrame(DeformationFrameView&) const { return false; }
+    virtual void applyGpuDeformedBounds(std::span<const GpuDeformedBoundsKey>,
+                                        std::span<const Bounds>) const {}
     virtual void resetDeformationHistory() const {}
     virtual void setOcclusionData(const EcsOcclusionSnapshot&, std::span<const float>) const {}
     virtual void clearOcclusionData() const {}

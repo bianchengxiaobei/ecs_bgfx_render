@@ -423,6 +423,15 @@ bool ApvGpu::uploadResidentCells(const std::vector<ApvGpuVolume>& volumes,
     }
 
     std::fill(m_rootEntries.begin(), m_rootEntries.end(), 0u);
+    std::vector<float> shR(kApvProbesPerBrick * 4u, 0.0f);
+    std::vector<float> shG(shR.size(), 0.0f);
+    std::vector<float> shB(shR.size(), 0.0f);
+    std::vector<float> l2R(shR.size(), 0.0f);
+    std::vector<float> l2G(shR.size(), 0.0f);
+    std::vector<float> l2B(shR.size(), 0.0f);
+    std::vector<float> l2C(shR.size(), 0.0f);
+    std::vector<float> sky(shR.size(), 0.0f);
+    std::vector<float> weight(shR.size(), 0.0f);
     std::uint32_t residentCells = 0;
     std::uint32_t residentBricks = 0;
     for (std::size_t volumeIndex = 0; volumeIndex < volumes.size(); ++volumeIndex) {
@@ -468,15 +477,15 @@ bool ApvGpu::uploadResidentCells(const std::vector<ApvGpuVolume>& volumes,
                 const std::uint32_t slotZ = slot / (slotsX * slotsY);
                 const std::uint32_t entry = packedIndex(slot, level);
 
-                std::vector<float> shR(kApvProbesPerBrick * 4u, 0.0f);
-                std::vector<float> shG(shR.size(), 0.0f);
-                std::vector<float> shB(shR.size(), 0.0f);
-                std::vector<float> l2R(shR.size(), 0.0f);
-                std::vector<float> l2G(shR.size(), 0.0f);
-                std::vector<float> l2B(shR.size(), 0.0f);
-                std::vector<float> l2C(shR.size(), 0.0f);
-                std::vector<float> sky(shR.size(), 0.0f);
-                std::vector<float> weight(shR.size(), 0.0f);
+                std::fill(shR.begin(), shR.end(), 0.0f);
+                std::fill(shG.begin(), shG.end(), 0.0f);
+                std::fill(shB.begin(), shB.end(), 0.0f);
+                std::fill(l2R.begin(), l2R.end(), 0.0f);
+                std::fill(l2G.begin(), l2G.end(), 0.0f);
+                std::fill(l2B.begin(), l2B.end(), 0.0f);
+                std::fill(l2C.begin(), l2C.end(), 0.0f);
+                std::fill(sky.begin(), sky.end(), 0.0f);
+                std::fill(weight.begin(), weight.end(), 0.0f);
                 for (std::uint32_t localZ = 0; localZ < kApvProbesPerBrickAxis; ++localZ) {
                     for (std::uint32_t localY = 0; localY < kApvProbesPerBrickAxis; ++localY) {
                         for (std::uint32_t localX = 0; localX < kApvProbesPerBrickAxis;

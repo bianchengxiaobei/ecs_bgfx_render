@@ -483,7 +483,7 @@ Shader / pass：
 - APV debug view：新增 `debug_apv.fs` 全屏 pass（`PassId::DebugAPV`），在 presentation 阶段用 depth 重建 world position，绑定 APV pool aux 与 root index buffer；三种模式分别显示 brick subdivision level（按 level 调色 + brick 起始坐标 checker）、probe validity（绿/黄/红）和 sky occlusion（L0 visibility × L1 gradient 调色）。`DebugDisplayMode` 新增 `ApvBrickLevel/ApvProbeValidity/ApvSkyOcclusion` 并出现在 DebugUI 列表中；smoke 用 `--apv-debug=level|validity|sky`，要求 `--probe=apv --apv-per-pixel`。
 - `--apv-streaming` 依次请求 cell0/1/2，卸载 cell0 后重载以复用 free slot，再卸载 cell1/2 触发 defrag，最后卸载全部触发 pool 释放并重载 cell0；D3D11/Vulkan 均得到 `revision=10 loads=5 unloads=4 loadedCells=1 stage=10 residentBricks=1 slots=1 reuses=2 defrags=3`、`resource-live live=0 leaked=0`，最终截图与非流式 per-pixel **0 diff**。
 
-后续项：更大规模性能压测/动态 allocator；probe occlusion 与预算门禁已完成；L2 已覆盖 per-instance/deferred/forward（APV property texture 与非 APV property texture 路径一致）；normal/view bias、sky shading direction 与跨 brick/level blend 已覆盖 deferred/forward per-pixel（per-instance 仍在实体原点采样，sky direction 当前是 L1 方向近似而非 HDRP bake-time direction table）；APV debug view 走独立 fullscreen pass，显示 brick level/probe validity/sky occlusion。
+后续项：完整动态 allocator/碎片策略；性能压力入口与 1M/4096 brick 基准已补，probe occlusion 与预算门禁已完成；L2 已覆盖 per-instance/deferred/forward（APV property texture 与非 APV property texture 路径一致）；normal/view bias、sky shading direction 与跨 brick/level blend 已覆盖 deferred/forward per-pixel（per-instance 仍在实体原点采样，sky direction 当前是 L1 方向近似而非 HDRP bake-time direction table）；APV debug view 走独立 fullscreen pass，显示 brick level/probe validity/sky occlusion。
 
 ### 5.3 Fallback 链
 
@@ -680,7 +680,7 @@ Phase A/C 完成时只消费 `sky=baked` 的静态 SH；Phase D 已补齐 `sky=o
 - Phase G APV debug view（320×180，5 帧）：`--apv-debug=level/validity/sky` 在 D3D11 均输出 **2990** 个非黑 APV 像素，`apv_debug view=0/1/2`；level 模式 D3D11/Vulkan **0 diff**；validity/sky 的 D3D11 输出分别覆盖 2990 个 APV 像素；`resource-live live=0 leaked=0`。新增 `debug_apv` shader 2 个输出，manifest **878/878**，`build.zip` **882 entries**；hobi render lane **118/120** 通过，2 个失败为既有 `hbn.render.planar_volume_*` golden 缺失（非 APV）。
 - Phase G bake-time denoise：常数 APV 场在 2 次迭代/强度 0.75 下保持原值（误差 <1e-5）；点光+cube 场景 `denoisedProbes>0`、`denoiseSamples>0` 且邻域 probe 亮度 variation 下降；sidecar 解析 `denoiseIterations/denoiseDistance/denoiseStrength`；APV 单测 **39 cases / 17,433 assertions** 通过。默认 `denoiseIterations=0`，未改变既有 bake 输出。
 - Phase G probe occlusion 4 灯（320×180，5 帧）：D3D11 forward `--apv-occlusion` on/off **2990 px / max16 / mean0.726736**，deferred **2990 px / max16 / mean0.744039**；D3D11/Vulkan on 截图 **0 diff**，property path D3D11/Vulkan **0 diff**，均 `resource-live live=0 leaked=0`。bake/format/sidecar 单测覆盖 4 channel swizzle、rainbow wall shadow、unorm8 round-trip；`--apv-max-pool-bytes=1` 验证超预算输出 `APV GPU pool exceeds the byte budget` 且 `apv_gpu active=0`。
-- 默认预算 8 volumes/8192 bricks/256 MiB pool（可经 PipelineSettings 调整）；未跑 1080p 60fps/1M 压力。
+- 默认预算 8 volumes/8192 bricks/256 MiB pool（可经 PipelineSettings 调整）。性能压力入口 `--apv-stress=N` 生成 N 个 resident cell（每 cell 1 brick）并报告 `apv_stress_result`；`--apv-stress-cycle` 每帧在 100%/50%/100%/25% resident 之间切换，验证 free slot 复用与 grow/shrink defrag。1920×1080 D3D11 deferred：4,096 bricks 首次上传 `updateMs≈183–197`、pool `64x64x64`/4096 slots/20,971,520 bytes；cycle 最终 `reuses=2048 defrags=2 updateMs≈162–174`，缩容到 1,024 resident 时 pool `44x44x36`/1089 slots/5,575,680 bytes，再增长恢复。`--ecs-bench --static=1000000 --visible=100000 --apv-stress=4096`（1920×1080 D3D11 deferred，8 帧）稳态 `steady_frame_ms=20.200`、`fps=49.5`、`draw=335`、`gpu_frame_ms=28.818`、APV `updateMs=186.828`、`resource-live live=0 leaked=0`；1M 实例 + 默认单 brick APV 的稳态为 `12.813 ms / 78.0 fps`、APV `0.153 ms`。以上是初始化/流式更新与组合压力记录，不作为 60fps 门禁。
 - 回归：本轮只跑相关测试，未跑全量 smoke：APV 子集 **43 cases / 40,942 assertions**；`hbg_tests` 的 `PipelineSettings APV*` **1/23** 与 `ApvGpu rejects invalid budgets` **1/4**；`gbuffer_lightmap` 4 个变体 2.8s，`forward_apv` 16 个变体（7 编译/9 缓存）1158.8s；manifest **878/878**，`build.zip` **882 entries / 0 empty**。D3D forward APV DXBC 编译受本机 shaderc/fxc 慢速影响：上轮 16 个输出 jobs=8 约 1666 秒，本轮约 1159 秒；deferred 2 个输出约 10 秒。
 
 ### Phase G：质量与扩展
@@ -692,7 +692,7 @@ Phase A/C 完成时只消费 `sky=baked` 的静态 SH；Phase D 已补齐 `sky=o
 - cross-level/邻接 brick 边界 blend——已完成（最近面单邻居混合）；
 - denoise——已完成（bake-time，有效 unique probe 的距离加权 SH/sky occlusion 平滑；默认关闭；`--denoise-iterations/--denoise-distance/--denoise-strength`）；
 - debug view——已完成：APV brick level / probe validity / sky occlusion 三个全屏模式；
-- 预算策略——已完成：bake `maxProbes`/`--max-probes`；GPU `probeVolumeMaxBricks`/`probeVolumeMaxPoolBytes`、`ApvGpuBudget`、超预算拒绝与 `FrameDiagnostics` 字节/砖数/更新耗时；更大规模性能压测仍待做。
+- 预算与压力策略——已完成：bake `maxProbes`/`--max-probes`；GPU `probeVolumeMaxBricks`/`probeVolumeMaxPoolBytes`、`ApvGpuBudget`、超预算拒绝与 `FrameDiagnostics` 字节/砖数/更新耗时；`--apv-stress=N`/`--apv-stress-cycle` 覆盖 4,096 brick 初始上传、free slot 复用、grow/shrink defrag、1M 实例组合压力。完整动态 allocator/碎片策略仍待做。
 
 ## 8. 测试与验收
 
@@ -711,6 +711,7 @@ Phase A/C 完成时只消费 `sky=baked` 的静态 SH；Phase D 已补齐 `sky=o
 - per-instance vs per-pixel：大物体内部差异可见；per-pixel 关闭时 0 diff；
 - sky occlusion：天空旋转/强度变化前后，APV 实体更新、静态物体不变；
 - streaming：cell 卸载/重载、fallback、`loadedCells/loadedProbes` 归零；`--apv-streaming` 已覆盖 GPU resident=0/1 与 `resource-live live=0 leaked=0`；
+- stress：`--apv-stress=N` 覆盖 4,096 brick 首次上传；`--apv-stress-cycle` 覆盖 free slot 复用和 grow/shrink defrag；`--ecs-bench --static=1000000 --visible=100000 --apv-stress=4096` 已记录组合压力；
 - 1M 实例导入/更新耗时、内存。
 
 ### 8.3 CI

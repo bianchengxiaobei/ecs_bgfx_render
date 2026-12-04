@@ -291,6 +291,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto ecsDeformSkin1 = backend->find("ecsDeformSkin1");
     const auto ecsDeformSkin2 = backend->find("ecsDeformSkin2");
     const auto ecsDeformSkinSparse = backend->find("ecsDeformSkinSparse");
+    const auto ecsDeformBounds = backend->find("ecsDeformBounds");
     const auto debugContactShadows = backend->find("debugContactShadows");
     const auto debugShadowCascade = backend->find("debugShadowCascade");
     const auto debugShadowFilter = backend->find("debugShadowFilter");
@@ -611,6 +612,9 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     }
     if (ecsDeformSkinSparse != backend->end()) {
         m_files.ecsDeformSkinSparse = readCompute(*ecsDeformSkinSparse);
+    }
+    if (ecsDeformBounds != backend->end()) {
+        m_files.ecsDeformBounds = readCompute(*ecsDeformBounds);
     }
     m_files.debugContactShadows = readFiles(*debugContactShadows, false);
     m_files.debugShadowCascade = readFiles(*debugShadowCascade, false);
@@ -1288,6 +1292,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::EcsDeformSkinSparse:
         files = &m_files.ecsDeformSkinSparse;
+        variant = 0;
+        break;
+    case PassId::EcsDeformBounds:
+        files = &m_files.ecsDeformBounds;
         variant = 0;
         break;
     case PassId::DebugContactShadows:

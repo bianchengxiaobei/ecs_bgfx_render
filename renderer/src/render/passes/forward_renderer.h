@@ -33,6 +33,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <map>
@@ -58,6 +59,10 @@ inline constexpr uint64_t kDefaultLightmapResidentByteBudget = 0;
 inline constexpr uint32_t kDefaultLightmapResidentRetentionFrames = 0;
 inline constexpr uint32_t kDefaultLightmapTextureCacheSetBudget = 8;
 inline constexpr uint64_t kDefaultLightmapTextureCacheByteBudget = 64ull << 20;
+inline constexpr uint32_t kDefaultLightmapAtlasCacheSetBudget = 4;
+inline constexpr uint64_t kDefaultLightmapAtlasCacheByteBudget = 256ull << 20;
+inline constexpr uint64_t kDefaultLightmapAtlasAsyncUploadBytes = 16ull << 20;
+inline constexpr uint32_t kMaxPendingLightmapAtlasUploads = 64;
 
 using LightmapBudgetKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t,
                                      std::uint32_t, std::uint32_t, std::uint32_t, bool, bool>;
@@ -96,6 +101,31 @@ struct ExternalVideoPassContext {
 };
 
 using ExternalVideoPassCallback = std::function<void(const ExternalVideoPassContext&)>;
+
+struct ExternalDebugPassContext {
+    gfx::Encoder& encoder;
+    uint16_t viewId = 0;
+    gfx::FrameBufferHandle frameBuffer;
+    gfx::TextureHandle color;
+    gfx::TextureHandle depth;
+    Mat4 viewProjection = Mat4::identity();
+    Vec2 screenSize{};
+};
+
+using ExternalDebugPassCallback = std::function<void(const ExternalDebugPassContext&)>;
+
+struct ExternalDynamicMeshPassContext {
+    gfx::Encoder& encoder;
+    uint16_t viewId = 0;
+    gfx::FrameBufferHandle frameBuffer;
+    gfx::TextureHandle color;
+    gfx::TextureHandle depth;
+    Mat4 viewProjection = Mat4::identity();
+    Vec2 screenSize{};
+};
+
+using ExternalDynamicMeshPassCallback =
+    std::function<void(const ExternalDynamicMeshPassContext&)>;
 
 class ForwardRenderer {
   public:
@@ -139,6 +169,12 @@ class ForwardRenderer {
         uint64_t lightmapAtlasUpdates = 0;
         uint64_t lightmapAtlasUpdatedLayers = 0;
         uint64_t lightmapAtlasSkippedLayers = 0;
+        uint32_t lightmapAtlasCacheSets = 0;
+        uint64_t lightmapAtlasCacheBytes = 0;
+        uint64_t lightmapAtlasCacheHits = 0;
+        uint64_t lightmapAtlasCacheEvictions = 0;
+        uint32_t lightmapAtlasPendingUploads = 0;
+        uint64_t lightmapAtlasDeferredUploads = 0;
         uint32_t gbufferTargets = 0;
         uint32_t postProcessPasses = 0;
         bool deferred = false;
@@ -204,6 +240,11 @@ class ForwardRenderer {
         uint32_t ecsTransparentItems = 0;
         bool skinComputeActive = false;
         uint32_t skinComputeDispatches = 0;
+        bool gpuDeformedBoundsEnabled = false;
+        bool gpuDeformedBoundsActive = false;
+        bool gpuDeformedBoundsPending = false;
+        uint32_t gpuDeformedBoundsItems = 0;
+        uint64_t gpuDeformedBoundsReadbacks = 0;
         uint64_t opaqueInstances = 0;
         bool shadowCacheActive = false;
         uint32_t shadowCachedRequests = 0;
@@ -298,6 +339,8 @@ class ForwardRenderer {
     void render(const RenderScene& scene, uint16_t width, uint16_t height, float time);
     void setExternalVfxPassCallback(ExternalVfxPassCallback callback);
     void setExternalVideoPassCallback(ExternalVideoPassCallback callback);
+    void setExternalDebugPassCallback(ExternalDebugPassCallback callback);
+    void setExternalDynamicMeshPassCallback(ExternalDynamicMeshPassCallback callback);
     void setBackbufferTarget(gfx::TextureHandle target) { m_backbufferTarget = target; }
     gfx::TextureHandle backbufferTarget() const { return m_backbufferTarget; }
     bool valid() const { return m_valid; }
@@ -404,6 +447,41 @@ class ForwardRenderer {
         }
     }
     bool lightmapAtlasEnabled() const { return m_lightmapAtlasEnabled; }
+    void setLightmapAtlasCacheBudget(
+        uint32_t setBudget,
+        uint64_t byteBudget = kDefaultLightmapAtlasCacheByteBudget) {
+        if (m_lightmapAtlasCacheSetBudget != setBudget ||
+            m_lightmapAtlasCacheByteBudget != byteBudget) {
+            m_lightmapAtlasCacheSetBudget = setBudget;
+            m_lightmapAtlasCacheByteBudget = byteBudget;
+            m_lightmapAtlasCacheTrimPending = true;
+        }
+    }
+    uint32_t lightmapAtlasCacheSetBudget() const {
+        return m_lightmapAtlasCacheSetBudget;
+    }
+    uint64_t lightmapAtlasCacheByteBudget() const {
+        return m_lightmapAtlasCacheByteBudget;
+    }
+    void setLightmapAtlasAsyncUploadEnabled(bool enabled) {
+        m_lightmapAtlasAsyncUploadEnabled = enabled;
+    }
+    bool lightmapAtlasAsyncUploadEnabled() const {
+        return m_lightmapAtlasAsyncUploadEnabled;
+    }
+    void setLightmapAtlasAsyncUploadBudget(uint32_t layersPerFrame) {
+        m_lightmapAtlasAsyncUploadBudget = layersPerFrame == 0 ? 1u : layersPerFrame;
+    }
+    uint32_t lightmapAtlasAsyncUploadBudget() const {
+        return m_lightmapAtlasAsyncUploadBudget;
+    }
+    void setLightmapAtlasAsyncUploadBytes(uint64_t bytesPerFrame) {
+        m_lightmapAtlasAsyncUploadBytes =
+            bytesPerFrame == 0 ? kDefaultLightmapAtlasAsyncUploadBytes : bytesPerFrame;
+    }
+    uint64_t lightmapAtlasAsyncUploadBytes() const {
+        return m_lightmapAtlasAsyncUploadBytes;
+    }
     void setReflectionProbesEnabled(bool enabled) {
         m_frameSettings.setEnabled(FrameSettingsField::ReflectionProbe, enabled);
     }
@@ -411,6 +489,16 @@ class ForwardRenderer {
         return m_frameSettings.isEnabled(FrameSettingsField::ReflectionProbe);
     }
     void setSkinComputeEnabled(bool enabled);
+    void setGpuDeformedBoundsEnabled(bool enabled) {
+        if (m_gpuDeformedBoundsEnabled != enabled) {
+            m_gpuDeformedBoundsEnabled = enabled;
+            m_deformBoundsReadbackPending = false;
+            m_deformBoundsKeys.clear();
+            m_deformBoundsCachedKeys.clear();
+            m_deformBoundsCachedValues.clear();
+        }
+    }
+    bool gpuDeformedBoundsEnabled() const { return m_gpuDeformedBoundsEnabled; }
     void setWireframe(bool enabled) { m_wireframe = enabled; }
     void setRenderScale(float scale);
     float renderScale() const { return m_renderScale; }
@@ -634,6 +722,11 @@ class ForwardRenderer {
     void bindVertexBuffer(gfx::Encoder& encoder, const DrawItem& item, const GpuMesh& mesh) const;
     void updateDeformation();
     void addDeformationPass(RenderGraph& graph);
+    bool ensureDeformedBoundsBuffers(uint32_t itemCount);
+    void addDeformationBoundsPass(RenderGraph& graph);
+    void submitDeformedBoundsReadback();
+    void pollDeformedBoundsReadback();
+    void releaseDeformedBoundsBuffers();
     bool ensureCookieAtlasTexture();
     void uploadCookieAtlas();
     void bindCookieAtlas(gfx::Encoder& encoder) const;
@@ -702,6 +795,9 @@ class ForwardRenderer {
                           const RenderScene& scene);
     void addExternalVfxPass(RenderGraph& graph, const FramePassResources& resources);
     void addExternalVideoPass(RenderGraph& graph, const FramePassResources& resources);
+    void addExternalDynamicMeshPass(RenderGraph& graph, const FramePassResources& resources);
+    void addExternalDebugPass(RenderGraph& graph, const FramePassResources& resources,
+                              RenderGraphTextureHandle presentationColor);
     void addPlanarLightPasses(RenderGraph& graph, const FramePassResources& resources,
                               const RenderScene& scene);
     void addPlanarVolumePasses(RenderGraph& graph, const FramePassResources& resources,
@@ -865,6 +961,8 @@ class ForwardRenderer {
     gfx::ResourceManager* m_resources = nullptr;
     ExternalVfxPassCallback m_externalVfxPassCallback;
     ExternalVideoPassCallback m_externalVideoPassCallback;
+    ExternalDebugPassCallback m_externalDebugPassCallback;
+    ExternalDynamicMeshPassCallback m_externalDynamicMeshPassCallback;
     MaterialSystem m_materialSystem;
     RenderGraph m_renderGraph{"Forward Renderer"};
     shader::ShaderLibrary m_shaderLibrary;
@@ -924,9 +1022,50 @@ class ForwardRenderer {
         std::vector<std::uint64_t> layerHashes;
         gfx::TextureHandle texture{};
     };
+    struct LightmapAtlasCacheEntry {
+        LightmapAtlasState atlas;
+        std::uint64_t lastUsedFrame = 0;
+    };
+    struct PendingLightmapAtlasUpload {
+        gfx::TextureHandle texture;
+        const std::uint8_t* data = nullptr;
+        std::shared_ptr<const void> owner;
+        std::uint32_t size = 0;
+        std::uint16_t width = 0;
+        std::uint16_t height = 0;
+        std::uint16_t pitch = 0;
+        std::uint16_t layer = 0;
+    };
+    void cacheLightmapAtlases();
+    void trimLightmapAtlasCache(gfx::ResourceManager& resources);
+    void clearLightmapAtlasCache(gfx::ResourceManager& resources);
+    bool queueLightmapAtlasUpload(gfx::ResourceManager& resources,
+                                  gfx::TextureHandle texture, const std::uint8_t* data,
+                                  const std::shared_ptr<const void>& owner,
+                                  std::uint32_t size, std::uint16_t width,
+                                  std::uint16_t height, std::uint16_t pitch,
+                                  std::uint16_t layer);
+    void flushLightmapAtlasUploads(gfx::ResourceManager& resources, bool flushAll = false);
+    std::uint64_t lightmapAtlasBytes(gfx::ResourceManager& resources,
+                                     const LightmapAtlasState& atlas) const;
     std::vector<gfx::TextureHandle> m_lightmapTextures;
     std::vector<LightmapAtlasState> m_lightmapAtlases;
-    bool m_lightmapAtlasEnabled = false;
+    std::vector<LightmapAtlasCacheEntry> m_lightmapAtlasCache;
+    std::uint32_t m_lightmapAtlasCacheSetBudget =
+        kDefaultLightmapAtlasCacheSetBudget;
+    std::uint64_t m_lightmapAtlasCacheByteBudget =
+        kDefaultLightmapAtlasCacheByteBudget;
+    std::uint64_t m_lightmapAtlasCacheBytes = 0;
+    std::uint64_t m_lightmapAtlasCacheHits = 0;
+    std::uint64_t m_lightmapAtlasCacheEvictions = 0;
+    std::deque<PendingLightmapAtlasUpload> m_lightmapAtlasUploads;
+    std::uint32_t m_lightmapAtlasAsyncUploadBudget = 2;
+    std::uint64_t m_lightmapAtlasAsyncUploadBytes =
+        kDefaultLightmapAtlasAsyncUploadBytes;
+    std::uint64_t m_lightmapAtlasDeferredUploads = 0;
+    bool m_lightmapAtlasAsyncUploadEnabled = true;
+    bool m_lightmapAtlasCacheTrimPending = false;
+    bool m_lightmapAtlasEnabled = true;
     std::uint64_t m_lightmapAtlasUpdates = 0;
     std::uint64_t m_lightmapAtlasUpdatedLayers = 0;
     std::uint64_t m_lightmapAtlasSkippedLayers = 0;
@@ -1029,10 +1168,25 @@ class ForwardRenderer {
     gfx::UniformHandle m_deformOffsets;
     gfx::UniformHandle m_morphParams;
     gfx::UniformHandle m_deformDrawParams;
+    gfx::UniformHandle m_deformBoundsParams;
     DeformationBuffers m_deformationBuffers;
     bool m_skinComputeEnabled = false;
     bool m_skinComputeActive = false;
     uint32_t m_skinComputeDispatches = 0;
+    bool m_gpuDeformedBoundsEnabled = false;
+    bool m_gpuDeformedBoundsActive = false;
+    gfx::BufferHandle m_deformBoundsRangeBuffer;
+    gfx::BufferHandle m_deformBoundsBuffer;
+    std::uint32_t m_deformBoundsCapacity = 0;
+    std::uint32_t m_deformBoundsItemCount = 0;
+    std::uint32_t m_deformBoundsReadbackFrame = 0;
+    bool m_deformBoundsReadbackPending = false;
+    std::uint64_t m_deformBoundsReadbacks = 0;
+    std::vector<std::uint32_t> m_deformBoundsRangeData;
+    std::vector<std::uint32_t> m_deformBoundsReadbackData;
+    std::vector<GpuDeformedBoundsKey> m_deformBoundsKeys;
+    std::vector<GpuDeformedBoundsKey> m_deformBoundsCachedKeys;
+    std::vector<Bounds> m_deformBoundsCachedValues;
 
     gfx::UniformHandle m_depthSourceSampler;
     std::array<gfx::UniformHandle, kMaxSpriteSecondaryTextures> m_spriteSecondarySamplers{};

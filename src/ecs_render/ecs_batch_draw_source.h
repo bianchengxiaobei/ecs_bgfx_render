@@ -58,6 +58,8 @@ public:
     bool hasWideSkin() const override { return m_hasWideSkin; }
     void updateDeformation() const override;
     bool deformationFrame(render::DeformationFrameView& frame) const override;
+    void applyGpuDeformedBounds(std::span<const render::GpuDeformedBoundsKey> keys,
+                                std::span<const Bounds> bounds) const override;
     void resetDeformationHistory() const override;
     void setOcclusionData(const render::EcsOcclusionSnapshot& snapshot,
                           std::span<const float> depth) const override;

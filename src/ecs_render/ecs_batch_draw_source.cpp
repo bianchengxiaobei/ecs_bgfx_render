@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace hbg::ecs_render {
@@ -775,6 +776,45 @@ bool EcsBatchDrawSource::deformationFrame(render::DeformationFrameView& frame) c
     frame.deformedVertexCount = m_deformation.activeLayout().deformedVertexCount();
     frame.activeIndex = m_deformation.activeIndex();
     return frame.valid();
+}
+
+void EcsBatchDrawSource::applyGpuDeformedBounds(
+    const std::span<const render::GpuDeformedBoundsKey> keys,
+    const std::span<const Bounds> bounds) const {
+    if (keys.size() != bounds.size() || keys.empty()) {
+        return;
+    }
+    std::unordered_map<std::uint64_t, Bounds> byObject;
+    byObject.reserve(keys.size());
+    for (std::size_t index = 0; index < keys.size(); ++index) {
+        if (!bounds[index].valid()) {
+            continue;
+        }
+        const std::uint64_t key =
+            (static_cast<std::uint64_t>(keys[index].objectIndex) << 32) |
+            static_cast<std::uint64_t>(keys[index].meshIndex);
+        byObject.emplace(key, bounds[index]);
+    }
+    if (byObject.empty()) {
+        return;
+    }
+
+    for (render::DrawItem& item : m_items) {
+        if (item.cpuSkinned || item.deformedVertexOffset == UINT32_MAX) {
+            continue;
+        }
+        const std::uint64_t key =
+            (static_cast<std::uint64_t>(item.objectIndex) << 32) |
+            static_cast<std::uint64_t>(item.meshIndex);
+        const auto it = byObject.find(key);
+        if (it == byObject.end()) {
+            continue;
+        }
+        item.localBounds = it->second;
+        item.worldBounds = transformBounds(item.world, it->second);
+        m_deformedBoundsActive = true;
+        ++m_deformedBoundsCount;
+    }
 }
 
 bool EcsBatchDrawSource::buildShadowGpuData(const render::DrawItemView& shadowItems,
