@@ -245,9 +245,12 @@ std::uint32_t EcsBatchBuilder::graphicsArchetypeForSlot(
         m_fixedBytesPerInstance));
 }
 
-bool EcsBatchBuilder::usesInstancePropertyTexture(const GraphicsArchetype& archetype) {
+bool EcsBatchBuilder::usesInstancePropertyTexture(const GraphicsArchetype& archetype) const {
     if (archetype.properties().empty()) {
         return false;
+    }
+    if (m_preferPropertyTexture) {
+        return true;
     }
     const InstancePropertyLayout layout = InstancePropertyLayout::fromArchetype(archetype);
     return !layout.valid() || layout.vec4Count() > 8 ||

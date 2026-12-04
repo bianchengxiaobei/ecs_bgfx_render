@@ -33,6 +33,7 @@ public:
     void setMaterialPropertySource(const entt::registry& registry,
                                    const MaterialPropertyRegistry& properties,
                                    GraphicsArchetypeRegistry& archetypes);
+    void setPreferPropertyTexture(bool prefer) noexcept { m_preferPropertyTexture = prefer; }
 
     struct MaterialAlphaRemap {
         float baseAlpha = 1.0f;
@@ -96,7 +97,7 @@ private:
     void pruneInstancePropertyTextures();
     InstancePropertyTexture* findInstancePropertyTexture(BatchId batchId) noexcept;
     const InstancePropertyTexture* findInstancePropertyTexture(BatchId batchId) const noexcept;
-    static bool usesInstancePropertyTexture(const GraphicsArchetype& archetype);
+    bool usesInstancePropertyTexture(const GraphicsArchetype& archetype) const;
     std::uint32_t maxEntitiesForBatch(const GraphicsArchetype* archetype) const noexcept;
     bool enqueueProperties(const RenderWorld& renderWorld, std::uint32_t slot,
                            BatchId batchId, std::uint32_t slotInBatch,
@@ -119,6 +120,7 @@ private:
         m_instancePropertyTextures;
     const entt::registry* m_ecsRegistry = nullptr;
     const MaterialPropertyRegistry* m_materialProperties = nullptr;
+    bool m_preferPropertyTexture = false;
     MaterialAlphaRemapLookup m_materialAlphaRemapLookup;
     GraphicsArchetypeRegistry* m_archetypes = nullptr;
     std::uint32_t m_graphicsArchetypeId = kInvalidBatch;

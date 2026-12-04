@@ -127,6 +127,19 @@ struct ExternalDynamicMeshPassContext {
 using ExternalDynamicMeshPassCallback =
     std::function<void(const ExternalDynamicMeshPassContext&)>;
 
+struct ExternalTerrainSplatPassContext {
+    gfx::Encoder& encoder;
+    uint16_t viewId = 0;
+    gfx::FrameBufferHandle frameBuffer;
+    gfx::TextureHandle color;
+    gfx::TextureHandle depth;
+    Mat4 viewProjection = Mat4::identity();
+    Vec2 screenSize{};
+};
+
+using ExternalTerrainSplatPassCallback =
+    std::function<void(const ExternalTerrainSplatPassContext&)>;
+
 class ForwardRenderer {
   public:
     struct FrameDiagnostics {
@@ -341,6 +354,7 @@ class ForwardRenderer {
     void setExternalVideoPassCallback(ExternalVideoPassCallback callback);
     void setExternalDebugPassCallback(ExternalDebugPassCallback callback);
     void setExternalDynamicMeshPassCallback(ExternalDynamicMeshPassCallback callback);
+    void setExternalTerrainSplatPassCallback(ExternalTerrainSplatPassCallback callback);
     void setBackbufferTarget(gfx::TextureHandle target) { m_backbufferTarget = target; }
     gfx::TextureHandle backbufferTarget() const { return m_backbufferTarget; }
     bool valid() const { return m_valid; }
@@ -796,6 +810,7 @@ class ForwardRenderer {
     void addExternalVfxPass(RenderGraph& graph, const FramePassResources& resources);
     void addExternalVideoPass(RenderGraph& graph, const FramePassResources& resources);
     void addExternalDynamicMeshPass(RenderGraph& graph, const FramePassResources& resources);
+    void addExternalTerrainSplatPass(RenderGraph& graph, const FramePassResources& resources);
     void addExternalDebugPass(RenderGraph& graph, const FramePassResources& resources,
                               RenderGraphTextureHandle presentationColor);
     void addPlanarLightPasses(RenderGraph& graph, const FramePassResources& resources,
@@ -963,6 +978,7 @@ class ForwardRenderer {
     ExternalVideoPassCallback m_externalVideoPassCallback;
     ExternalDebugPassCallback m_externalDebugPassCallback;
     ExternalDynamicMeshPassCallback m_externalDynamicMeshPassCallback;
+    ExternalTerrainSplatPassCallback m_externalTerrainSplatPassCallback;
     MaterialSystem m_materialSystem;
     RenderGraph m_renderGraph{"Forward Renderer"};
     shader::ShaderLibrary m_shaderLibrary;

@@ -3323,6 +3323,9 @@ int main(int argc, char** argv) {
         ecsBuilder = std::make_unique<hbg::ecs_render::EcsBatchBuilder>(
             *ecsBatches, *ecsStore, archetype,
             staticCount > 0 || streamTest > 0 ? 1000u : 1024u);
+        if (backend == bgfx::RendererType::Vulkan && materialProperties) {
+            ecsBuilder->setPreferPropertyTexture(true);
+        }
         if (ecsProperties != nullptr) {
             ecsBuilder->setMaterialPropertySource(world.registry(), *ecsProperties,
                                                   *ecsArchetypes);
